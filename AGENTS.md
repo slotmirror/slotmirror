@@ -29,7 +29,10 @@ Local secrets live in `.dev.vars` (copy `.dev.vars.example`). Never commit `.dev
 | --------------------------------- | --------------------------------------------------------------------------------- |
 | `src/index.tsx`                   | Hono app: middleware, pages, webhooks, cron handler                               |
 | `src/routes/`                     | Route groups (OAuth in `auth.tsx`)                                                |
+| `src/api/operations.ts`           | The operation catalog: each API read once, with permission, schemas and handler   |
+| `src/api/authenticate.ts`         | Bearer authentication for every API: personal tokens and OAuth access tokens      |
 | `src/mcp.ts`, `src/read-model.ts` | Read-only MCP endpoint: protocol, and the fields that tools may show              |
+| `src/permissions.ts`              | Actions, roles and credentials as a permitkit policy; `can` decides through it    |
 | `src/api-tokens.ts`               | Personal API tokens: hashes, expiry, the daily limit of tool calls                |
 | `src/mcp-oauth.ts`                | OAuth for MCP: metadata, client registration, codes, grants, signed access tokens |
 | `src/account-sync.ts`             | `AccountSync` Durable Object, one per connected account: tokens, mappings, alarms |
