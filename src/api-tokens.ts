@@ -187,17 +187,18 @@ export async function authenticateToken(
   env: Env,
   header: string | undefined,
   now = Date.now(),
-): Promise<(SignedInUser & { scope: string }) | null> {
+): Promise<(SignedInUser & { scope: string; tokenId: string; expiresAt: string }) | null> {
   const token = /^bearer +(\S+)$/i.exec(header ?? "")?.[1];
   if (!token || !TOKEN_PATTERN.test(token)) return null;
   const hash = await hashToken(token);
   const row = await env.DB.prepare(
-    `SELECT user_id AS userId, session_version AS sessionVersion, expires_at AS expiresAt,
+    `SELECT id, user_id AS userId, session_version AS sessionVersion, expires_at AS expiresAt,
             last_used_at AS lastUsedAt, scope
      FROM api_tokens WHERE token_hash = ?`,
   )
     .bind(hash)
     .first<{
+      id: string;
       userId: string;
       sessionVersion: number;
       expiresAt: string;
@@ -212,7 +213,7 @@ export async function authenticateToken(
       .bind(new Date(now).toISOString(), hash)
       .run();
   }
-  return { ...user, scope: row.scope };
+  return { ...user, scope: row.scope, tokenId: row.id, expiresAt: row.expiresAt };
 }
 
 /**

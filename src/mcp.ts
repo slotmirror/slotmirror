@@ -1,31 +1,18 @@
 import { Hono, type Context } from "hono";
 import { bodyLimit } from "hono/body-limit";
 import * as z from "zod/mini";
-import { authenticateToken, reserveToolCall, settleToolCall } from "./api-tokens";
+import { authenticate } from "./api/authenticate";
+import { OPERATIONS, type Operation, type Problem } from "./api/operations";
+import { reserveToolCall, settleToolCall } from "./api-tokens";
 import type { AppEnv } from "./app-env";
 import { APP_NAME } from "./brand";
 import { mcpEnabled, mcpEventsEnabled, setupStatus } from "./config";
 import { countingRows } from "./d1-rows";
-import {
-  authenticateAccessToken,
-  isAccessToken,
-  OAUTH_SCOPE,
-  oauthIssuer,
-  resourceMetadataUrl,
-} from "./mcp-oauth";
+import { OAUTH_SCOPE, oauthIssuer, resourceMetadataUrl } from "./mcp-oauth";
 import { i18nFor, type Messages } from "./i18n";
-import {
-  LIST_EVENTS_INPUT_SCHEMA,
-  listEvents,
-  MAX_WINDOW_DAYS,
-  parseListEventsInput,
-  type ListEventsProblem,
-} from "./mcp-events";
-import outputSchemas from "./mcp-output-schemas.json";
-import { readAccounts, readRules, readSyncStatus } from "./read-model";
-import { can, credentialActions, permitted, type Action } from "./permissions";
+import { MAX_WINDOW_DAYS } from "./mcp-events";
+import { can, credentialActions } from "./permissions";
 import { log } from "./telemetry";
-import type { CurrentUser } from "./users";
 import { buildVersionLabel } from "./version";
 
 /**
@@ -70,88 +57,22 @@ type RequestId = string | number | undefined;
 
 const SERVER_INFO = () => ({ name: APP_NAME, version: buildVersionLabel() ?? "dev" });
 
-/** Why a tool refused its arguments. Each has a text in the catalog that the model can read. */
-type Problem = "noArguments" | ListEventsProblem;
-
-type ToolRun = (env: Env, user: CurrentUser) => Promise<{ data: object } | { problem: Problem }>;
-
-interface Tool {
-  name: keyof Messages["mcp"]["tools"];
-  action: Action;
-  inputSchema: object;
-  /** The tool reads the calendars at the providers, not only the deployment's database. */
-  openWorld: boolean;
-  /** Check the arguments before the call counts toward any limit; then return the call. */
-  prepare(args: unknown): { problem: Problem } | { run: ToolRun };
-}
-
-const NO_INPUT = { type: "object", properties: {}, additionalProperties: false };
-
-/** A tool without arguments. Any argument, also an empty list, is refused. */
-function withoutInput(read: (env: Env, user: CurrentUser) => Promise<object>): Tool["prepare"] {
-  return (args) =>
-    typeof args !== "object" || args === null || Array.isArray(args) || Object.keys(args).length > 0
-      ? { problem: "noArguments" }
-      : { run: async (env, user) => ({ data: await read(env, user) }) };
-}
-
-/**
- * The tools in a fixed order. `outputSchema` of each tool: JSON Schema 2020-12 of the strict answer
- * shapes in `read-model.ts`. The file is static, because `z.toJSONSchema` adds 10 KB gzip and CPU
- * to every isolate. A test fails if the file and the shapes differ.
- */
-const TOOLS: readonly Tool[] = [
-  {
-    name: "list_accounts",
-    action: "mcp:read",
-    inputSchema: NO_INPUT,
-    openWorld: false,
-    prepare: withoutInput((env, user) => readAccounts(env.DB, user.id)),
-  },
-  {
-    name: "list_rules",
-    action: "mcp:read",
-    inputSchema: NO_INPUT,
-    openWorld: false,
-    prepare: withoutInput((env, user) => readRules(env, user.id)),
-  },
-  {
-    name: "get_sync_status",
-    action: "mcp:read",
-    inputSchema: NO_INPUT,
-    openWorld: false,
-    prepare: withoutInput((env, user) => readSyncStatus(env.DB, user.id)),
-  },
-  {
-    name: "list_events",
-    action: "events:read",
-    inputSchema: LIST_EVENTS_INPUT_SCHEMA,
-    openWorld: true,
-    prepare: (args) => {
-      const parsed = parseListEventsInput(args ?? {});
-      if ("problem" in parsed) return parsed;
-      return {
-        run: async (env, user) => {
-          const result = await listEvents(env, user.id, parsed.ok);
-          return "problem" in result ? result : { data: result.ok };
-        },
-      };
-    },
-  },
-];
-
 /**
  * The tools the request may see and call. A tool the user may not call does not exist. Both the
  * user's role and the credential decide: a token or app that the user did not allow to read events
  * does not see `list_events`, and neither does any credential without MCP_EVENTS_ENABLED=1.
  */
-function toolsOf(c: Context<AppEnv>): Tool[] {
+function toolsOf(c: Context<AppEnv>): Operation[] {
   const user = c.get("user");
-  if (!user) throw new Error("the MCP route requires a user");
-  const granted = credentialActions(c.get("credentialScope") ?? "");
+  const credential = c.get("credential");
+  if (!user || !credential) throw new Error("the MCP route requires a user and a credential");
+  const granted = credentialActions(credential.scopes.join(" "));
   const events = mcpEventsEnabled(c.env);
-  return permitted(user, TOOLS).filter(
-    (tool) => granted.has(tool.action) && (tool.action !== "events:read" || events),
+  return OPERATIONS.filter(
+    (tool) =>
+      can(user, tool.permission) &&
+      granted.has(tool.permission) &&
+      (tool.permission !== "events:read" || events),
   );
 }
 
@@ -267,13 +188,9 @@ mcp.use("*", async (c, next) => {
     return rpcError(c, 503, undefined, SERVER_ERROR, t.errors.notReady);
   }
   const authorization = c.req.header("authorization");
-  const issuer = oauthIssuer(c.env, c.req.url);
-  const bearer = /^bearer +(\S+)$/i.exec(authorization ?? "")?.[1];
-  const user =
-    bearer && isAccessToken(bearer)
-      ? await authenticateAccessToken(c.env, bearer, issuer)
-      : await authenticateToken(c.env, authorization);
-  if (!user) {
+  const authenticated = await authenticate(c.req.raw, c.env);
+  if (!authenticated) {
+    const issuer = oauthIssuer(c.env, c.req.url);
     // RFC 6750: a request without credentials gets no error code, a refused token gets one.
     // The metadata URL lets a client find the authorization server (RFC 9728 5.1).
     const metadata = `resource_metadata="${resourceMetadataUrl(issuer)}", scope="${OAUTH_SCOPE}"`;
@@ -286,11 +203,12 @@ mcp.use("*", async (c, next) => {
   // The token stays, as after a change of the access policy; the org's setting may come back.
   // No `insufficient_scope` challenge: a client would start a new authorization, which the
   // consent page refuses as well.
+  const { user, credential } = authenticated;
   if (!can(user, "mcp:read")) {
     return rpcError(c, 403, undefined, SERVER_ERROR, t.errors.membersOff);
   }
   c.set("user", user);
-  c.set("credentialScope", user.scope);
+  c.set("credential", credential);
   await next();
 });
 
@@ -387,15 +305,16 @@ function toolList(c: Context<AppEnv>) {
   const t = messages(c);
   return toolsOf(c).map((tool) => ({
     name: tool.name,
-    title: t.titles[tool.name],
-    description: t.tools[tool.name],
+    title: t.titles[tool.messages],
+    description: t.tools[tool.messages],
     inputSchema: tool.inputSchema,
-    outputSchema: outputSchemas[tool.name],
+    outputSchema: tool.outputSchema,
     annotations: {
       readOnlyHint: true,
       destructiveHint: false,
       idempotentHint: true,
-      openWorldHint: tool.openWorld,
+      // The tool reads the calendars at the providers, not only the deployment's database.
+      openWorldHint: tool.source !== "d1",
     },
   }));
 }
