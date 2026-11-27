@@ -170,6 +170,11 @@ async function capture(): Promise<Record<string, { status: number; body: string 
   return answers;
 }
 
+/** The server's version changes with each release; the fixture names it as `<version>`. */
+function withoutVersion(body: string): string {
+  return body.replace(/(serverInfo":\{"name":"[^"]*","version":)"[^"]*"/g, '$1"<version>"');
+}
+
 /**
  * The fixture's text: each distinct body once, and per combination its status and the index of its
  * body. The bodies stay byte for byte; the list keeps the file small.
@@ -178,7 +183,8 @@ function pinnable(answers: Record<string, { status: number; body: string }>): st
   const bodies: string[] = [];
   const index = new Map<string, number>();
   const keyed: Record<string, [number, number]> = {};
-  for (const [key, answer] of Object.entries(answers)) {
+  for (const [key, raw] of Object.entries(answers)) {
+    const answer = { ...raw, body: withoutVersion(raw.body) };
     let at = index.get(answer.body);
     if (at === undefined) {
       at = bodies.push(answer.body) - 1;
