@@ -1,9 +1,14 @@
 import { describe, expect, it } from "vitest";
 import type { Credential } from "../src/api/authenticate";
 import { OPERATIONS } from "../src/api/operations";
-import { can, type PermissionUser } from "../src/authorization";
-import { ACTIONS, type Action, type McpForMembers } from "../src/permissions";
-import * as oracle from "../src/permissions";
+import {
+  ACTIONS,
+  can,
+  type Action,
+  type McpForMembers,
+  type PermissionUser,
+} from "../src/permissions";
+import * as oracle from "./permissions-oracle";
 
 /**
  * The permitkit adapter against the hand-written checks it replaces, over every role, org MCP

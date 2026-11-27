@@ -1,6 +1,6 @@
 import { recordAudit } from "./audit";
 import { base64url, signPayload, verifyPayload } from "./session";
-import { can, credentialActions, EVENTS_SCOPE, READ_SCOPE } from "./permissions";
+import { can, EVENTS_SCOPE, READ_SCOPE, scopePermissions } from "./permissions";
 import { loadUser, type SignedInUser } from "./users";
 
 /**
@@ -1044,7 +1044,7 @@ export async function listConnectedApps(
   ]);
   return (listed?.results ?? []).map(({ scope, ...app }) => ({
     ...app,
-    events: credentialActions(scope).has("events:read"),
+    events: scopePermissions(scope.split(" ")).includes("events:read"),
   }));
 }
 

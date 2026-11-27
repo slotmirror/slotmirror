@@ -1,10 +1,11 @@
 import { describe, expect, it } from "vitest";
 import { app, permissionGate } from "../src/app";
+import type { Credential } from "../src/api/authenticate";
 import {
   ACTIONS,
   can,
   parseMcpForMembers,
-  permitted,
+  scopePermissions,
   type Action,
   type McpForMembers,
 } from "../src/permissions";
@@ -28,7 +29,7 @@ const EXPECTED: Record<Action, [boolean, boolean, boolean]> = {
   "apps:connect": [false, true, true],
   "mcp:read": [false, true, true],
   "mcp:write": [false, false, false],
-  // The role allows it; the credential and MCP_EVENTS_ENABLED decide too (`credentialActions`).
+  // The role allows it; the credential and MCP_EVENTS_ENABLED decide too (`scopePermissions`).
   "events:read": [false, true, true],
   "users:read": [false, false, true],
   "users:manage": [false, false, true],
@@ -52,7 +53,10 @@ describe("can", () => {
   for (const [label, role, mcpForMembers, column] of principals) {
     it(`grants the expected actions to a ${label}`, () => {
       const actual = Object.fromEntries(
-        ACTIONS.map((action) => [action, can({ role, mcpForMembers }, action)]),
+        ACTIONS.map((action) => [
+          action,
+          can({ id: "user-1", orgId: "default", role, mcpForMembers }, action),
+        ]),
       );
       const expected = Object.fromEntries(
         ACTIONS.map((action) => [action, EXPECTED[action][column]]),
@@ -61,16 +65,29 @@ describe("can", () => {
     });
   }
 
-  it("keeps only the items whose action the principal has", () => {
-    const tools = [
-      { name: "read", action: "mcp:read" as const },
-      { name: "write", action: "mcp:write" as const },
-    ];
-    const names = (role: Role, mcpForMembers: McpForMembers) =>
-      permitted({ role, mcpForMembers }, tools).map((tool) => tool.name);
-    expect(names("admin", "off")).toEqual(["read"]);
-    expect(names("member", "all")).toEqual(["read"]);
-    expect(names("member", "off")).toEqual([]);
+  it("lets a credential narrow the role, never widen it", () => {
+    const credential = (scope: string): Credential => ({
+      kind: "api_token",
+      id: "token-1",
+      scopes: scope.split(" "),
+      expiresAt: "2036-01-01T00:00:00.000Z",
+    });
+    const allows = (role: Role, mcpForMembers: McpForMembers, scope: string, action: Action) =>
+      can({ id: "user-1", orgId: "default", role, mcpForMembers }, action, credential(scope));
+    expect(allows("admin", "off", "read", "mcp:read")).toBe(true);
+    expect(allows("admin", "off", "read", "events:read")).toBe(false);
+    expect(allows("admin", "off", "read events", "events:read")).toBe(true);
+    expect(allows("member", "off", "read events", "mcp:read")).toBe(false);
+    // A credential carries only MCP actions, also for an admin.
+    expect(allows("admin", "all", "read events", "users:read")).toBe(false);
+    expect(allows("admin", "all", "read events", "mcp:write")).toBe(false);
+  });
+
+  it("reads the permissions of a stored scope", () => {
+    expect(scopePermissions(["read"])).toEqual(["mcp:read"]);
+    expect(scopePermissions(["read", "events"])).toEqual(["mcp:read", "events:read"]);
+    expect(scopePermissions(["mcp:read", "mcp:events"])).toEqual(["mcp:read", "events:read"]);
+    expect(scopePermissions(["write"])).toEqual([]);
   });
 
   it("reads an unknown stored setting as off", () => {

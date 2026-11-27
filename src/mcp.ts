@@ -11,7 +11,7 @@ import { countingRows } from "./d1-rows";
 import { OAUTH_SCOPE, oauthIssuer, resourceMetadataUrl } from "./mcp-oauth";
 import { i18nFor, type Messages } from "./i18n";
 import { MAX_WINDOW_DAYS } from "./mcp-events";
-import { can, credentialActions } from "./permissions";
+import { can } from "./permissions";
 import { log } from "./telemetry";
 import { buildVersionLabel } from "./version";
 
@@ -66,13 +66,10 @@ function toolsOf(c: Context<AppEnv>): Operation[] {
   const user = c.get("user");
   const credential = c.get("credential");
   if (!user || !credential) throw new Error("the MCP route requires a user and a credential");
-  const granted = credentialActions(credential.scopes.join(" "));
   const events = mcpEventsEnabled(c.env);
   return OPERATIONS.filter(
     (tool) =>
-      can(user, tool.permission) &&
-      granted.has(tool.permission) &&
-      (tool.permission !== "events:read" || events),
+      can(user, tool.permission, credential) && (tool.permission !== "events:read" || events),
   );
 }
 
