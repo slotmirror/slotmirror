@@ -14,9 +14,16 @@ import { BASE, signIn } from "./helpers";
 
 /**
  * The MCP answers that a refactor of the tool catalog or the permission check must keep byte for
- * byte: `tools/list` and refused or failed calls, for every combination of role, org setting,
- * credential, MCP_EVENTS_ENABLED, protocol era and language. The fixtures were captured before the
- * operation catalog and permitkit replaced the hand-written tool list and `can`.
+ * byte. The fixture holds status and body (plus `WWW-Authenticate` where the answer has one) of:
+ * - `tools/list` and three refused calls (unknown tool, arguments to a tool without arguments, bad
+ *   `list_events` arguments), for every role (admin, member; MCP for members on or off), credential
+ *   (personal token or OAuth grant, with or without event access), MCP_EVENTS_ENABLED, protocol era
+ *   and language;
+ * - one successful call of each tool, for admin and member with an event credential, both eras;
+ * - `initialize` and `server/discover` in both languages;
+ * - the 401 answers without a token, with an unknown token and with a forged access token;
+ * - the 404 answer while MCP_ENABLED is off.
+ * The fixture was captured on the code from before the operation catalog and permitkit.
  */
 
 const servedSchemas = servedSchemasRaw as string;
@@ -26,17 +33,23 @@ const pinnedAnswers = pinnedAnswersRaw as string;
 const MODERN = "2026-07-28";
 const RESOURCE = `${BASE}/mcp`;
 
-type Role = "admin" | "member" | "member-mcp-off";
+type Role = "admin" | "member" | "member-mcp-off" | "admin-mcp-off";
 type Credential = "pat-read" | "pat-events" | "oauth-read" | "oauth-events";
 
-const ROLES: readonly Role[] = ["admin", "member", "member-mcp-off"];
+const ROLES: readonly Role[] = ["admin", "member", "member-mcp-off", "admin-mcp-off"];
 const CREDENTIALS: readonly Credential[] = ["pat-read", "pat-events", "oauth-read", "oauth-events"];
 const EVENTS_FLAGS = ["1", ""] as const;
 const ERAS = ["modern", "legacy"] as const;
 const LANGUAGES = ["en", "de"] as const;
 
 /** Calls whose answers do not touch user data, so that they stay the same across runs. */
-const CALLS: readonly { key: string; method: string; params?: object }[] = [
+interface Call {
+  key: string;
+  method: string;
+  params?: object;
+}
+
+const CALLS: readonly Call[] = [
   { key: "tools/list", method: "tools/list" },
   { key: "call:unknown", method: "tools/call", params: { name: "no_such_tool", arguments: {} } },
   {
@@ -51,11 +64,52 @@ const CALLS: readonly { key: string; method: string; params?: object }[] = [
   },
 ];
 
+/** One successful call of each tool. The events window lies in the future and matches no account. */
+const SUCCESSFUL_CALLS: readonly Call[] = [
+  { key: "call:list_accounts", method: "tools/call", params: { name: "list_accounts" } },
+  { key: "call:list_rules", method: "tools/call", params: { name: "list_rules" } },
+  { key: "call:get_sync_status", method: "tools/call", params: { name: "get_sync_status" } },
+  {
+    key: "call:list_events",
+    method: "tools/call",
+    params: {
+      name: "list_events",
+      arguments: {
+        start: "2036-01-05",
+        end: "2036-01-06",
+        timeZone: "UTC",
+        accounts: ["nobody@example.com"],
+      },
+    },
+  },
+];
+
 const EMAILS: Record<Role, string> = {
   admin: "admin@example.com",
   member: "golden-member@org.example",
   "member-mcp-off": "golden-member@org.example",
+  "admin-mcp-off": "admin@example.com",
 };
+
+/** Two accounts with a calendar each and one rule between them, with fixed IDs. */
+async function seedData(userId: string, prefix: string) {
+  await env.DB.batch([
+    env.DB.prepare(
+      `INSERT OR IGNORE INTO accounts (id, user_id, provider, email)
+       VALUES (?1 || '-a', ?2, 'microsoft', ?1 || '-a@example.com'),
+              (?1 || '-b', ?2, 'microsoft', ?1 || '-b@example.com')`,
+    ).bind(prefix, userId),
+    env.DB.prepare(
+      `INSERT OR IGNORE INTO calendars (id, account_id, remote_id, name)
+       VALUES (?1 || '-ca', ?1 || '-a', 'remote-a', 'Work'),
+              (?1 || '-cb', ?1 || '-b', 'remote-b', 'Home')`,
+    ).bind(prefix),
+    env.DB.prepare(
+      `INSERT OR IGNORE INTO rules (id, user_id, source_calendar_id, target_calendar_id, options)
+       VALUES (?1 || '-rule', ?2, ?1 || '-ca', ?1 || '-cb', '{}')`,
+    ).bind(prefix, userId),
+  ]);
+}
 
 async function setMembers(value: "all" | "off") {
   await env.DB.prepare("UPDATE orgs SET mcp_for_members = ? WHERE id = 'default'")
@@ -88,6 +142,7 @@ async function oauthToken(userId: string, sessionVersion: number, scope: string)
 
 async function credentialsFor(role: Role): Promise<Record<Credential, string>> {
   const { user } = await signIn(EMAILS[role]);
+  await seedData(user.id, role.startsWith("admin") ? "golden-admin" : "golden-member");
   const pat = async (events: boolean) => {
     const created = await createApiToken(env, user, { name: "golden", days: 30, events });
     if (!created) throw new Error("no token");
@@ -102,11 +157,12 @@ async function credentialsFor(role: Role): Promise<Record<Credential, string>> {
 }
 
 async function send(
-  token: string,
+  token: string | null,
   era: (typeof ERAS)[number],
   language: (typeof LANGUAGES)[number],
   events: string,
-  call: (typeof CALLS)[number],
+  call: Call,
+  overrides: Partial<Env> = {},
 ) {
   const params = call.params ?? {};
   const name = (params as { name?: string }).name;
@@ -127,7 +183,7 @@ async function send(
       : { jsonrpc: "2.0", id: 7, method: call.method, params };
   const headers: Record<string, string> = {
     "content-type": "application/json",
-    authorization: `Bearer ${token}`,
+    ...(token === null ? {} : { authorization: `Bearer ${token}` }),
     "accept-language": language,
     ...(era === "modern"
       ? {
@@ -140,19 +196,27 @@ async function send(
   const ctx = createExecutionContext();
   const response = await worker.fetch(
     new Request(RESOURCE, { method: "POST", headers, body: JSON.stringify(body) }),
-    { ...env, MCP_EVENTS_ENABLED: events },
+    { ...env, MCP_EVENTS_ENABLED: events, ...overrides },
     ctx,
   );
   await waitOnExecutionContext(ctx);
-  return { status: response.status, body: await response.text() };
+  const challenge = response.headers.get("www-authenticate");
+  const text = await response.text();
+  return {
+    status: response.status,
+    body: challenge === null ? text : `WWW-Authenticate: ${challenge}\n${text}`,
+  };
 }
 
 /** Every answer, keyed by its combination, in a fixed order. */
 async function capture(): Promise<Record<string, { status: number; body: string }>> {
   const answers: Record<string, { status: number; body: string }> = {};
+  // A user holds at most five personal tokens, so later calls reuse these.
+  const issued: Partial<Record<Role, Record<Credential, string>>> = {};
   for (const role of ROLES) {
-    await setMembers(role === "member-mcp-off" ? "off" : "all");
+    await setMembers(role.endsWith("mcp-off") ? "off" : "all");
     const tokens = await credentialsFor(role);
+    issued[role] = tokens;
     for (const credential of CREDENTIALS) {
       for (const events of EVENTS_FLAGS) {
         for (const era of ERAS) {
@@ -167,6 +231,72 @@ async function capture(): Promise<Record<string, { status: number; body: string 
     }
   }
   await setMembers("all");
+  if (!issued.admin || !issued.member) throw new Error("no tokens");
+  const tokens = { admin: issued.admin, member: issued.member };
+  for (const role of ["admin", "member"] as const) {
+    for (const credential of ["pat-events", "oauth-events"] as const) {
+      for (const era of ERAS) {
+        for (const call of SUCCESSFUL_CALLS) {
+          const key = [role, credential, "events=1", era, "en", call.key];
+          answers[key.join(" ")] = await send(tokens[role][credential], era, "en", "1", call);
+        }
+      }
+    }
+  }
+  const initialize: Call = {
+    key: "initialize",
+    method: "initialize",
+    params: {
+      protocolVersion: "2025-11-25",
+      capabilities: {},
+      clientInfo: { name: "golden", version: "1" },
+    },
+  };
+  const discover: Call = { key: "server/discover", method: "server/discover" };
+  const list: Call = { key: "tools/list", method: "tools/list" };
+  for (const language of LANGUAGES) {
+    const token = tokens.admin["pat-read"];
+    answers[`admin pat-read legacy ${language} initialize`] = await send(
+      token,
+      "legacy",
+      language,
+      "1",
+      initialize,
+    );
+    answers[`admin pat-read modern ${language} server/discover`] = await send(
+      token,
+      "modern",
+      language,
+      "1",
+      discover,
+    );
+    answers[`no token ${language} tools/list`] = await send(null, "legacy", language, "1", list);
+    answers[`unknown token ${language} tools/list`] = await send(
+      `sm_pat_${"A".repeat(43)}`,
+      "legacy",
+      language,
+      "1",
+      list,
+    );
+    answers[`forged access token ${language} tools/list`] = await send(
+      "sm_oat_forged",
+      "legacy",
+      language,
+      "1",
+      list,
+    );
+  }
+  answers["admin pat-read mcp-off tools/list"] = await send(
+    tokens.admin["pat-read"],
+    "legacy",
+    "en",
+    "1",
+    list,
+    { MCP_ENABLED: "" },
+  );
+  answers["no token mcp-off tools/list"] = await send(null, "legacy", "en", "1", list, {
+    MCP_ENABLED: "",
+  });
   return answers;
 }
 
@@ -207,7 +337,7 @@ describe("MCP golden answers", () => {
     expect(servedSchemas).toBe(pinnedSchemas);
   });
 
-  it("keeps tools/list and refused calls byte for byte for every role, credential and flag", () => {
+  it("keeps the pinned answers byte for byte for every role, credential and flag", () => {
     // Control: the credential and the flag change the list, so the fixture pins both. With the
     // flag on, a credential without event access lists fewer tools; with it off, both list the same.
     const list = (role: Role, credential: Credential, events: string) => {
