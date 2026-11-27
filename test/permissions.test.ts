@@ -11,6 +11,7 @@ import {
 } from "../src/permissions";
 import { ROUTE_NEEDS } from "../src/route-permissions";
 import type { Role } from "../src/access";
+import { captureLogs } from "./telemetry";
 
 /**
  * The expected grants, written out by hand so that a change to the mapping shows here. Columns:
@@ -96,6 +97,33 @@ describe("can", () => {
     expect(parseMcpForMembers("ALL")).toBe("off");
     expect(parseMcpForMembers(null)).toBe("off");
     expect(parseMcpForMembers(1)).toBe("off");
+  });
+});
+
+describe("refused decisions", () => {
+  it("denies a value that permitkit refuses and logs only the reason", () => {
+    const logs = captureLogs();
+    try {
+      const user = {
+        id: "user-1",
+        orgId: "default",
+        role: "admin" as const,
+        mcpForMembers: "all" as const,
+      };
+      // Control: the same user in a valid org is allowed and logs nothing.
+      expect(can(user, "accounts:read")).toBe(true);
+      expect(logs.find("permissions.decision_refused")).toEqual([]);
+      expect(can({ ...user, orgId: "" }, "accounts:read")).toBe(false);
+      expect(can(user, "nope:read" as Action)).toBe(false);
+      const refused = logs.find("permissions.decision_refused");
+      expect(refused.map((record) => record.fields)).toEqual([
+        { reason: "invalid_request" },
+        { reason: "unknown_permission" },
+      ]);
+      expect(JSON.stringify(refused)).not.toContain("user-1");
+    } finally {
+      logs.restore();
+    }
   });
 });
 

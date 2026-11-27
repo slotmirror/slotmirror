@@ -5,12 +5,14 @@ import {
   type AccessRequest,
   type Actor,
   type CatalogDefinition,
+  type CompiledPolicy,
   type RoleAssignment,
   type Scope,
 } from "permitkit";
 import * as z from "zod/mini";
 import type { Role } from "./access";
 import type { Credential } from "./api/authenticate";
+import { log } from "./telemetry";
 
 /**
  * Every action that a route or an MCP tool can ask for, as `resource:verb`. Each is a permitkit
@@ -116,22 +118,7 @@ const grant = (id: string, permissions: readonly Action[]) => ({
   limits: { kind: "unlimited" } as const,
 });
 
-/**
- * slotmirror's roles and credentials as a permitkit policy. permitkit decides; slotmirror keeps
- * which route needs which action, the MCP flags, the admission at sign-in, the `user_id` filter of
- * every query and the tool-call budgets.
- *
- * - Each action `<resource>:<verb>` is a permitkit permission of the same name.
- * - Roles: `admin`, `member`, and `mcp-member` for a member of an org that allows MCP to members.
- *   Each assignment applies to the user's org; each request names that org on its resource.
- * - A browser session acts directly (`act: null`). A bearer credential acts as an agent with a
- *   grant from its user: the effective right is role ∩ grant.
- * - No deny rules, no approval rules, separation of duties off. No decision record is stored.
- *
- * Built once per isolate: `can` runs several times per request.
- */
-const CATALOG = defineCatalog(catalogDefinition());
-const POLICY = compilePolicy(CATALOG, {
+const POLICY_DOCUMENT = {
   schema: 2,
   version: "slotmirror-roles-1",
   roles: {
@@ -146,7 +133,34 @@ const POLICY = compilePolicy(CATALOG, {
     requesterNeverApprovesSameType: false,
     exclusiveRequestAndApproveRoles: false,
   },
-});
+};
+
+/**
+ * slotmirror's roles and credentials as a permitkit policy. permitkit decides; slotmirror keeps
+ * which route needs which action, the MCP flags, the admission at sign-in, the `user_id` filter of
+ * every query and the tool-call budgets.
+ *
+ * - Each action `<resource>:<verb>` is a permitkit permission of the same name.
+ * - Roles: `admin`, `member`, and `mcp-member` for a member of an org that allows MCP to members.
+ *   Each assignment applies to the user's org; each request names that org on its resource.
+ * - A browser session acts directly (`act: null`). A bearer credential acts as an agent with a
+ *   grant from its user: the effective right is role ∩ grant.
+ * - No deny rules, no approval rules, separation of duties off. No decision record is stored.
+ *
+ * Built once per isolate: `can` runs several times per request. If building fails, every check
+ * denies and the failure is logged once. The module must still load: sync and webhooks import it
+ * through `src/users.ts`.
+ */
+const POLICY: CompiledPolicy | null = compiledPolicy();
+
+function compiledPolicy(): CompiledPolicy | null {
+  try {
+    return compilePolicy(defineCatalog(catalogDefinition()), POLICY_DOCUMENT);
+  } catch (error) {
+    log.error("permissions.policy_failed", {}, error);
+    return null;
+  }
+}
 
 /**
  * The permissions that a credential carries, from its stored scope. A personal token stores
@@ -215,5 +229,12 @@ export function can(
     resource: { type: resource, properties: { [ORG]: user.orgId } },
     context: { now: new Date(now).toISOString() },
   };
-  return decide(POLICY, request).allowed;
+  if (POLICY === null) return false;
+  const decision = decide(POLICY, request);
+  // These deny without a rule: a value that permitkit refuses, or an action outside its catalog.
+  // The log names only the reason, never the user, the credential or the request.
+  if (decision.reason === "invalid_request" || decision.reason === "unknown_permission") {
+    log.error("permissions.decision_refused", { reason: decision.reason });
+  }
+  return decision.allowed;
 }
