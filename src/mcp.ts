@@ -63,14 +63,16 @@ const SERVER_INFO = () => ({ name: APP_NAME, version: buildVersionLabel() ?? "de
  * does not see `list_events`, and neither does any credential without MCP_EVENTS_ENABLED=1.
  */
 function toolsOf(c: Context<AppEnv>): Operation[] {
+  return OPERATIONS.filter((tool) => mayCall(c, tool));
+}
+
+/** Whether the request may see and call one tool. The flag comes first: it costs no decision. */
+function mayCall(c: Context<AppEnv>, tool: Operation): boolean {
   const user = c.get("user");
   const credential = c.get("credential");
   if (!user || !credential) throw new Error("the MCP route requires a user and a credential");
-  const events = mcpEventsEnabled(c.env);
-  return OPERATIONS.filter(
-    (tool) =>
-      can(user, tool.permission, credential) && (tool.permission !== "events:read" || events),
-  );
+  if (tool.permission === "events:read" && !mcpEventsEnabled(c.env)) return false;
+  return can(user, tool.permission, credential);
 }
 
 function problemText(t: Messages["mcp"], problem: Problem): string {
@@ -382,8 +384,10 @@ async function callTool(
   respond: (result: object) => Response,
 ) {
   const t = messages(c);
-  const tool = toolsOf(c).find((candidate) => candidate.name === message.params?.name);
-  if (!tool) return rpcError(c, 200, message.id, INVALID_PARAMS, t.errors.unknownTool);
+  // Decide only the named tool, not every tool of the list.
+  const tool = OPERATIONS.find((candidate) => candidate.name === message.params?.name);
+  if (!tool || !mayCall(c, tool))
+    return rpcError(c, 200, message.id, INVALID_PARAMS, t.errors.unknownTool);
   // Since 2025-11-25, input errors are tool errors: the model reads them and can correct the call.
   const toolError = (text: string) => respond({ content: [{ type: "text", text }], isError: true });
   const prepared = tool.prepare(message.params?.arguments ?? {});
