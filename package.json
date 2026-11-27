@@ -30,6 +30,7 @@
   },
   "dependencies": {
     "hono": "4.13.20",
+    "permitkit": "file:../_vendor/permitkit-aee75d7",
     "zod": "4.6.7"
   },
   "devDependencies": {
