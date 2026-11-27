@@ -192,9 +192,10 @@ function pinnable(answers: Record<string, { status: number; body: string }>): st
 describe("MCP golden answers", () => {
   let answers: Record<string, { status: number; body: string }>;
 
+  // 384 requests: more than the default hook timeout of 10 s on a loaded machine.
   beforeAll(async () => {
     answers = await capture();
-  });
+  }, 120_000);
 
   it("keeps the output schemas byte for byte", () => {
     expect(servedSchemas).toBe(pinnedSchemas);
