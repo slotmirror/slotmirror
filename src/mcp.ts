@@ -304,8 +304,8 @@ function toolList(c: Context<AppEnv>) {
   const t = messages(c);
   return toolsOf(c).map((tool) => ({
     name: tool.name,
-    title: t.titles[tool.messages],
-    description: t.tools[tool.messages],
+    title: t.titles[tool.name],
+    description: t.tools[tool.name],
     inputSchema: tool.inputSchema,
     outputSchema: tool.outputSchema,
     annotations: {

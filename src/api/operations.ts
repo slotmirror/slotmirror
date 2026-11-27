@@ -45,9 +45,8 @@ export type OperationRun = (
 ) => Promise<{ data: object } | { problem: Problem }>;
 
 export interface Operation {
+  /** Also the key of the title and description in `mcp.titles` and `mcp.tools` of `src/i18n/`. */
   name: OperationName;
-  /** The key of the title and description in `mcp.titles` and `mcp.tools` of `src/i18n/`. */
-  messages: OperationName;
   /** The permission that the user and the credential must both have. */
   permission: Action;
   source: DataSource;
@@ -80,7 +79,6 @@ function withoutInput(
 export const OPERATIONS: readonly Operation[] = [
   {
     name: "list_accounts",
-    messages: "list_accounts",
     permission: "mcp:read",
     source: "d1",
     inputSchema: NO_INPUT,
@@ -90,7 +88,6 @@ export const OPERATIONS: readonly Operation[] = [
   },
   {
     name: "list_rules",
-    messages: "list_rules",
     permission: "mcp:read",
     source: "d1",
     inputSchema: NO_INPUT,
@@ -100,7 +97,6 @@ export const OPERATIONS: readonly Operation[] = [
   },
   {
     name: "get_sync_status",
-    messages: "get_sync_status",
     permission: "mcp:read",
     source: "d1",
     inputSchema: NO_INPUT,
@@ -110,7 +106,6 @@ export const OPERATIONS: readonly Operation[] = [
   },
   {
     name: "list_events",
-    messages: "list_events",
     permission: "events:read",
     source: "account-read",
     inputSchema: LIST_EVENTS_INPUT_SCHEMA,
