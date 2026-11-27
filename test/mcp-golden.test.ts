@@ -201,13 +201,18 @@ describe("MCP golden answers", () => {
   });
 
   it("keeps tools/list and refused calls byte for byte for every role, credential and flag", () => {
-    // Control: the combinations differ, so a check that ignored the credential would fail.
-    const lists = new Set(
-      Object.entries(answers)
-        .filter(([key]) => key.endsWith(" tools/list"))
-        .map(([, answer]) => answer.body),
-    );
-    expect(lists.size).toBeGreaterThan(4);
+    // Control: the credential and the flag change the list, so the fixture pins both. With the
+    // flag on, a credential without event access lists fewer tools; with it off, both list the same.
+    const list = (role: Role, credential: Credential, events: string) => {
+      const answer = answers[`${role} ${credential} events=${events} modern en tools/list`];
+      if (!answer) throw new Error(`no answer for ${role} ${credential} ${events}`);
+      return answer.body;
+    };
+    for (const role of ["admin", "member"] as const) {
+      expect(list(role, "pat-read", "1")).not.toBe(list(role, "pat-events", "1"));
+      expect(list(role, "oauth-read", "1")).not.toBe(list(role, "oauth-events", "1"));
+      expect(list(role, "pat-read", "off")).toBe(list(role, "pat-events", "off"));
+    }
     expect(pinnable(answers)).toBe(pinnedAnswers);
   });
 });
