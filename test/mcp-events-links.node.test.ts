@@ -10,19 +10,21 @@ describe("withoutLinks on long titles", () => {
   // Inputs end in a word: a rule anchored at the end of the text fails only then.
   // Times are CPU time of this thread, not wall-clock time. Wall-clock time also counts the time
   // the scheduler gives to other processes: at load 100 a long sample lost far more of it than a
-  // short one, and linear shapes reached ratios of 85.
+  // short one, and linear shapes reached ratios of 85. Node before 23.9 has no threadCpuUsage; there
+  // the fallback counts the whole process, which also holds the GC and compiler threads. CI runs 24.
   const cpuMs = () => {
     const { user, system } = process.threadCpuUsage?.() ?? process.cpuUsage();
     return (user + system) / 1000;
   };
   const SMALL = 12_000;
-  const GROWTH = 8;
-  // Linear shapes measured 6.5 to 13.5 on a loaded Mac (cache effects lift them over 8); a
-  // quadratic rule measured 54 to 77. 24 leaves room on both sides.
-  const MAX_RATIO = 24;
-  // One call on the large size. A linear rule takes a few ms; the old regex pipeline would take
-  // minutes. A slow rule fails after one call instead of after all samples, and the ceiling also
-  // fails a rule whose ratio stays under MAX_RATIO (n ** 1.5 gives 22.6) once one call costs 500 ms.
+  // At 8 an n ** 1.5 rule (ratio 22.6) was hard to tell from a linear one, so the large size is 16
+  // times the small one: n ** 1.5 gives 64, a quadratic rule 256.
+  const GROWTH = 16;
+  // Linear shapes measured 10.5 to 29.5 in CPU time at load 130 to 290 (cache effects lift them
+  // over 16). 44 leaves about 1.45 times room to both the linear maximum and n ** 1.5.
+  const MAX_RATIO = 44;
+  // One call on the large size. A linear rule took at most 150 ms; the old regex pipeline would take
+  // minutes. A slow rule fails after one call instead of after all samples.
   const MAX_LARGE_CALL_MS = 500;
   // A sample of the small size lasts at least this long, so that the timer resolution does not
   // decide the ratio. The number of calls per sample grows until it does.
