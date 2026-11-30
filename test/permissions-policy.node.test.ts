@@ -1,3 +1,4 @@
+import type { AccessRequest, CompiledPolicy } from "permitkit";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { LogRecord } from "../src/telemetry";
 
@@ -21,7 +22,12 @@ async function loadPermissions() {
   return { can, records };
 }
 
-const admin = { id: "u", orgId: "default", role: "admin" as const, mcpForMembers: "all" as const };
+const admin = {
+  id: "u",
+  orgId: "default",
+  role: "admin" as const,
+  mcpForMembers: "all" as const,
+};
 
 describe("a policy that does not compile", () => {
   it("still loads the module, denies every check and logs once", async () => {
@@ -38,6 +44,51 @@ describe("a policy that does not compile", () => {
   });
 
   it("allows as before when the policy compiles", async () => {
+    const { can, records } = await loadPermissions();
+    expect(can(admin, "accounts:read")).toBe(true);
+    expect(records).toEqual([]);
+  });
+});
+
+describe("loading the module", () => {
+  it("decides one allowed request for an admin, a member and a bearer credential before any check, and logs nothing", async () => {
+    const decisions: { actor: string; roles: string[]; allowed: boolean }[] = [];
+    vi.doMock("permitkit", async (original) => {
+      const permitkit = await original<typeof import("permitkit")>();
+      return {
+        ...permitkit,
+        decide: (policy: CompiledPolicy, request: AccessRequest) => {
+          const decision = permitkit.decide(policy, request);
+          const { subject } = request;
+          decisions.push({
+            actor: subject.act === null ? "session" : subject.act.type,
+            roles: subject.roles.map((assignment) => assignment.role),
+            allowed: decision.allowed,
+          });
+          return decision;
+        },
+      };
+    });
+    const { records } = await loadPermissions();
+    expect(decisions).toEqual([
+      { actor: "session", roles: ["admin"], allowed: true },
+      { actor: "session", roles: ["member", "mcp-member"], allowed: true },
+      { actor: "agent", roles: ["member", "mcp-member"], allowed: true },
+    ]);
+    expect(records).toEqual([]);
+  });
+
+  it("still loads when a warm-up decision throws, and logs nothing", async () => {
+    vi.doMock("permitkit", async (original) => {
+      const permitkit = await original<typeof import("permitkit")>();
+      return {
+        ...permitkit,
+        decide: (policy: CompiledPolicy, request: AccessRequest) => {
+          if (request.subject.id.startsWith("warm-up")) throw new Error("warm-up broken");
+          return permitkit.decide(policy, request);
+        },
+      };
+    });
     const { can, records } = await loadPermissions();
     expect(can(admin, "accounts:read")).toBe(true);
     expect(records).toEqual([]);

@@ -122,7 +122,9 @@ const POLICY_DOCUMENT = {
   schema: 2,
   version: "slotmirror-roles-1",
   roles: {
-    admin: { grants: [grant("admin", [...SELF_SERVICE, ...MEMBER_MCP, ...ADMIN_ONLY])] },
+    admin: {
+      grants: [grant("admin", [...SELF_SERVICE, ...MEMBER_MCP, ...ADMIN_ONLY])],
+    },
     member: { grants: [grant("self-service", SELF_SERVICE)] },
     // `mcp:write` belongs to nobody until a tool writes.
     "mcp-member": { grants: [grant("member-mcp", MEMBER_MCP)] },
@@ -206,6 +208,31 @@ function agentOf(user: PermissionUser, credential: Credential, permissions: Acti
 }
 
 /**
+ * The permitkit request for a user's action, or null if the credential carries no permission.
+ * permitkit refuses a grant without permissions; such a credential carries nothing.
+ */
+function requestOf(
+  user: PermissionUser,
+  action: Action,
+  credential: Credential | null,
+  now: number,
+): AccessRequest | null {
+  let act: Actor | null = null;
+  if (credential) {
+    const permissions = scopePermissions(credential.scopes);
+    if (permissions.length === 0) return null;
+    act = agentOf(user, credential, permissions);
+  }
+  const [resource = "", verb = ""] = action.split(":");
+  return {
+    subject: { type: "human", id: user.id, roles: rolesOf(user), act },
+    action: { name: verb },
+    resource: { type: resource, properties: { [ORG]: user.orgId } },
+    context: { now: new Date(now).toISOString() },
+  };
+}
+
+/**
  * Whether the user may do the action. Without a credential the user acts in a browser session,
  * and only the roles decide. With a bearer credential, the credential must carry the action too.
  */
@@ -215,21 +242,8 @@ export function can(
   credential: Credential | null = null,
   now = Date.now(),
 ): boolean {
-  let act: Actor | null = null;
-  if (credential) {
-    const permissions = scopePermissions(credential.scopes);
-    // permitkit refuses a grant without permissions; such a credential carries nothing.
-    if (permissions.length === 0) return false;
-    act = agentOf(user, credential, permissions);
-  }
-  const [resource = "", verb = ""] = action.split(":");
-  const request: AccessRequest = {
-    subject: { type: "human", id: user.id, roles: rolesOf(user), act },
-    action: { name: verb },
-    resource: { type: resource, properties: { [ORG]: user.orgId } },
-    context: { now: new Date(now).toISOString() },
-  };
-  if (POLICY === null) return false;
+  const request = requestOf(user, action, credential, now);
+  if (request === null || POLICY === null) return false;
   const decision = decide(POLICY, request);
   // These deny without a rule: a value that permitkit refuses, or an action outside its catalog.
   // The log names only the reason, never the user, the credential or the request.
@@ -237,4 +251,55 @@ export function can(
     log.error("permissions.decision_refused", { reason: decision.reason });
   }
   return decision.allowed;
+}
+
+const WARM_UP_NOW = Date.parse("2026-01-01T00:00:00.000Z");
+const WARM_UP_ADMIN: PermissionUser = {
+  id: "warm-up-admin",
+  orgId: "warm-up",
+  role: "admin",
+  mcpForMembers: "off",
+};
+const WARM_UP_MEMBER: PermissionUser = {
+  id: "warm-up-member",
+  orgId: "warm-up",
+  role: "member",
+  mcpForMembers: "all",
+};
+const WARM_UP_REQUESTS: readonly (readonly [PermissionUser, Action, Credential | null])[] = [
+  [WARM_UP_ADMIN, "users:read", null],
+  [WARM_UP_MEMBER, "rules:read", null],
+  [
+    WARM_UP_MEMBER,
+    "mcp:read",
+    {
+      kind: "api_token",
+      id: "warm-up-token",
+      scopes: [READ_SCOPE],
+      expiresAt: "2026-01-01T01:00:00.000Z",
+    },
+  ],
+];
+
+/**
+ * Decides one allowed request for an admin, a member and a bearer credential while the isolate
+ * loads. The first decisions of an isolate cost several ms of CPU more than later ones, because V8
+ * compiles permitkit's code on first use, and the Free plan allows 10 ms of CPU per request. The
+ * warm-up runs in every isolate that loads this module, including AccountSync Durable Objects and
+ * cron, at a few ms of startup. The decisions are discarded and log nothing, so no later decision
+ * changes.
+ */
+function warmUp(policy: CompiledPolicy): void {
+  for (const [user, action, credential] of WARM_UP_REQUESTS) {
+    const request = requestOf(user, action, credential, WARM_UP_NOW);
+    if (request !== null) decide(policy, request);
+  }
+}
+
+if (POLICY !== null) {
+  try {
+    warmUp(POLICY);
+  } catch {
+    // The first real decision reports the failure.
+  }
 }
