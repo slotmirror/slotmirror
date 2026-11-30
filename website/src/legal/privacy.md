@@ -43,7 +43,7 @@ The site and its documentation use PostHog (EU Cloud, Frankfurt) for statistics.
   PostHog built the hash.
 - Cloudflare derives your country from the IP address of the request. The Worker passes on only
   the two-letter country code and adds it to each event. It passes on no city, region, position or
-  network. PostHog derives none of these, because it keeps no IP address.
+  network.
 - PostHog deletes the events after one year.
 
 Legal basis: Art. 6(1)(f) GDPR. The legitimate interest is to know which pages people read and

@@ -13,6 +13,30 @@ const COUNTRY = /^[A-Z]{2}$/;
 const MAX_EVENTS = 100;
 const NOT_A_COUNTRY = new Set(["XX", "T1"]);
 
+// posthog-js events nest a few levels. A deeper body is not from the site. Parsing and printing
+// very deep JSON costs far more CPU than the Workers Free plan allows, so a linear scan rejects it
+// before JSON.parse runs.
+const MAX_DEPTH = 32;
+
+function tooDeep(text: string): boolean {
+  let depth = 0;
+  let inString = false;
+  for (let i = 0; i < text.length; i++) {
+    const code = text.charCodeAt(i);
+    if (inString) {
+      if (code === 92) i++;
+      else if (code === 34) inString = false;
+    } else if (code === 34) {
+      inString = true;
+    } else if (code === 91 || code === 123) {
+      if (++depth > MAX_DEPTH) return true;
+    } else if (code === 93 || code === 125) {
+      depth--;
+    }
+  }
+  return false;
+}
+
 type Json = Record<string, unknown>;
 
 function isObject(value: unknown): value is Json {
@@ -28,14 +52,10 @@ function isEvent(value: unknown): value is Json {
   );
 }
 
-// posthog-js sends {api_key, batch: [event, ...], sent_at}. A bare event or an array of events
-// is accepted too. Returns the events, or undefined if the value has none of these shapes.
+// posthog-js sends {api_key, batch: [event, ...], sent_at}. A single event object is accepted too.
+// Returns the events, or undefined if the value has neither shape.
 function eventsOf(value: unknown): Json[] | undefined {
-  const list = Array.isArray(value)
-    ? value
-    : isObject(value) && Array.isArray(value.batch)
-      ? value.batch
-      : [value];
+  const list = isObject(value) && Array.isArray(value.batch) ? value.batch : [value];
   if (list.length === 0 || list.length > MAX_EVENTS || !list.every(isEvent)) return undefined;
   return list as Json[];
 }
@@ -50,7 +70,7 @@ export function usableCountry(country: unknown): string | undefined {
 // Returns the new JSON text, or undefined if the body must go on unchanged.
 export function addCountryToJson(text: string, country: unknown): string | undefined {
   const code = usableCountry(country);
-  if (!code) return undefined;
+  if (!code || tooDeep(text)) return undefined;
   try {
     const value: unknown = JSON.parse(text);
     const events = eventsOf(value);
@@ -60,7 +80,6 @@ export function addCountryToJson(text: string, country: unknown): string | undef
       properties[PROPERTY] = code;
       event.properties = properties;
     }
-    // Very deep JSON parses, but stringify then throws a RangeError. The catch covers it.
     return JSON.stringify(value);
   } catch {
     return undefined;

@@ -14,6 +14,12 @@ const batch = (...names: string[]) =>
     sent_at: "2026-11-30T10:00:00.000Z",
   });
 const bytes = (text: string) => new TextEncoder().encode(text).buffer as ArrayBuffer;
+// A valid event whose properties hold nested arrays. It passes the event shape check, so only the
+// depth guard stops it.
+const deepBody = (depth = 9000) =>
+  `{"event":"a","properties":{"x":${"[".repeat(depth)}${"]".repeat(depth)}}}`;
+// The deepest body that fits the size limit.
+const deepestBody = () => deepBody(31_000);
 const country = (event: unknown) =>
   (event as { properties: Record<string, unknown> }).properties.$geoip_country_code;
 
@@ -25,11 +31,10 @@ describe("country transform", () => {
     expect(out.api_key).toBe("phc_test");
   });
 
-  it("accepts a single event and an array of events", () => {
+  it("accepts a single event but not a bare array", () => {
     const single = JSON.parse(addCountryToJson('{"event":"a"}', "DE")!);
     expect(country(single)).toBe("DE");
-    const list = JSON.parse(addCountryToJson('[{"event":"a"},{"event":"b"}]', "DE")!);
-    expect(list.map(country)).toEqual(["DE", "DE"]);
+    expect(addCountryToJson('[{"event":"a"}]', "DE")).toBeUndefined();
   });
 
   it("returns nothing for bad JSON or an unexpected shape", () => {
@@ -39,10 +44,19 @@ describe("country transform", () => {
     expect(addCountryToJson('"text"', "AT")).toBeUndefined();
   });
 
+  it("returns nothing for deep JSON inside valid properties, with strings and escapes ignored", () => {
+    expect(addCountryToJson(deepBody(), "AT")).toBeUndefined();
+    const text = JSON.stringify({ event: "a", properties: { s: '[[[{{{"\\' + "[".repeat(40) } });
+    expect(JSON.parse(addCountryToJson(text, "AT")!).properties.$geoip_country_code).toBe("AT");
+  });
+
+  it("returns nothing for the deepest body that fits the size limit", () => {
+    expect(deepestBody().length).toBeLessThan(MAX_BODY_BYTES);
+    expect(addCountryToJson(deepestBody(), "AT")).toBeUndefined();
+  });
+
   it("returns nothing for deep JSON, many events, a bad event or non-object properties", () => {
-    expect(
-      addCountryToJson(`{"event":"a","properties":${"[".repeat(9000)}${"]".repeat(9000)}}`, "AT"),
-    ).toBeUndefined();
+    expect(addCountryToJson(deepBody(), "AT")).toBeUndefined();
     const many = JSON.stringify({ batch: Array.from({ length: 101 }, () => ({ event: "a" })) });
     expect(addCountryToJson(many, "AT")).toBeUndefined();
     expect(addCountryToJson('{"batch":[{"event":"a"},{"x":1}]}', "AT")).toBeUndefined();
@@ -158,7 +172,7 @@ describe("worker /ingest/e/", () => {
   });
 
   it("forwards a very deep JSON body unchanged", async () => {
-    const deep = `{"event":"a","properties":${"[".repeat(9000)}${"]".repeat(9000)}}`;
+    const deep = deepBody();
     expect(deep.length).toBeLessThan(MAX_BODY_BYTES);
     expect((await post(deep, at)).body).toBe(deep);
   });
