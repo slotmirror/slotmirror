@@ -1,1 +1,3 @@
-pnpm test
+# Two workers keep the run short of the load at which wall-clock tests start to fail.
+# Set SLOTMIRROR_TEST_WORKERS to use more on a quiet machine.
+pnpm test --maxWorkers="${SLOTMIRROR_TEST_WORKERS:-2}"
