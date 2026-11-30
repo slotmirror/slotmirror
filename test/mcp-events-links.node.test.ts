@@ -13,6 +13,10 @@ describe("withoutLinks on long titles", () => {
   // Linear shapes measured 6.5 to 13.5 on a loaded Mac (cache effects lift them over 8); a
   // quadratic rule measured 54 to 77. 24 leaves room on both sides.
   const MAX_RATIO = 24;
+  // One call on the large size. A linear rule takes a few ms; the old regex pipeline would take
+  // minutes. A slow rule fails after one call instead of after all samples, and the ceiling also
+  // fails a rule whose ratio stays under MAX_RATIO (n ** 1.5 gives 22.6) once one call costs 500 ms.
+  const MAX_LARGE_CALL_MS = 500;
   // A sample of the small size lasts at least this long, so that the timer resolution does not
   // decide the ratio. The number of calls per sample grows until it does.
   const MIN_SAMPLE_MS = 10;
@@ -61,7 +65,15 @@ describe("withoutLinks on long titles", () => {
       for (let call = 0; call < calls; call++) withoutLinks(text, Number.POSITIVE_INFINITY);
       return performance.now() - started;
     };
-    time(large); // warm-up, so that compilation of the code is not in a sample
+    // The first call also warms up, so that compilation of the code is not in a sample.
+    // A second slow call rules out a scheduler stall on the first one.
+    const first = time(large);
+    if (first >= MAX_LARGE_CALL_MS) {
+      const second = time(large);
+      if (second >= MAX_LARGE_CALL_MS) {
+        return { largeCall: Math.min(first, second), ratio: Number.POSITIVE_INFINITY };
+      }
+    }
     while (time(small) < MIN_SAMPLE_MS && calls < 4096) calls *= 2;
     let fast = Number.POSITIVE_INFINITY;
     let slow = Number.POSITIVE_INFINITY;
@@ -69,20 +81,22 @@ describe("withoutLinks on long titles", () => {
       fast = Math.min(fast, time(small));
       slow = Math.min(slow, time(large));
     }
-    return { fast, slow, ratio: slow / fast };
+    expect(fast).toBeGreaterThan(0);
+    return { largeCall: slow / calls, ratio: slow / fast };
   };
 
   for (const [label, build] of builders) {
     it(`cleans ${label} in linear time`, () => {
-      const { fast, ratio } = growth(build);
-      expect(fast).toBeGreaterThan(0);
+      const { largeCall, ratio } = growth(build);
+      expect(largeCall).toBeLessThan(MAX_LARGE_CALL_MS);
       expect(ratio).toBeLessThan(MAX_RATIO);
     });
     // The cut to MAX_TEXT_LENGTH bounds the time, so a ratio cannot show growth with it. A generous
     // ceiling still catches a hang on the default path.
     it(`cleans ${label} with the cut in under a second`, () => {
+      const text = build(SMALL * GROWTH);
       const started = performance.now();
-      withoutLinks(build(SMALL * GROWTH));
+      withoutLinks(text);
       expect(performance.now() - started).toBeLessThan(1000);
     });
   }
@@ -91,7 +105,8 @@ describe("withoutLinks on long titles", () => {
   it("appends many closing brackets after a link in linear time", () => {
     const input = (brackets: number) => `x https://a${")".repeat(brackets)}`;
     expect(withoutLinks(input(200_000), Number.POSITIVE_INFINITY)).toBe(`x${")".repeat(200_000)}`);
-    const { ratio } = growth((n) => input(n));
+    const { largeCall, ratio } = growth((n) => input(n));
+    expect(largeCall).toBeLessThan(MAX_LARGE_CALL_MS);
     expect(ratio).toBeLessThan(MAX_RATIO);
   });
 
