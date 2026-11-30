@@ -8,6 +8,13 @@ describe("withoutLinks on long titles", () => {
   // as the size (a ratio near GROWTH); a quadratic one grows as its square (a ratio near
   // GROWTH ** 2: the regex pipeline took 1.6 s for 10 000 characters of "slashes before a word").
   // Inputs end in a word: a rule anchored at the end of the text fails only then.
+  // Times are CPU time of this thread, not wall-clock time. Wall-clock time also counts the time
+  // the scheduler gives to other processes: at load 100 a long sample lost far more of it than a
+  // short one, and linear shapes reached ratios of 85.
+  const cpuMs = () => {
+    const { user, system } = process.threadCpuUsage?.() ?? process.cpuUsage();
+    return (user + system) / 1000;
+  };
   const SMALL = 12_000;
   const GROWTH = 8;
   // Linear shapes measured 6.5 to 13.5 on a loaded Mac (cache effects lift them over 8); a
@@ -61,9 +68,9 @@ describe("withoutLinks on long titles", () => {
     const large = build(SMALL * GROWTH);
     let calls = 1;
     const time = (text: string) => {
-      const started = performance.now();
+      const started = cpuMs();
       for (let call = 0; call < calls; call++) withoutLinks(text, Number.POSITIVE_INFINITY);
-      return performance.now() - started;
+      return cpuMs() - started;
     };
     // The first call also warms up, so that compilation of the code is not in a sample.
     // A second slow call rules out a scheduler stall on the first one.
@@ -95,9 +102,9 @@ describe("withoutLinks on long titles", () => {
     // ceiling still catches a hang on the default path.
     it(`cleans ${label} with the cut in under a second`, () => {
       const text = build(SMALL * GROWTH);
-      const started = performance.now();
+      const started = cpuMs();
       withoutLinks(text);
-      expect(performance.now() - started).toBeLessThan(1000);
+      expect(cpuMs() - started).toBeLessThan(1000);
     });
   }
 
