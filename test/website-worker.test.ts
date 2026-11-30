@@ -14,12 +14,22 @@ const batch = (...names: string[]) =>
     sent_at: "2026-11-30T10:00:00.000Z",
   });
 const bytes = (text: string) => new TextEncoder().encode(text).buffer as ArrayBuffer;
-// A valid event whose properties hold nested arrays. It passes the event shape check, so only the
-// depth guard stops it.
+// A valid event whose properties hold nested arrays. It passes the event shape check.
 const deepBody = (depth = 9000) =>
   `{"event":"a","properties":{"x":${"[".repeat(depth)}${"]".repeat(depth)}}}`;
-// The deepest body that fits the size limit.
+// The deepest body that fits the size limit. Without the depth guard, the transform returns a
+// string for it in workerd (measured), so the guard is what returns nothing.
 const deepestBody = () => deepBody(31_000);
+// A single event whose total nesting depth is exactly `depth`: the event object is level 1 and
+// properties is level 2. The rest is one value nested inside properties, in arrays or objects.
+const eventAtDepth = (depth: number, open: "[" | "{") => {
+  const inner = depth - 2;
+  const nested =
+    open === "["
+      ? "[".repeat(inner) + "]".repeat(inner)
+      : '{"a":'.repeat(inner - 1) + "{}" + "}".repeat(inner - 1);
+  return `{"event":"a","properties":{"x":${nested}}}`;
+};
 const country = (event: unknown) =>
   (event as { properties: Record<string, unknown> }).properties.$geoip_country_code;
 
@@ -48,6 +58,12 @@ describe("country transform", () => {
     expect(addCountryToJson(deepBody(), "AT")).toBeUndefined();
     const text = JSON.stringify({ event: "a", properties: { s: '[[[{{{"\\' + "[".repeat(40) } });
     expect(JSON.parse(addCountryToJson(text, "AT")!).properties.$geoip_country_code).toBe("AT");
+  });
+
+  it.each(["[", "{"] as const)("accepts nesting of depth 32 and rejects 33 with %s", (open) => {
+    const at32 = JSON.parse(addCountryToJson(eventAtDepth(32, open), "AT")!);
+    expect(at32.properties.$geoip_country_code).toBe("AT");
+    expect(addCountryToJson(eventAtDepth(33, open), "AT")).toBeUndefined();
   });
 
   it("returns nothing for the deepest body that fits the size limit", () => {

@@ -13,9 +13,8 @@ const COUNTRY = /^[A-Z]{2}$/;
 const MAX_EVENTS = 100;
 const NOT_A_COUNTRY = new Set(["XX", "T1"]);
 
-// posthog-js events nest a few levels. A deeper body is not from the site. Parsing and printing
-// very deep JSON costs far more CPU than the Workers Free plan allows, so a linear scan rejects it
-// before JSON.parse runs.
+// posthog-js events nest a few levels. A deeper body is not from the site. The cost of parsing and
+// printing JSON grows with its depth, so a linear scan caps the depth before JSON.parse runs.
 const MAX_DEPTH = 32;
 
 function tooDeep(text: string): boolean {
