@@ -12,8 +12,8 @@ importers:
         specifier: 4.13.20
         version: 4.13.20
       permitkit:
-        specifier: file:../_vendor/permitkit-aee75d7
-        version: file:../_vendor/permitkit-aee75d7
+        specifier: 0.1.0
+        version: 0.1.0
       zod:
         specifier: 4.6.7
         version: 4.6.7
@@ -2784,9 +2784,9 @@ packages:
   pathe@2.0.3:
     resolution: {integrity: sha512-WUjGcAqP1gQacoQe+OBJsFA7Ld4DyXuUIjZ5cc75cLHvJ7dtNsTugphxIADwspS+AraAUePCKrSVtPLFj/F88w==}
 
-  permitkit@file:../_vendor/permitkit-aee75d7:
-    resolution: {directory: ../_vendor/permitkit-aee75d7, type: directory}
-    engines: {node: '>=24'}
+  permitkit@0.1.0:
+    resolution: {integrity: sha512-yBVGaO3b6sEEEn0kPIcWnyRk0Y1KZUTfGX6aspbIygyqERZTK7KuF5G6Ju4WLbK0G1DKSWxBwaqaWziQuvXylg==}
+    engines: {node: '>=22.3.0'}
 
   piccolore@0.1.3:
     resolution: {integrity: sha512-o8bTeDWjE086iwKrROaDf31K0qC/BENdm15/uH9usSC/uZjJOKb2YGiVHfLY4GhwsERiPI1jmwI2XrA7ACOxVw==}
@@ -6278,7 +6278,7 @@ snapshots:
 
   pathe@2.0.3: {}
 
-  permitkit@file:../_vendor/permitkit-aee75d7: {}
+  permitkit@0.1.0: {}
 
   piccolore@0.1.3: {}
 
