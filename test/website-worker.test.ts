@@ -39,6 +39,17 @@ describe("country transform", () => {
     expect(addCountryToJson('"text"', "AT")).toBeUndefined();
   });
 
+  it("returns nothing for deep JSON, many events, a bad event or non-object properties", () => {
+    expect(
+      addCountryToJson(`{"event":"a","properties":${"[".repeat(9000)}${"]".repeat(9000)}}`, "AT"),
+    ).toBeUndefined();
+    const many = JSON.stringify({ batch: Array.from({ length: 101 }, () => ({ event: "a" })) });
+    expect(addCountryToJson(many, "AT")).toBeUndefined();
+    expect(addCountryToJson('{"batch":[{"event":"a"},{"x":1}]}', "AT")).toBeUndefined();
+    expect(addCountryToJson('{"event":"a","properties":[1]}', "AT")).toBeUndefined();
+    expect(addCountryToJson('{"event":"a","properties":null}', "AT")).toBeUndefined();
+  });
+
   it("returns nothing for a missing or unusable country", () => {
     for (const value of [undefined, null, "", "XX", "T1", "at", "AUT", 5]) {
       expect(usableCountry(value)).toBeUndefined();
@@ -69,7 +80,14 @@ describe("worker /ingest/e/", () => {
     sent.length = 0;
   });
 
-  async function post(body: string, cf: { country?: string } | undefined, query = "") {
+  interface Options {
+    cf?: { country?: string };
+    query?: string;
+    headers?: Record<string, string>;
+    body?: BodyInit;
+  }
+
+  async function post(body: string | ReadableStream, options: Options = {}) {
     vi.stubGlobal("fetch", async (url: string, init: RequestInit) => {
       sent.push({
         url,
@@ -78,33 +96,90 @@ describe("worker /ingest/e/", () => {
       });
       return new Response("ok");
     });
-    const request = new Request(`https://slotmirror.com/ingest/e/${query}`, {
+    const request = new Request(`https://slotmirror.com/ingest/e/${options.query ?? ""}`, {
       method: "POST",
       body,
-      headers: { "content-type": "application/json", "cf-connecting-ip": "203.0.113.9" },
-      ...(cf ? { cf } : {}),
-    });
+      headers: {
+        "content-type": "application/json",
+        "cf-connecting-ip": "203.0.113.9",
+        // A browser request carries its length. A Request built in workerd from a string does not.
+        ...(typeof body === "string" ? { "content-length": String(new Blob([body]).size) } : {}),
+        ...options.headers,
+      },
+      ...(options.cf ? { cf: options.cf } : {}),
+      ...(body instanceof ReadableStream ? { duplex: "half" } : {}),
+    } as RequestInit);
     await worker.fetch(request, { ASSETS: {} as Fetcher });
     return sent[0]!;
   }
 
+  const at = { cf: { country: "AT" } };
+
+  it("shows that a Request built from a string has no content-length header", () => {
+    const request = new Request("https://slotmirror.com/", { method: "POST", body: "abc" });
+    expect(request.headers.get("content-length")).toBeNull();
+  });
+
   it("forwards the event with the country from Cloudflare", async () => {
-    const out = await post(batch("a"), { country: "AT" });
+    const out = await post(batch("a"), at);
     expect(out.url).toBe("https://eu.i.posthog.com/e/");
     expect(country(JSON.parse(out.body).batch[0])).toBe("AT");
     expect(out.body).not.toContain("203.0.113.9");
   });
 
   it("forwards the body unchanged without a country or with bad JSON", async () => {
-    expect((await post(batch("a"), { country: "XX" })).body).toBe(batch("a"));
+    expect((await post(batch("a"), { cf: { country: "XX" } })).body).toBe(batch("a"));
     sent.length = 0;
-    expect((await post("not json", { country: "AT" })).body).toBe("not json");
+    expect((await post("not json", at)).body).toBe("not json");
     sent.length = 0;
-    expect((await post(batch("a"), undefined)).body).toBe(batch("a"));
+    expect((await post(batch("a"))).body).toBe(batch("a"));
   });
 
   it("forwards an oversized body unchanged", async () => {
     const big = batch("a").replace('"path":"/"', `"path":"${"x".repeat(MAX_BODY_BYTES)}"`);
-    expect((await post(big, { country: "AT" })).body).toBe(big);
+    expect((await post(big, at)).body).toBe(big);
+  });
+
+  it("forwards a body with a declared length above the limit unchanged", async () => {
+    const headers = { "content-length": String(MAX_BODY_BYTES + 1) };
+    const out = await post(batch("a"), { ...at, headers });
+    expect(out.body).toBe(batch("a"));
+  });
+
+  it("forwards a chunked body without a length unchanged", async () => {
+    const stream = new ReadableStream({
+      start(controller) {
+        controller.enqueue(new TextEncoder().encode(batch("a")));
+        controller.close();
+      },
+    });
+    const out = await post(stream, at);
+    expect(out.body).toBe(batch("a"));
+  });
+
+  it("forwards a very deep JSON body unchanged", async () => {
+    const deep = `{"event":"a","properties":${"[".repeat(9000)}${"]".repeat(9000)}}`;
+    expect(deep.length).toBeLessThan(MAX_BODY_BYTES);
+    expect((await post(deep, at)).body).toBe(deep);
+  });
+
+  it("forwards an event without a string name unchanged", async () => {
+    const body = JSON.stringify({ batch: [{ event: "a" }, { properties: {} }] });
+    expect((await post(body, at)).body).toBe(body);
+  });
+
+  it("adds the country to a Base64 sendBeacon body and keeps URL and content type", async () => {
+    const encoded = btoa(String.fromCharCode(...new TextEncoder().encode(batch("a"))));
+    const out = await post(encoded, {
+      ...at,
+      query: "?compression=base64&ver=1",
+      headers: { "content-type": "text/plain" },
+    });
+    expect(out.url).toBe("https://eu.i.posthog.com/e/?compression=base64&ver=1");
+    expect(out.headers.get("content-type")).toBe("text/plain");
+    const decoded = new TextDecoder().decode(
+      Uint8Array.from(atob(out.body), (c) => c.charCodeAt(0)),
+    );
+    expect(JSON.parse(decoded).batch.map(country)).toEqual(["AT"]);
   });
 });
