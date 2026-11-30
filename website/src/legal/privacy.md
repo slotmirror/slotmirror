@@ -41,6 +41,9 @@ The site and its documentation use PostHog (EU Cloud, Frankfurt) for statistics.
   `Content-Type`, `Content-Encoding` and `User-Agent`, drops all others, including cookies, and
   stores nothing. The PostHog project setting "Discard client IP data" removes the IP address after
   PostHog built the hash.
+- Cloudflare derives your country from the IP address of the request. The Worker adds the
+  two-letter country code to each event, and PostHog stores it without the IP address. No city,
+  region or position is derived or stored.
 - PostHog deletes the events after one year.
 
 Legal basis: Art. 6(1)(f) GDPR. The legitimate interest is to know which pages people read and
