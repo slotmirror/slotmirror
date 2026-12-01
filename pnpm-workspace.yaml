@@ -6,7 +6,7 @@ packages:
 # Supply-chain cooldown: install only versions older than three days.
 minimumReleaseAge: 4320
 
-# Our own packages, pinned to exact versions and published by the maintainer.
+# An exact, reviewed version may skip the cooldown; never a whole package, or every later
+# release would skip it too. Remove this entry once permitkit 0.1.0 is three days old (2026-12-03).
 minimumReleaseAgeExclude:
-  - permitkit
-  - identkit
+  - permitkit@0.1.0
