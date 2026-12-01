@@ -1,6 +1,6 @@
 import { recordAudit } from "./audit";
 import { base64url, signPayload, verifyPayload } from "./session";
-import { can, credentialActions, EVENTS_SCOPE, READ_SCOPE } from "./permissions";
+import { can, EVENTS_SCOPE, READ_SCOPE, scopePermissions } from "./permissions";
 import { loadUser, type SignedInUser } from "./users";
 
 /**
@@ -628,7 +628,7 @@ export async function authenticateAccessToken(
   token: string,
   issuer: string,
   now = Date.now(),
-): Promise<(SignedInUser & { scope: string }) | null> {
+): Promise<(SignedInUser & { scope: string; grantId: string; expiresAt: string }) | null> {
   const payload = await accessPayload(env, token, issuer, now);
   if (!payload) return null;
   const grant = await env.DB.prepare(
@@ -648,7 +648,9 @@ export async function authenticateAccessToken(
   // an earlier refresh, and it lasts one hour. Ending the grant ends every token at once.
   if (!grant || Date.parse(grant.expiresAt) <= now) return null;
   const user = await loadUser(env, grant.userId, grant.sessionVersion);
-  return user ? { ...user, scope: grant.scope } : null;
+  return user
+    ? { ...user, scope: grant.scope, grantId: payload.grant, expiresAt: grant.expiresAt }
+    : null;
 }
 
 type TokenResult =
@@ -1042,7 +1044,7 @@ export async function listConnectedApps(
   ]);
   return (listed?.results ?? []).map(({ scope, ...app }) => ({
     ...app,
-    events: credentialActions(scope).has("events:read"),
+    events: scopePermissions(scope.split(" ")).includes("events:read"),
   }));
 }
 

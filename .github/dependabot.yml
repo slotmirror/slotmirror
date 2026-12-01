@@ -8,7 +8,8 @@ updates:
     # Dependabot passes this cooldown to pnpm as minimum-release-age and resolves the whole
     # lockfile with it. A direct dependency that the lockfile pins at a version younger than three
     # days therefore fails every npm update with ERR_PNPM_NO_MATURE_MATCHING_VERSION. Do not commit
-    # such versions; wait out the cooldown instead of adding an exception.
+    # such versions; wait out the cooldown. Only an exact, reviewed version may be exempted in
+    # pnpm-workspace.yaml (minimumReleaseAgeExclude), never a whole package.
     cooldown:
       default-days: 3
     commit-message:

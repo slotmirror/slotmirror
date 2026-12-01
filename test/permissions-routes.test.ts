@@ -377,7 +377,11 @@ describe("the MCP setting in the admin page", () => {
 describe("admin actions", () => {
   // Every route that only admins may use, from the table, so that a new one is tested too.
   const adminRoutes = Object.entries(ROUTE_NEEDS)
-    .filter(([, need]) => need !== "public" && !can({ role: "member", mcpForMembers: "all" }, need))
+    .filter(
+      ([, need]) =>
+        need !== "public" &&
+        !can({ id: "member", orgId: "default", role: "member", mcpForMembers: "all" }, need),
+    )
     .map(([route]) => route);
 
   it("has admin routes to test", () => {
