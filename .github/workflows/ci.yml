@@ -92,6 +92,33 @@ jobs:
             echo "::warning title=Module boundaries::New violations, see the job summary. Warn mode: the job stays green."
           fi
 
+  # Warn mode: compares the wall time of this one workflow run with a budget and never fails on it.
+  # The budget is an assumption (p50 under 5 minutes per pull request), not a measured value. One
+  # run is not a p50, and the time of the other workflows is not counted.
+  duration-budget:
+    needs: [check, browser-changes, browser]
+    if: ${{ !cancelled() && github.event_name == 'pull_request' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 2
+    permissions:
+      actions: read
+    env:
+      BUDGET_SECONDS: 300
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - name: Compare the run time with the budget
+        run: |
+          started=$(gh api "repos/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}" --jq .run_started_at)
+          elapsed=$(( $(date -u +%s) - $(date -u -d "$started" +%s) ))
+          if [ "$elapsed" -le "$BUDGET_SECONDS" ]; then verdict="under"; else verdict="over"; fi
+          {
+            echo "### CI duration budget (warn mode)"
+            echo "Wall time of this run so far: ${elapsed} s. Budget: ${BUDGET_SECONDS} s. Result: ${verdict}."
+          } >> "$GITHUB_STEP_SUMMARY"
+          if [ "$verdict" = "over" ]; then
+            echo "::warning title=CI duration::${elapsed} s is over the ${BUDGET_SECONDS} s budget."
+          fi
+
   # The browser checks drive the redesigned app pages in a real browser (test/browser/README.md).
   # A workflow-level `paths` filter would leave the job unreported on other pull requests. This job
   # runs for every pull request and push, decides in `browser-changes`, and the browser job is

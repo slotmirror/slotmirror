@@ -1,0 +1,83 @@
+name: PR scans
+
+# Warn mode: both jobs report findings and never fail the pull request on them. Measure first,
+# then make a scan blocking after two weeks with under 10 % false positives.
+
+on:
+  pull_request:
+
+permissions: {}
+
+concurrency:
+  group: pr-scans-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  secrets:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    env:
+      GITLEAKS_VERSION: 8.30.1
+      # SHA-256 of gitleaks_8.30.1_linux_x64.tar.gz, from the release's checksums file.
+      GITLEAKS_SHA256: 551f6fc83ea457d62a0d98237cbad105af8d557003051f41f3e7ca7b3f2470eb
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      # gitleaks-action needs a licence key for repositories of an organisation. The binary does not.
+      - name: Install gitleaks
+        run: |
+          archive="gitleaks_${GITLEAKS_VERSION}_linux_x64.tar.gz"
+          curl -fsSL -o "$RUNNER_TEMP/$archive" \
+            "https://github.com/gitleaks/gitleaks/releases/download/v${GITLEAKS_VERSION}/${archive}"
+          echo "${GITLEAKS_SHA256}  $RUNNER_TEMP/$archive" | sha256sum --check --strict
+          tar -xzf "$RUNNER_TEMP/$archive" -C "$RUNNER_TEMP" gitleaks
+      # actions/checkout checks out the merge commit of the pull request: HEAD^1 is the base and
+      # HEAD^2 is the head, so the range never depends on a base SHA that a force-push removed.
+      # The pull request cannot switch the scan off: the config is a fixed default, the ignore path
+      # is an empty directory, and `gitleaks:allow` comments are ignored.
+      - name: Scan the pull request commits
+        run: |
+          count=$(git rev-list --count HEAD^1..HEAD^2)
+          if [ "$count" -le 0 ]; then
+            echo "No commits in HEAD^1..HEAD^2. The scan would check nothing."
+            exit 1
+          fi
+          mkdir "$RUNNER_TEMP/no-ignore"
+          printf '[extend]\nuseDefault = true\n' > "$RUNNER_TEMP/gitleaks.toml"
+          "$RUNNER_TEMP/gitleaks" git --redact --no-banner --exit-code 0 \
+            --config "$RUNNER_TEMP/gitleaks.toml" \
+            --gitleaks-ignore-path "$RUNNER_TEMP/no-ignore" --ignore-gitleaks-allow \
+            --report-format json --report-path "$RUNNER_TEMP/gitleaks.json" \
+            --log-opts "HEAD^1..HEAD^2" .
+          test -f "$RUNNER_TEMP/gitleaks.json"
+          found=$(jq length "$RUNNER_TEMP/gitleaks.json")
+          {
+            echo "### Secret scan (warn mode)"
+            echo "Commits scanned: ${count}. Findings: ${found}."
+          } >> "$GITHUB_STEP_SUMMARY"
+          if [ "$found" -gt 0 ]; then
+            jq -r '.[] | "- \(.RuleID) in \(.File | @json):\(.StartLine) (commit \(.Commit[0:7]))"' \
+              "$RUNNER_TEMP/gitleaks.json" >> "$GITHUB_STEP_SUMMARY"
+            echo "::warning title=Secret scan::${found} possible secret(s) in this pull request. See the job summary."
+          fi
+          # A pull request that changes the gitleaks files is not trusted to configure the scan.
+          if git diff --name-only HEAD^1...HEAD^2 | grep -q '^\.gitleaks'; then
+            echo "::warning title=Secret scan::This pull request changes a .gitleaks file. The scan ignores it."
+          fi
+
+  dependencies:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/dependency-review-action@bbc44d14a204704ccc493733616cd1e93a0321ec # v5.0.1
+        with:
+          warn-only: true
