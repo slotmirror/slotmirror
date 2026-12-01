@@ -3,15 +3,15 @@ import { MAX_TEXT_LENGTH, withoutLinks } from "../src/mcp-events";
 
 // On Node, because workerd stops its clocks while code runs, so a time limit there cannot fail.
 describe("withoutLinks on long titles", () => {
-  // A fixed time limit failed under machine load (74.8 ms against 50 ms). So each shape runs at two
-  // sizes in the same run, and the test compares the two times. A linear rule grows about as much
+  // A fixed time limit depends on the machine and its load. So each shape runs at two sizes in the
+  // same run, and the test compares the two times. A linear rule grows about as much
   // as the size (a ratio near GROWTH); a quadratic one grows as its square (a ratio near
   // GROWTH ** 2: the regex pipeline took 1.6 s for 10 000 characters of "slashes before a word").
   // Inputs end in a word: a rule anchored at the end of the text fails only then.
   // Times are CPU time of this thread, not wall-clock time. Wall-clock time also counts the time
-  // the scheduler gives to other processes: at load 100 a long sample lost far more of it than a
-  // short one, and linear shapes reached ratios of 85. Node before 23.9 has no threadCpuUsage; there
-  // the fallback counts the whole process, which also holds the GC and compiler threads. CI runs 24.
+  // the scheduler gives to other processes, and a long sample loses more of it than a short one.
+  // Node before 23.9 has no threadCpuUsage; there the fallback counts the whole process, which
+  // also holds the GC and compiler threads. CI runs 24.
   const cpuMs = () => {
     const { user, system } = process.threadCpuUsage?.() ?? process.cpuUsage();
     return (user + system) / 1000;
@@ -23,10 +23,16 @@ describe("withoutLinks on long titles", () => {
   const SMALL = 384;
   // A linear rule gives a ratio near 64, an n ** 1.5 rule 512, a quadratic rule 4096.
   const GROWTH = 64;
-  // Measured on an M2 Pro at load 15 to 390: the shapes gave 35 to 84, and 8 for "white space
-  // around a link", where the fixed cost per call outweighs the work per character. An extra
-  // n ** 1.5 pass in withoutLinks gave 141 to 540 per shape, an extra quadratic pass 1151 to 3811.
-  // 180 lies about 2.8 times above 64 and below 512, which leaves room for a slower CI machine.
+  // Measured on an M2 Pro at a load of about 46 and, with 40 copies of this file running, at a
+  // load that rose to about 200: the shapes gave 35 to 84, and 7 to 9 for "white space around a
+  // link", where the fixed cost per call outweighs the work per character. On GitHub runners, in
+  // 11 runs on three CPU types, the shapes gave 35 to 120 with a median of 64, and 4 to 9 for
+  // "white space around a link". The highest ratio did not follow the CPU type. With an extra
+  // quadratic pass in withoutLinks, all 31 shapes failed, on the ratio (above 1000) or on the limit
+  // for one call; that run used an earlier calibration of the same sizes. An extra n ** 1.5 pass is
+  // caught only where it costs at least about 2.8 times the linear work: with such a pass, at a
+  // load of about 370, 26 of 31 shapes failed the ratio, at 180 to 540. The other 5 passed: the
+  // four separator shapes and "words joined by line breaks", whose linear work is the highest.
   const MAX_RATIO = 180;
   // One call on the large size. A linear rule took at most 15 ms. A slow rule fails after one call
   // instead of after all samples.
@@ -81,7 +87,7 @@ describe("withoutLinks on long titles", () => {
       return cpuMs() - started;
     };
     // The first call also warms up, so that compilation of the code is not in a sample.
-    // A second slow call rules out a scheduler stall on the first one.
+    // A second slow call rules out a one-time cost on the first one.
     const first = time(large, 1);
     if (first >= MAX_LARGE_CALL_MS) {
       const second = time(large, 1);
