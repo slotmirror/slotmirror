@@ -23,22 +23,20 @@ describe("withoutLinks on long titles", () => {
   const SMALL = 384;
   // A linear rule gives a ratio near 64, an n ** 1.5 rule 512, a quadratic rule 4096.
   const GROWTH = 64;
-  // Measured on an M2 Pro at a load of about 46 and, with 40 copies of this file running, at a
-  // load that rose to about 200: the shapes gave 35 to 84, and 7 to 9 for "white space around a
-  // link", where the fixed cost per call outweighs the work per character. On GitHub runners, in
-  // 11 runs on three CPU types, the shapes gave 35 to 120 with a median of 64, and 4 to 9 for
-  // "white space around a link". The highest ratio did not follow the CPU type. With an extra
-  // quadratic pass in withoutLinks, all 31 shapes failed, on the ratio (above 1000) or on the limit
-  // for one call; that run used an earlier calibration of the same sizes. An extra n ** 1.5 pass is
-  // caught only where it costs at least about 2.8 times the linear work: with such a pass, at a
-  // load of about 370, 26 of 31 shapes failed the ratio, at 180 to 540. The other 5 passed: the
-  // four separator shapes and "words joined by line breaks", whose linear work is the highest.
+  // A linear rule stays well below this ratio on every machine measured. Shapes whose cost per call
+  // is mostly fixed give a ratio far below GROWTH, so they have the most room. A quadratic pass in
+  // withoutLinks fails every shape, on the ratio or on the limit for one call. The test has a blind
+  // spot: an extra n ** 1.5 pass shows only where it costs at least about 2.8 times the linear
+  // work. It passes at least the four separator shapes and "words joined by line breaks", whose
+  // linear work is the highest, and shapes near that cost can pass on a fast run.
   const MAX_RATIO = 180;
-  // One call on the large size. A linear rule took at most 15 ms. A slow rule fails after one call
-  // instead of after all samples.
+  // One call on the large size. A linear rule takes a small fraction of this on a slow machine. A
+  // slow rule fails after one call instead of after all samples.
   const MAX_LARGE_CALL_MS = 500;
-  // Each sample lasts at least this long, so that the timer resolution does not decide the ratio.
-  const MIN_SAMPLE_MS = 5;
+  // The calibration aims each sample at this length, so that the timer resolution does not decide
+  // the ratio. On GitHub runners the CPU clock counts in steps of 1 ms, and a hot sample can run
+  // shorter than the calibrated one, so a step stays below about an eighth of a sample.
+  const MIN_SAMPLE_MS = 20;
   const SAMPLES = 7;
   const builders: [string, (length: number) => string][] = [
     ["one long word", (n) => "a".repeat(n)],
@@ -74,9 +72,9 @@ describe("withoutLinks on long titles", () => {
   ];
 
   // The ratio of the time per call on the large size to the time per call on the small size. Each
-  // size makes as many calls per sample as it needs to last MIN_SAMPLE_MS, so that samples of both
-  // sizes last about equally long. The minimum of several samples drops the time that a load spike
-  // adds; with samples of equal length, a spike is as likely to hit either size. The sizes
+  // size makes as many calls per sample as it needs to reach MIN_SAMPLE_MS, so that samples of both
+  // sizes have a similar length. The minimum of several samples drops the time that a load spike
+  // adds; with samples of similar length, a spike is about as likely to hit either size. The sizes
   // alternate, so that a slow phase of the machine hits both.
   const growth = (build: (length: number) => string) => {
     const small = build(SMALL);
