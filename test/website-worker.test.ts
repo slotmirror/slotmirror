@@ -104,14 +104,14 @@ describe("country transform", () => {
 });
 
 describe("worker /ingest/e/", () => {
-  const sent: { url: string; body: string; headers: Headers }[] = [];
+  const sent: { url: string; body: string; headers: Headers; init: RequestInit }[] = [];
   afterEach(() => {
     vi.unstubAllGlobals();
     sent.length = 0;
   });
 
   interface Options {
-    cf?: { country?: string };
+    cf?: Record<string, unknown>;
     query?: string;
     headers?: Record<string, string>;
     body?: BodyInit;
@@ -123,6 +123,7 @@ describe("worker /ingest/e/", () => {
         url,
         body: await new Response(init.body).text(),
         headers: new Headers(init.headers),
+        init,
       });
       return new Response("ok");
     });
@@ -156,6 +157,162 @@ describe("worker /ingest/e/", () => {
     expect(country(JSON.parse(out.body).batch[0])).toBe("AT");
     expect(out.body).not.toContain("203.0.113.9");
   });
+
+  // Every field of IncomingRequestCfProperties except country, as the type lists it. A field that a
+  // later workers-types version adds makes this object a type error. A field left out would be
+  // undefined in a leak, and JSON.stringify drops undefined. Strings are lowercase, so that a leak
+  // in a header name (Headers lowercases names) is found as well.
+  type WithoutIndex<T> = { [K in keyof T as string extends K ? never : K]-?: T[K] };
+  const leakingCf: Omit<WithoutIndex<IncomingRequestCfProperties>, "country"> = {
+    asn: 987654321,
+    asOrganization: "distinctive telecom",
+    clientAcceptEncoding: "gzip-distinctive",
+    clientTcpRtt: 7654321,
+    colo: "vie-distinctive",
+    edgeRequestKeepAliveStatus: 5,
+    httpProtocol: "http/9.9-distinctive",
+    requestPriority: "weight=99-distinctive",
+    tlsVersion: "tlsv9.9-distinctive",
+    tlsCipher: "cipher-distinctive",
+    tlsExportedAuthenticator: {
+      clientHandshake: "client-handshake-distinctive",
+      serverHandshake: "server-handshake-distinctive",
+      clientFinished: "client-finished-distinctive",
+      serverFinished: "server-finished-distinctive",
+    },
+    botManagement: {
+      score: 414141,
+      verifiedBot: true,
+      corporateProxy: true,
+      staticResource: true,
+      detectionIds: [424242],
+      ja3Hash: "ja3-distinctive",
+    },
+    clientTrustScore: 434343,
+    hostMetadata: { tenant: "tenant-distinctive" },
+    tlsClientAuth: {
+      certPresented: "1",
+      certVerified: "SUCCESS",
+      certRevoked: "0",
+      certIssuerDN: "issuer-dn-distinctive",
+      certSubjectDN: "subject-dn-distinctive",
+      certIssuerDNRFC2253: "issuer-dn-rfc2253-distinctive",
+      certSubjectDNRFC2253: "subject-dn-rfc2253-distinctive",
+      certIssuerDNLegacy: "issuer-dn-legacy-distinctive",
+      certSubjectDNLegacy: "subject-dn-legacy-distinctive",
+      certSerial: "serial-distinctive",
+      certIssuerSerial: "issuer-serial-distinctive",
+      certSKI: "ski-distinctive",
+      certIssuerSKI: "issuer-ski-distinctive",
+      certFingerprintSHA1: "sha1-distinctive",
+      certFingerprintSHA256: "sha256-distinctive",
+      certNotBefore: "not-before-distinctive",
+      certNotAfter: "not-after-distinctive",
+      certRFC9440: "rfc9440-distinctive",
+      certRFC9440TooLarge: true,
+      certChainRFC9440: "chain-rfc9440-distinctive",
+      certChainRFC9440TooLarge: true,
+    },
+    isEUCountry: "1",
+    continent: "EU",
+    city: "graz-distinctive",
+    postalCode: "8010-distinctive",
+    latitude: "47.0707123",
+    longitude: "15.4395123",
+    timezone: "europe/distinctive",
+    region: "styria-distinctive",
+    regionCode: "st-distinctive",
+    metroCode: "metro-distinctive",
+  };
+  // The strings and numbers inside cf, at any depth, for the readable second check. Values under
+  // six characters ("EU", "1") also occur in the legitimate request, so the check skips them.
+  const leaves = (value: unknown): string[] =>
+    typeof value === "string" || typeof value === "number"
+      ? [String(value).toLowerCase()]
+      : value && typeof value === "object"
+        ? Object.values(value).flatMap(leaves)
+        : [];
+  const toBase64 = (text: string) => btoa(String.fromCharCode(...new TextEncoder().encode(text)));
+  const withCountry = (event: { properties?: Record<string, unknown> }) => ({
+    ...event,
+    properties: { ...event.properties, $geoip_country_code: "AT" },
+  });
+  const single = { event: "a", properties: { path: "/" } };
+  const original = JSON.parse(batch("a", "b"));
+  const stream = (text: string) => () =>
+    new ReadableStream({
+      start(controller) {
+        controller.enqueue(new TextEncoder().encode(text));
+        controller.close();
+      },
+    });
+  const oversized = batch("a").replace('"path":"/"', `"path":"${"x".repeat(MAX_BODY_BYTES)}"`);
+
+  // One row per body shape. `marked` is the body after the Worker added the country code, for the
+  // shapes that it changes. `encode` turns that JSON text into the wire format of the shape.
+  interface Shape {
+    shape: string;
+    text: string;
+    body?: () => string | ReadableStream;
+    query?: string;
+    requestHeaders?: Record<string, string>;
+    marked?: unknown;
+    encode?: (json: string) => string;
+  }
+  const batchMarked = { ...original, batch: original.batch.map(withCountry) };
+  const shapes: Shape[] = [
+    { shape: "a JSON batch", text: batch("a", "b"), marked: batchMarked },
+    {
+      shape: "a single JSON event",
+      text: JSON.stringify(single),
+      marked: withCountry(single),
+    },
+    {
+      shape: "a Base64 body",
+      text: toBase64(batch("a", "b")),
+      query: "?compression=base64",
+      marked: batchMarked,
+      encode: toBase64,
+    },
+    { shape: "a body that is not JSON", text: "not json" },
+    { shape: "a body over the size limit", text: oversized },
+    {
+      shape: "a declared length over the size limit",
+      text: batch("a"),
+      requestHeaders: { "content-length": String(MAX_BODY_BYTES + 1) },
+    },
+    { shape: "a chunked body", text: batch("a"), body: stream(batch("a")) },
+    { shape: "a body that is too deep", text: deepBody() },
+    { shape: "valid JSON without an event object", text: "[1]" },
+  ];
+  const cases = ["AT", "XX", "T1"].flatMap((cfCountry) =>
+    shapes.map((shape) => ({ ...shape, name: `${shape.shape} from ${cfCountry}`, cfCountry })),
+  );
+
+  it.each(cases)(
+    "sends only the country code from cf for $name",
+    async ({ cfCountry, text, body, query = "", requestHeaders, marked, encode = (t) => t }) => {
+      const changed = cfCountry === "AT" && marked !== undefined;
+      const out = await post(body ? body() : text, {
+        cf: { country: cfCountry, ...leakingCf },
+        query,
+        headers: requestHeaders,
+      });
+      expect(out.url).toBe(`https://eu.i.posthog.com/e/${query}`);
+      expect(Object.fromEntries(out.headers)).toEqual({
+        "content-type": "application/json",
+        "x-forwarded-for": "203.0.113.9",
+      });
+      expect(Object.keys(out.init).sort()).toEqual(["body", "headers", "method", "redirect"]);
+      expect(out.init.method).toBe("POST");
+      expect(out.init.redirect).toBe("manual");
+      expect(out.body).toBe(changed ? encode(JSON.stringify(marked)) : text);
+      const everything = [out.url, out.body, ...[...out.headers].flat()].join("\n").toLowerCase();
+      for (const value of leaves(leakingCf).filter((v) => v.length >= 6)) {
+        expect(everything).not.toContain(value);
+      }
+    },
+  );
 
   it("forwards the body unchanged without a country or with bad JSON", async () => {
     expect((await post(batch("a"), { cf: { country: "XX" } })).body).toBe(batch("a"));

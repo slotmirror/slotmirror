@@ -3,8 +3,8 @@
 // goes on: never a city, region, coordinates, ASN or the address itself. The Worker keeps the
 // body in memory for this one step and stores nothing.
 
-// A body above this size is forwarded unchanged. A normal batch is a few KB, and the limit keeps
-// the parse inside the 10 ms CPU budget of the Workers Free plan.
+// A body above this size is forwarded unchanged. A normal batch is a few KB, and the limit bounds
+// the work of one request: the Worker never parses more than this many bytes.
 export const MAX_BODY_BYTES = 64 * 1024;
 const PROPERTY = "$geoip_country_code";
 // Cloudflare uses "XX" for no data and "T1" for Tor. Neither is a country.
