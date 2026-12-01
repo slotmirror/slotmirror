@@ -31,17 +31,29 @@ describe("session cookie", () => {
     expect(await verifySession(`${forged}.${signature}`, SECRET)).toBeNull();
   });
 
-  it("accepts only the one spelling of a signature that decodes to the same bytes", async () => {
-    const session = { userId: "user-1", exp: Math.floor(Date.now() / 1000) + 60 };
-    const token = await signSession(session, SECRET);
+  it("accepts only the one spelling of a signed value", async () => {
+    const exp = Math.floor(Date.now() / 1000) + 60;
+    let session = { userId: "user-0", exp };
+    let token = await signSession(session, SECRET);
+    // A signature with "-" or "_", so that the standard base64 alphabet spells it in another way.
+    for (let i = 1; !/[-_]/.test(token.split(".")[1] ?? ""); i++) {
+      session = { userId: `user-${i}`, exp };
+      token = await signSession(session, SECRET);
+    }
     const [body, signature = ""] = token.split(".");
     // The last of the 43 characters of a 32-byte signature carries 4 bits and 2 unused bits.
     const alphabet = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_";
     const last = signature.at(-1) ?? "";
-    const unusedBitsSet = signature.slice(0, -1) + alphabet[alphabet.indexOf(last) + 1];
-    const withSpace = `${signature.slice(0, 4)} ${signature.slice(4)}`;
-    for (const variant of [unusedBitsSet, withSpace]) {
-      expect(await verifySession(`${body}.${variant}`, SECRET)).toBeNull();
+    const variants = {
+      unusedBitsSet: `${body}.${signature.slice(0, -1)}${alphabet[alphabet.indexOf(last) + 1]}`,
+      whitespace: `${body}.${signature.slice(0, 4)} ${signature.slice(4)}`,
+      padding: `${token}=`,
+      standardAlphabet: `${body}.${signature.replaceAll("-", "+").replaceAll("_", "/")}`,
+      extraSegment: `${token}.x`,
+      trailingDot: `${token}.`,
+    };
+    for (const [name, variant] of Object.entries(variants)) {
+      expect.soft(await verifySession(variant, SECRET), name).toBeNull();
     }
     expect(await verifySession(token, SECRET)).toEqual(session);
   });

@@ -115,13 +115,13 @@ export async function verifyPayload<T extends { exp: number }>(
   now = Date.now(),
 ): Promise<T | null> {
   if (!token) return null;
-  const [body, signature] = token.split(".");
-  if (!body || !signature) return null;
+  // Only the spelling that signPayload writes counts. A third segment would otherwise be ignored,
+  // and atob also reads a signature with whitespace, "=" padding, "+" and "/", or set unused bits.
+  const [body, signature, ...rest] = token.split(".");
+  if (!body || !signature || rest.length > 0) return null;
 
   try {
     const mac = fromBase64url(signature);
-    // atob skips whitespace and the unused low bits of the last character, so one signature has
-    // many spellings. Only the spelling that signPayload writes counts.
     if (base64url(mac) !== signature) return null;
     const key = await hmacKey(secret);
     const valid = await crypto.subtle.verify("HMAC", key, mac, new TextEncoder().encode(body));
