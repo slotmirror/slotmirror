@@ -1,10 +1,23 @@
+import {
+  compilePolicy,
+  decide,
+  defineCatalog,
+  type AccessRequest,
+  type Actor,
+  type CatalogDefinition,
+  type CompiledPolicy,
+  type RoleAssignment,
+  type Scope,
+} from "permitkit";
 import * as z from "zod/mini";
 import type { Role } from "./access";
+import type { Credential } from "./api/authenticate";
+import { log } from "./telemetry";
 
 /**
- * Every action that a route or an MCP tool can ask for, as `subject:verb`. The names map 1:1 to a
- * later rule engine (`can("read", "Rule")`). Data still belongs to one user each; the SQL of each
- * route filters by `user_id`, and this catalog does not replace that.
+ * Every action that a route or an MCP tool can ask for, as `resource:verb`. Each is a permitkit
+ * permission of the same name. Data still belongs to one user each; the SQL of each route filters
+ * by `user_id`, and this catalog does not replace that.
  */
 export const ACTIONS = [
   "accounts:read",
@@ -40,8 +53,10 @@ export function parseMcpForMembers(raw: unknown): McpForMembers {
   return parsed.success ? parsed.data : "off";
 }
 
-/** What `can` needs to know about a user. The values come with the user, without another query. */
-export interface Principal {
+/** What a decision needs to know about a user. The values come with the user, without a query. */
+export interface PermissionUser {
+  id: string;
+  orgId: string;
   role: Role;
   mcpForMembers: McpForMembers;
 }
@@ -61,7 +76,7 @@ const SELF_SERVICE: readonly Action[] = [
 
 /**
  * The actions that the org's MCP setting gives members. `events:read` also needs a credential that
- * the user allowed to read events, and MCP_EVENTS_ENABLED=1; see `credentialActions`.
+ * the user allowed to read events, and MCP_EVENTS_ENABLED=1.
  */
 const MEMBER_MCP: readonly Action[] = ["tokens:create", "apps:connect", "mcp:read", "events:read"];
 
@@ -77,49 +92,214 @@ const ADMIN_ONLY: readonly Action[] = [
 /** Actions that exist only while the deployment has MCP_ENABLED=1. Their routes are 404 without. */
 export const MCP_ACTIONS: ReadonlySet<Action> = new Set<Action>([...MEMBER_MCP, "mcp:write"]);
 
-// The three possible sets, built once: `can` runs several times per request.
-const ADMIN_GRANTS: ReadonlySet<Action> = new Set([...SELF_SERVICE, ...MEMBER_MCP, ...ADMIN_ONLY]);
-const MEMBER_GRANTS: ReadonlySet<Action> = new Set([...SELF_SERVICE, ...MEMBER_MCP]);
-const MEMBER_GRANTS_WITHOUT_MCP: ReadonlySet<Action> = new Set(SELF_SERVICE);
-
-/**
- * The actions of a user from slotmirror's own roles and org settings. Another source, such as
- * roles from the identity provider, may only remove actions from this set, never add one.
- * `mcp:write` belongs to nobody until a tool writes.
- */
-export function nativeGrants(principal: Principal): ReadonlySet<Action> {
-  if (principal.role === "admin") return ADMIN_GRANTS;
-  return principal.mcpForMembers === "all" ? MEMBER_GRANTS : MEMBER_GRANTS_WITHOUT_MCP;
-}
-
-export function can(principal: Principal, action: Action): boolean {
-  return nativeGrants(principal).has(action);
-}
-
-/** The items whose action the principal has, such as the MCP tools a user may see and call. */
-export function permitted<T extends { action: Action }>(
-  principal: Principal,
-  items: readonly T[],
-): T[] {
-  const grants = nativeGrants(principal);
-  return items.filter((item) => grants.has(item.action));
-}
-
 /** OAuth scope of the MCP tools that read sync state. Every credential has it. */
 export const READ_SCOPE = "mcp:read";
 /** OAuth scope of the tool that reads calendar events. Only a credential the user allowed has it. */
 export const EVENTS_SCOPE = "mcp:events";
 
+/** The resource property that scopes every role assignment to one org. */
+const ORG = "org";
+
+function catalogDefinition(): CatalogDefinition {
+  const verbs = new Map<string, string[]>();
+  for (const action of ACTIONS) {
+    const [resource = "", verb = ""] = action.split(":");
+    verbs.set(resource, [...(verbs.get(resource) ?? []), verb]);
+  }
+  return Object.fromEntries(
+    [...verbs].map(([resource, actions]) => [resource, { actions, scopes: [ORG] }]),
+  );
+}
+
+const grant = (id: string, permissions: readonly Action[]) => ({
+  id,
+  permissions: [...permissions],
+  scope: { kind: "all" } as const,
+  limits: { kind: "unlimited" } as const,
+});
+
+const POLICY_DOCUMENT = {
+  schema: 2,
+  version: "slotmirror-roles-1",
+  roles: {
+    admin: {
+      grants: [grant("admin", [...SELF_SERVICE, ...MEMBER_MCP, ...ADMIN_ONLY])],
+    },
+    member: { grants: [grant("self-service", SELF_SERVICE)] },
+    // `mcp:write` belongs to nobody until a tool writes.
+    "mcp-member": { grants: [grant("member-mcp", MEMBER_MCP)] },
+  },
+  denies: [],
+  approvalRules: [],
+  separationOfDuties: {
+    requesterNeverApprovesSameType: false,
+    exclusiveRequestAndApproveRoles: false,
+  },
+};
+
 /**
- * The MCP actions that a credential carries, from its stored scope. A personal token stores
- * `read` or `read events`, an OAuth grant `mcp:read` or `mcp:read mcp:events`. Tokens and grants
- * from before event access store only the read scope, so they never gain `events:read`. The role
- * still decides as well: an action counts only if `can` also grants it.
+ * slotmirror's roles and credentials as a permitkit policy. permitkit decides; slotmirror keeps
+ * which route needs which action, the MCP flags, the admission at sign-in, the `user_id` filter of
+ * every query and the tool-call budgets.
+ *
+ * - Each action `<resource>:<verb>` is a permitkit permission of the same name.
+ * - Roles: `admin`, `member`, and `mcp-member` for a member of an org that allows MCP to members.
+ *   Each assignment applies to the user's org; each request names that org on its resource.
+ * - A browser session acts directly (`act: null`). A bearer credential acts as an agent with a
+ *   grant from its user: the effective right is role ∩ grant.
+ * - No deny rules, no approval rules, separation of duties off. No decision record is stored.
+ *
+ * Built once per isolate: `can` runs several times per request. If building fails, every check
+ * denies and the failure is logged once. The module must still load: sync and webhooks import it
+ * through `src/users.ts`.
  */
-export function credentialActions(scope: string): ReadonlySet<Action> {
-  const words = new Set(scope.split(" "));
-  const actions = new Set<Action>();
-  if (words.has("read") || words.has(READ_SCOPE)) actions.add("mcp:read");
-  if (words.has("events") || words.has(EVENTS_SCOPE)) actions.add("events:read");
-  return actions;
+const POLICY: CompiledPolicy | null = compiledPolicy();
+
+function compiledPolicy(): CompiledPolicy | null {
+  try {
+    return compilePolicy(defineCatalog(catalogDefinition()), POLICY_DOCUMENT);
+  } catch (error) {
+    log.error("permissions.policy_failed", {}, error);
+    return null;
+  }
+}
+
+/**
+ * The permissions that a credential carries, from its stored scope. A personal token stores
+ * `read` or `read events`, an OAuth grant `mcp:read` or `mcp:read mcp:events`. Tokens and grants
+ * from before event access store only the read scope, so they never gain `events:read`.
+ */
+export function scopePermissions(scopes: readonly string[]): Action[] {
+  const permissions: Action[] = [];
+  if (scopes.includes("read") || scopes.includes(READ_SCOPE)) permissions.push("mcp:read");
+  if (scopes.includes("events") || scopes.includes(EVENTS_SCOPE)) {
+    permissions.push("events:read");
+  }
+  return permissions;
+}
+
+function rolesOf(user: PermissionUser): RoleAssignment[] {
+  const scope: Scope = { kind: "match", properties: { [ORG]: [user.orgId] } };
+  if (user.role === "admin") return [{ role: "admin", scope }];
+  return user.mcpForMembers === "all"
+    ? [
+        { role: "member", scope },
+        { role: "mcp-member", scope },
+      ]
+    : [{ role: "member", scope }];
+}
+
+function agentOf(user: PermissionUser, credential: Credential, permissions: Action[]): Actor {
+  return {
+    type: "agent",
+    id: credential.id,
+    grant: {
+      id: `${credential.kind}:${credential.id}`,
+      principalId: user.id,
+      principalType: "human",
+      agentId: credential.id,
+      entries: [{ permissions, scope: { kind: "all" }, limits: { kind: "unlimited" } }],
+      notBefore: null,
+      expiresAt: credential.expiresAt,
+      revokedAt: null,
+    },
+    act: null,
+  };
+}
+
+/**
+ * The permitkit request for a user's action, or null if the credential carries no permission.
+ * permitkit refuses a grant without permissions; such a credential carries nothing.
+ */
+function requestOf(
+  user: PermissionUser,
+  action: Action,
+  credential: Credential | null,
+  now: number,
+): AccessRequest | null {
+  let act: Actor | null = null;
+  if (credential) {
+    const permissions = scopePermissions(credential.scopes);
+    if (permissions.length === 0) return null;
+    act = agentOf(user, credential, permissions);
+  }
+  const [resource = "", verb = ""] = action.split(":");
+  return {
+    subject: { type: "human", id: user.id, roles: rolesOf(user), act },
+    action: { name: verb },
+    resource: { type: resource, properties: { [ORG]: user.orgId } },
+    context: { now: new Date(now).toISOString() },
+  };
+}
+
+/**
+ * Whether the user may do the action. Without a credential the user acts in a browser session,
+ * and only the roles decide. With a bearer credential, the credential must carry the action too.
+ */
+export function can(
+  user: PermissionUser,
+  action: Action,
+  credential: Credential | null = null,
+  now = Date.now(),
+): boolean {
+  const request = requestOf(user, action, credential, now);
+  if (request === null || POLICY === null) return false;
+  const decision = decide(POLICY, request);
+  // These deny without a rule: a value that permitkit refuses, or an action outside its catalog.
+  // The log names only the reason, never the user, the credential or the request.
+  if (decision.reason === "invalid_request" || decision.reason === "unknown_permission") {
+    log.error("permissions.decision_refused", { reason: decision.reason });
+  }
+  return decision.allowed;
+}
+
+const WARM_UP_NOW = Date.parse("2026-01-01T00:00:00.000Z");
+const WARM_UP_ADMIN: PermissionUser = {
+  id: "warm-up-admin",
+  orgId: "warm-up",
+  role: "admin",
+  mcpForMembers: "off",
+};
+const WARM_UP_MEMBER: PermissionUser = {
+  id: "warm-up-member",
+  orgId: "warm-up",
+  role: "member",
+  mcpForMembers: "all",
+};
+const WARM_UP_REQUESTS: readonly (readonly [PermissionUser, Action, Credential | null])[] = [
+  [WARM_UP_ADMIN, "users:read", null],
+  [WARM_UP_MEMBER, "rules:read", null],
+  [
+    WARM_UP_MEMBER,
+    "mcp:read",
+    {
+      kind: "api_token",
+      id: "warm-up-token",
+      scopes: [READ_SCOPE],
+      expiresAt: "2026-01-01T01:00:00.000Z",
+    },
+  ],
+];
+
+/**
+ * Decides one allowed request for an admin, a member and a bearer credential while the isolate
+ * loads. The first decisions of an isolate cost several ms of CPU more than later ones, because V8
+ * compiles permitkit's code on first use, and the Free plan allows 10 ms of CPU per request. The
+ * warm-up runs in every isolate that loads this module, including AccountSync Durable Objects and
+ * cron, at a few ms of startup. The decisions are discarded and log nothing, so no later decision
+ * changes.
+ */
+function warmUp(policy: CompiledPolicy): void {
+  for (const [user, action, credential] of WARM_UP_REQUESTS) {
+    const request = requestOf(user, action, credential, WARM_UP_NOW);
+    if (request !== null) decide(policy, request);
+  }
+}
+
+if (POLICY !== null) {
+  try {
+    warmUp(POLICY);
+  } catch {
+    // The first real decision reports the failure.
+  }
 }
