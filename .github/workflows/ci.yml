@@ -35,6 +35,63 @@ jobs:
       - run: pnpm suite:gate
       - run: pnpm waitlist:check
 
+  # Module boundaries (.dependency-cruiser.cjs) in warn mode: a new violation gives a warning and a
+  # job summary, never a red check. When the gate blocks, `pnpm boundaries` moves into `pnpm check`
+  # and this job goes away. Only the root package is installed: the gate reads src/ only.
+  # Signal: the "Module boundaries" warning annotations per pull request.
+  boundaries:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      # Full history: the baseline check below diffs against the merge base.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 24
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile --filter slotmirror
+      # A pull request can add its own violations to the baseline or change the rules. Both are
+      # allowed, but the reviewer must see it. On a pull request, HEAD is the merge commit: HEAD^1
+      # is the base and HEAD^2 the head.
+      - name: Flag a changed baseline or config
+        if: github.event_name == 'pull_request'
+        run: |
+          git diff --name-only HEAD^1...HEAD^2 > "$RUNNER_TEMP/changed"
+          if grep -qxE '\.dependency-cruiser(-known-violations\.json|\.cjs)' "$RUNNER_TEMP/changed"; then
+            echo "::warning title=Module boundaries::This pull request changes the boundary baseline or rules. Review that diff."
+          fi
+      - name: Check module boundaries (warn mode)
+        run: |
+          out="$RUNNER_TEMP/boundaries.txt"
+          status=0
+          pnpm --silent boundaries > "$out" 2>&1 || status=$?
+          # The output names files from the pull request. It must not run workflow commands.
+          token="$(openssl rand -hex 16)"
+          echo "::stop-commands::${token}"
+          cat "$out"
+          echo "::${token}::"
+          # The fence is one backtick longer than the longest run in the output, so no line closes it.
+          fence="$(awk '{ while (match($0, /`+/)) { if (RLENGTH > n) n = RLENGTH; $0 = substr($0, RSTART + RLENGTH) } }
+            END { if (n < 3) n = 3; for (i = 0; i <= n; i++) printf "`" }' "$out")"
+          {
+            echo "### Module boundaries (warn mode)"
+            echo "${fence}text"
+            cat "$out"
+            echo "${fence}"
+          } >> "$GITHUB_STEP_SUMMARY"
+          # Without a result line the cruise did not finish. A broken gate must not look green.
+          if ! grep -qE "no dependency violations found|dependency violations \(" "$out"; then
+            echo "::error title=Module boundaries::The check did not finish (exit $status)."
+            exit 1
+          fi
+          if ! grep -q "no dependency violations found" "$out"; then
+            echo "::warning title=Module boundaries::New violations, see the job summary. Warn mode: the job stays green."
+          fi
+
   # The browser checks drive the redesigned app pages in a real browser (test/browser/README.md).
   # A workflow-level `paths` filter would leave the job unreported on other pull requests. This job
   # runs for every pull request and push, decides in `browser-changes`, and the browser job is
