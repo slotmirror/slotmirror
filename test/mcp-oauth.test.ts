@@ -21,6 +21,13 @@ function newVerifier(): string {
   return base64url(crypto.getRandomValues(new Uint8Array(32)));
 }
 
+/** The token with another first signature character: it carries 6 full bits, so the bytes differ. */
+function withChangedSignature(token: string): string {
+  const start = token.lastIndexOf(".") + 1;
+  const replacement = token[start] === "A" ? "B" : "A";
+  return token.slice(0, start) + replacement + token.slice(start + 1);
+}
+
 function fetchApp(path: string, init: RequestInit = {}): Promise<Response> {
   return exports.default.fetch(`${BASE}${path}`, { redirect: "manual", ...init });
 }
@@ -1205,7 +1212,7 @@ describe("token endpoint", () => {
       id: string;
       generation: number;
     }>();
-    const changed = `${tokens.access_token.slice(0, -2)}AA`;
+    const changed = withChangedSignature(tokens.access_token);
     const expired = await signAccessToken(env, {
       grantId: grant?.id ?? "",
       generation: grant?.generation ?? 0,
