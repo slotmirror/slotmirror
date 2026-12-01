@@ -119,13 +119,12 @@ export async function verifyPayload<T extends { exp: number }>(
   if (!body || !signature) return null;
 
   try {
+    const mac = fromBase64url(signature);
+    // atob skips whitespace and the unused low bits of the last character, so one signature has
+    // many spellings. Only the spelling that signPayload writes counts.
+    if (base64url(mac) !== signature) return null;
     const key = await hmacKey(secret);
-    const valid = await crypto.subtle.verify(
-      "HMAC",
-      key,
-      fromBase64url(signature),
-      new TextEncoder().encode(body),
-    );
+    const valid = await crypto.subtle.verify("HMAC", key, mac, new TextEncoder().encode(body));
     if (!valid) return null;
     const payload = JSON.parse(new TextDecoder().decode(fromBase64url(body))) as T;
     return typeof payload.exp === "number" && payload.exp * 1000 > now ? payload : null;

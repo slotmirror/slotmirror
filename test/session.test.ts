@@ -31,6 +31,21 @@ describe("session cookie", () => {
     expect(await verifySession(`${forged}.${signature}`, SECRET)).toBeNull();
   });
 
+  it("accepts only the one spelling of a signature that decodes to the same bytes", async () => {
+    const session = { userId: "user-1", exp: Math.floor(Date.now() / 1000) + 60 };
+    const token = await signSession(session, SECRET);
+    const [body, signature = ""] = token.split(".");
+    // The last of the 43 characters of a 32-byte signature carries 4 bits and 2 unused bits.
+    const alphabet = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_";
+    const last = signature.at(-1) ?? "";
+    const unusedBitsSet = signature.slice(0, -1) + alphabet[alphabet.indexOf(last) + 1];
+    const withSpace = `${signature.slice(0, 4)} ${signature.slice(4)}`;
+    for (const variant of [unusedBitsSet, withSpace]) {
+      expect(await verifySession(`${body}.${variant}`, SECRET)).toBeNull();
+    }
+    expect(await verifySession(token, SECRET)).toEqual(session);
+  });
+
   it("rejects garbage", async () => {
     expect(await verifySession("not-a-token", SECRET)).toBeNull();
     expect(await verifySession(undefined, SECRET)).toBeNull();
