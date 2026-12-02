@@ -13,7 +13,10 @@ const sqlModules = fs
   .readdirSync("src", { recursive: true })
   .map((file) => path.posix.join("src", file.split(path.sep).join("/")))
   .filter(
-    (file) => /\.tsx?$/.test(file) && /\.prepare\(\s*[`"']/.test(fs.readFileSync(file, "utf8")),
+    (file) =>
+      /\.tsx?$/.test(file) &&
+      !/\.test\.tsx?$/.test(file) &&
+      /\.prepare\(\s*[`"']/.test(fs.readFileSync(file, "utf8")),
   );
 
 const escape = (file) => file.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
@@ -36,7 +39,7 @@ module.exports = {
         "MCP tool handlers hold no SQL. Each query is a function in src/read-model.ts, " +
         "src/api-tokens.ts or src/audit.ts, so that a later hosting adapter can replace D1.",
       severity: "error",
-      from: { path: "^src/mcp(-events)?\\.ts$" },
+      from: { path: "^src/(mcp(-events)?\\.ts|api/operations\\.ts)$" },
       to: {
         path: sqlModules.map((file) => `^${escape(file)}$`),
         pathNot: [
@@ -125,7 +128,10 @@ module.exports = {
         "The core runs on workerd and Node. Only the entry (src/index.tsx) and src/telemetry.ts " +
         "pick a runtime adapter; the core sees the ports in src/runtime/types.ts.",
       severity: "error",
-      from: { path: "^src/", pathNot: "^src/(runtime/|index\\.tsx$|telemetry\\.ts$)" },
+      from: {
+        path: "^src/",
+        pathNot: "^src/(runtime/|index\\.tsx$|telemetry\\.ts$)",
+      },
       to: { path: "^src/runtime/(workers|node)/" },
     },
     {
@@ -143,7 +149,11 @@ module.exports = {
     parser: "swc",
     // Tests next to the code (src/**/*.test.ts) are not in the Worker bundle.
     exclude: { path: "\\.test\\.tsx?$" },
-    doNotFollow: { path: ["node_modules", "^(test|suite|scripts|website|waitlist)/"] },
-    enhancedResolveOptions: { extensions: [".ts", ".tsx", ".js", ".mjs", ".json"] },
+    doNotFollow: {
+      path: ["node_modules", "^(test|suite|scripts|website|waitlist)/"],
+    },
+    enhancedResolveOptions: {
+      extensions: [".ts", ".tsx", ".js", ".mjs", ".json"],
+    },
   },
 };
