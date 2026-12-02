@@ -1,0 +1,57 @@
+name: Outdated versions
+
+# Warn mode: the job reports outdated majors as warnings and never fails the run. Rule: every
+# dependency, tool and runtime is on its newest major, unless `.github/outdated-allow.json` holds
+# the package with a reason and a review date. A major that is younger than the release cooldown
+# of `pnpm-workspace.yaml` is not reported yet. Only a failed checkout, a lost runner or the job timeout
+# turns the job red. Measure first, then make the check blocking after two weeks with under 10 % false
+# positives. Signal: the "Outdated ..." warning annotations. Script: `scripts/outdated-report.mjs`.
+
+on:
+  schedule:
+    - cron: "17 5 * * 1"
+  workflow_dispatch:
+  pull_request:
+    paths:
+      - "**/package.json"
+      - pnpm-lock.yaml
+      - pnpm-workspace.yaml
+      - .github/workflows/**
+      - .github/outdated-allow.json
+      - scripts/outdated-report*
+
+permissions:
+  contents: read
+
+concurrency:
+  group: outdated-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  outdated:
+    runs-on: ubuntu-latest
+    # Every step after the checkout has `continue-on-error` and its own timeout, so a slow step or
+    # a registry outage cannot turn the check red. The job timeout only stops a lost runner.
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+        id: pnpm
+        continue-on-error: true
+        timeout-minutes: 2
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        id: node
+        continue-on-error: true
+        timeout-minutes: 2
+        with:
+          node-version: 26
+      - name: Report outdated majors
+        id: report
+        continue-on-error: true
+        timeout-minutes: 5
+        run: node scripts/outdated-report.mjs
+      - name: Warn if the check did not run
+        if: ${{ steps.pnpm.outcome == 'failure' || steps.node.outcome == 'failure' || steps.report.outcome == 'failure' }}
+        run: echo "::warning title=Outdated check::The check did not finish. Nothing was checked. See the step logs."
