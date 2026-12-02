@@ -54,7 +54,7 @@
     "wrangler": "4.166.0"
   },
   "engines": {
-    "node": ">=24.7"
+    "node": ">=24.12"
   },
   "packageManager": "pnpm@11.29.0",
   "cloudflare": {
