@@ -147,6 +147,7 @@ export function ruleDetailsError(t: Messages, problem: RuleDetailsProblem): stri
     case "direction":
       if (problem.field === "onlyCategories") return t.editor.onlyCategoriesDirection;
       if (problem.field === "passCategories") return t.editor.passCategoriesDirection;
+      if (problem.field === "copyPrivateTitles") return t.editor.privateTitlesDirection;
       return problem.field === "color" ? t.editor.blockColorInvalid : t.editor.workHoursDirection;
   }
 }

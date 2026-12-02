@@ -47,7 +47,10 @@ reports it. Without it, the change arrives at the next run, after up to 10 minut
 ## Things to know
 
 - Copies go into the main calendar of each account.
-- Events marked private in the source never carry more than "Busy".
+- By default, events marked private in the source carry only "Busy". A mirroring can opt in to copy
+  their title. Only the title is copied; the location and the description stay out. The copy stays
+  private, so others see only "Busy". Only the calendar owner sees the title, plus delegates with
+  access to private items in Outlook and people who may change events in Google Calendar.
 - All-day events such as holidays are mirrored by default, so they block a whole day. Events that
   are marked as free stay out. To leave out all all-day events, turn on **Skip all-day events**
   under **For all mirrorings** on the **Mirroring** page.
