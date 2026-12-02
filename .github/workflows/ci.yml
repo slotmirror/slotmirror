@@ -43,6 +43,10 @@ jobs:
   node-floor:
     runs-on: ubuntu-latest
     timeout-minutes: 10
+    strategy:
+      fail-fast: false
+      matrix:
+        probe: [24.13.1, 24.16.0, 24.19.0, 24.21.0, 24.23.0]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -53,7 +57,7 @@ jobs:
           # Before 24.7.0, node:sqlite miscounts numbered parameters (`?1`, `?3`; nodejs/node#59350).
           # 24.7.0 crashed with SIGSEGV in registry.node.test.ts. 24.12.0 is the lowest tested release
           # that passed; 24.8 to 24.11 were not tested.
-          node-version: 24.12.0
+          node-version: ${{ matrix.probe }}
           cache: pnpm
       - run: node --version
       - run: pnpm install --frozen-lockfile --filter slotmirror
