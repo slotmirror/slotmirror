@@ -4,6 +4,8 @@
 // worker.ts is not part of the Astro type check: the Cloudflare types are not installed in the
 // website package. Wrangler bundles it with esbuild, which does not check types.
 
+import { MAX_BODY_BYTES, addCountryToBody } from "./src/lib/country.ts";
+
 const API_HOST = "eu.i.posthog.com";
 const PREFIX = "/ingest";
 // The only call posthog-js makes with the settings in src/scripts/analytics.ts: POST /e/.
@@ -12,6 +14,24 @@ const ALLOWED_PATHS = new Set(["/e/"]);
 // Headers sent to PostHog. PostHog reads the body type, and the User-Agent goes into the daily
 // visitor hash. Everything else, including cookies and authorisation, is dropped.
 const FORWARDED_HEADERS = ["content-type", "content-encoding", "user-agent"];
+
+// Adds the two-letter visitor country that Cloudflare derived from the IP address. PostHog gets no
+// GeoIP country itself, because the project discards the client IP. The body goes on unchanged if
+// it is too large, is not the expected JSON, or Cloudflare has no country for the request.
+async function bodyWithCountry(request: Request, url: URL): Promise<BodyInit | null> {
+  // Buffer only a body whose declared size is known and small. A missing, zero or non-numeric
+  // Content-Length (for example a chunked body) goes through as a stream, unread.
+  const declared = Number(request.headers.get("content-length"));
+  if (!(declared > 0 && declared <= MAX_BODY_BYTES)) return request.body;
+  const raw = await request.arrayBuffer();
+  const country = (request.cf as { country?: unknown } | undefined)?.country;
+  const base64 = url.searchParams.get("compression") === "base64";
+  try {
+    return addCountryToBody(raw, country, base64) ?? raw;
+  } catch {
+    return raw;
+  }
+}
 
 interface Env {
   ASSETS: Fetcher;
@@ -42,7 +62,7 @@ export default {
     return fetch(`https://${API_HOST}${path}${url.search}`, {
       method: "POST",
       headers,
-      body: request.body,
+      body: await bodyWithCountry(request, url),
       redirect: "manual",
     });
   },
