@@ -1,8 +1,8 @@
 name: PR scans
 
 # Warn mode: both jobs report findings and errors as warnings and never fail the pull request.
-# Only a broken checkout or a lost runner turns a job red. Measure first, then make a scan
-# blocking after two weeks with under 10 % false positives.
+# Only a broken checkout, a lost runner or a `timeout-minutes` hit turns a job red. Measure first,
+# then make a scan blocking after two weeks with under 10 % false positives.
 
 on:
   pull_request:
@@ -40,11 +40,15 @@ jobs:
           tar -xzf "$RUNNER_TEMP/$archive" -C "$RUNNER_TEMP" gitleaks
       # actions/checkout checks out the merge commit of the pull request: HEAD^1 is the base and
       # HEAD^2 is the head, so the range never depends on a base SHA that a force-push removed.
-      # The pull request cannot switch the scan off: the config is a fixed default, the ignore path
-      # is an empty directory, `gitleaks:allow` comments are ignored, and the step deletes the
-      # `.gitleaksignore` of the checkout, which gitleaks reads from the source directory.
+      # The scan uses a fixed default config, an empty ignore path and ignores `gitleaks:allow`
+      # comments. The step deletes the `.gitleaksignore` of the checkout, which gitleaks reads from
+      # the source directory. Limits: a `pull_request` run uses the workflow file from the pull
+      # request, so a pull request can change the scan itself. The default gitleaks config skips
+      # some paths, for example `node_modules/` and `.svg` files.
       # `--diff-merges=remerge` shows a merge commit as its conflict resolution, so that a secret
       # added while resolving a conflict is scanned too.
+      # If git fails inside gitleaks, gitleaks logs `[git]` errors, prints "no leaks found" and
+      # exits 0. The step reads the log and the commit count, and fails on a mismatch.
       # An error in this step is reported by the next step as a warning, not as a red job.
       - name: Scan the pull request commits
         id: scan
@@ -55,14 +59,25 @@ jobs:
             echo "No commits in HEAD^1..HEAD^2. The scan would check nothing."
             exit 1
           fi
-          rm -f .gitleaksignore
+          rm -rf -- .gitleaksignore
           mkdir "$RUNNER_TEMP/no-ignore"
           printf '[extend]\nuseDefault = true\n' > "$RUNNER_TEMP/gitleaks.toml"
-          "$RUNNER_TEMP/gitleaks" git --redact --no-banner --exit-code 0 \
+          "$RUNNER_TEMP/gitleaks" git --redact --no-banner --no-color --exit-code 0 \
             --config "$RUNNER_TEMP/gitleaks.toml" \
             --gitleaks-ignore-path "$RUNNER_TEMP/no-ignore" --ignore-gitleaks-allow \
             --report-format json --report-path "$RUNNER_TEMP/gitleaks.json" \
-            --log-opts "--diff-merges=remerge HEAD^1..HEAD^2" .
+            --log-opts "--diff-merges=remerge HEAD^1..HEAD^2" . \
+            > "$RUNNER_TEMP/gitleaks.log" 2>&1 || { cat "$RUNNER_TEMP/gitleaks.log"; exit 1; }
+          cat "$RUNNER_TEMP/gitleaks.log"
+          if grep -qE '\[git\]|partial scan' "$RUNNER_TEMP/gitleaks.log"; then
+            echo "gitleaks reported a git error or a partial scan."
+            exit 1
+          fi
+          scanned=$(sed -nE 's/.*[^0-9]([0-9]+) commits scanned.*/\1/p' "$RUNNER_TEMP/gitleaks.log")
+          if [ "$scanned" != "$count" ]; then
+            echo "gitleaks scanned '${scanned}' commits. rev-list counts ${count}."
+            exit 1
+          fi
           test -f "$RUNNER_TEMP/gitleaks.json"
           found=$(jq length "$RUNNER_TEMP/gitleaks.json")
           {
@@ -70,7 +85,7 @@ jobs:
             echo "Commits scanned: ${count}. Findings: ${found}."
           } >> "$GITHUB_STEP_SUMMARY"
           if [ "$found" -gt 0 ]; then
-            jq -r '.[] | "- \(.RuleID) in \(.File | @json):\(.StartLine) (commit \(.Commit[0:7]))"' \
+            jq -r '.[] | "- \(.RuleID) in \(.File | sub("^b/"; "") | @json):\(.StartLine) (commit \(.Commit[0:7]))"' \
               "$RUNNER_TEMP/gitleaks.json" >> "$GITHUB_STEP_SUMMARY"
             echo "::warning title=Secret scan::${found} possible secret(s) in this pull request. See the job summary."
           fi

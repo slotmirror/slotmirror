@@ -94,9 +94,10 @@ jobs:
 
   # Warn mode: compares the wall time of this one workflow run with a budget and never fails on it.
   # The budget is an assumption (p50 under 5 minutes per pull request), not a measured value. One
-  # run is not a p50, and the time of the other workflows is not counted. `run_started_at` is the
-  # start of the latest attempt, so a re-run attempt is not measured. An API error becomes a
-  # warning and does not fail the job.
+  # run is not a p50, and the time of the other workflows is not counted. A "re-run failed jobs"
+  # attempt does not time the whole workflow, so an attempt above 1 is not measured. An API error
+  # becomes a warning and does not fail the job. A checkout error, a lost runner or a
+  # `timeout-minutes` hit can still turn the job red.
   duration-budget:
     needs: [check, browser-changes, browser]
     if: ${{ !cancelled() && github.event_name == 'pull_request' }}
