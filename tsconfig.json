@@ -22,6 +22,7 @@
     "scripts/trial-report*.ts",
     "suite",
     "vitest.config.ts",
+    "vitest.property.config.ts",
     "worker-configuration.d.ts"
   ],
   // The Node runtime has its own typecheck with Node types: tsconfig.node.json.
