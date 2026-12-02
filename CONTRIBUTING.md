@@ -19,7 +19,8 @@ under other license terms. You keep the copyright of your change.
 
 ## Development
 
-Requirements: Node.js 26, the version CI runs (older versions are not tested), and pnpm 10.
+Requirements: Node.js 26, the version CI runs (older versions are not tested), and pnpm 11.
+pnpm 10 or later switches to the pinned version by itself.
 
 ```sh
 pnpm install
