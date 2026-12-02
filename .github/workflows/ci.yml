@@ -94,7 +94,9 @@ jobs:
 
   # Warn mode: compares the wall time of this one workflow run with a budget and never fails on it.
   # The budget is an assumption (p50 under 5 minutes per pull request), not a measured value. One
-  # run is not a p50, and the time of the other workflows is not counted.
+  # run is not a p50, and the time of the other workflows is not counted. `run_started_at` is the
+  # start of the latest attempt, so a re-run attempt is not measured. An API error becomes a
+  # warning and does not fail the job.
   duration-budget:
     needs: [check, browser-changes, browser]
     if: ${{ !cancelled() && github.event_name == 'pull_request' }}
@@ -108,8 +110,19 @@ jobs:
     steps:
       - name: Compare the run time with the budget
         run: |
-          started=$(gh api "repos/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}" --jq .run_started_at)
-          elapsed=$(( $(date -u +%s) - $(date -u -d "$started" +%s) ))
+          if [ "${GITHUB_RUN_ATTEMPT}" -gt 1 ]; then
+            echo "::notice title=CI duration::Attempt ${GITHUB_RUN_ATTEMPT} is a re-run. It is not measured."
+            exit 0
+          fi
+          if ! started=$(gh api "repos/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}" --jq .run_started_at); then
+            echo "::warning title=CI duration::The GitHub API call failed. The run time is not measured."
+            exit 0
+          fi
+          if ! start_epoch=$(date -u -d "$started" +%s); then
+            echo "::warning title=CI duration::The start time '${started}' is not a date. The run time is not measured."
+            exit 0
+          fi
+          elapsed=$(( $(date -u +%s) - start_epoch ))
           if [ "$elapsed" -le "$BUDGET_SECONDS" ]; then verdict="under"; else verdict="over"; fi
           {
             echo "### CI duration budget (warn mode)"
