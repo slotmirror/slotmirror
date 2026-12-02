@@ -19,8 +19,7 @@ under other license terms. You keep the copyright of your change.
 
 ## Development
 
-Requirements: Node.js 24 or later, pnpm 10. The tests of the Node runtime use `node:sqlite` APIs that
-Node 22 lacks.
+Requirements: Node.js 26, the version CI runs (older versions are not tested), and pnpm 10.
 
 ```sh
 pnpm install

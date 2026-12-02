@@ -23,7 +23,7 @@ jobs:
       - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
-          node-version: 24
+          node-version: 26
           cache: pnpm
       - run: pnpm install --frozen-lockfile
       - run: pnpm assets:check
@@ -34,6 +34,176 @@ jobs:
       - run: pnpm suite:proof
       - run: pnpm suite:gate
       - run: pnpm waitlist:check
+
+  # Property tests (test/*.property.node.test.ts) in warn mode: a failure gives a warning, the
+  # seed and the path in the job summary, never a red check. When the pilot blocks, `pnpm test`
+  # takes the file and this job goes away. Budget: the run adds at most 5 s; a longer run warns.
+  # Signal: the "Property tests" warning annotations per pull request.
+  # Every step after the checkout has `continue-on-error` and its own timeout, so a slow install, a
+  # registry outage or a hang cannot turn the check red. Only a failed checkout or a lost runner
+  # can. The job has no timeout of its own: a job timeout would fail the job.
+  property:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+        continue-on-error: true
+        timeout-minutes: 2
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        continue-on-error: true
+        timeout-minutes: 2
+        with:
+          node-version: 26
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+        continue-on-error: true
+        timeout-minutes: 5
+      - name: Run the property tests (warn mode)
+        timeout-minutes: 5
+        run: |
+          out="$RUNNER_TEMP/property.txt"
+          report="$RUNNER_TEMP/property.json"
+          budget_ms=5000
+          status=0
+          # The command stops after 4 minutes, inside the step timeout, so a hang still reaches the
+          # summary and the warning below (exit 124).
+          timeout 240 pnpm --silent test:property --reporter=default --reporter=json \
+            --outputFile.json="$report" > "$out" 2>&1 || status=$?
+          # The output holds test names and counterexamples. It must not run workflow commands.
+          token="$(openssl rand -hex 16)"
+          echo "::stop-commands::${token}"
+          cat "$out"
+          echo "::${token}::"
+          # The sum of the test durations, without the start of the runner.
+          duration_ms="$(jq '[.testResults[].assertionResults[].duration // 0] | add | floor' "$report" 2>/dev/null || echo "")"
+          # The fence is one backtick longer than the longest run in the output, so no line closes it.
+          fence="$(awk '{ while (match($0, /`+/)) { if (RLENGTH > n) n = RLENGTH; $0 = substr($0, RSTART + RLENGTH) } }
+            END { if (n < 3) n = 3; for (i = 0; i <= n; i++) printf "`" }' "$out")"
+          {
+            echo "### Property tests (warn mode)"
+            echo "Result: $([ "$status" -eq 0 ] && echo passed || echo "failed (exit $status)")"
+            echo "Duration: ${duration_ms:-unknown} ms (budget ${budget_ms} ms)"
+            if [ "$status" -ne 0 ]; then
+              echo "Seed and path of the counterexample:"
+              echo "${fence}text"
+              grep -E "seed:|path:|Counterexample|Property failed" "$out" || echo "The output names no seed. See the log."
+              echo "${fence}"
+            fi
+          } >> "$GITHUB_STEP_SUMMARY"
+          if [ "$status" -ne 0 ]; then
+            if [ "$status" -eq 124 ]; then
+              echo "::warning title=Property tests::The run did not finish within 4 minutes."
+            else
+              echo "::warning title=Property tests::A property failed (exit $status). Seed and path are in the job summary."
+            fi
+          fi
+          if [ -z "$duration_ms" ]; then
+            echo "::warning title=Property tests::The duration is not readable from the report."
+          elif [ "$duration_ms" -gt "$budget_ms" ]; then
+            echo "::warning title=Property tests::The run took ${duration_ms} ms, over the ${budget_ms} ms budget."
+          fi
+        # Warn mode: the step never turns the job red.
+        continue-on-error: true
+
+  # Module boundaries (.dependency-cruiser.cjs) in warn mode: a new violation gives a warning and a
+  # job summary, never a red check. When the gate blocks, `pnpm boundaries` moves into `pnpm check`
+  # and this job goes away. Only the root package is installed: the gate reads src/ only.
+  # Signal: the "Module boundaries" warning annotations per pull request.
+  boundaries:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      # Full history: the baseline check below diffs against the merge base.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 26
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile --filter slotmirror
+      # A pull request can add its own violations to the baseline or change the rules. Both are
+      # allowed, but the reviewer must see it. On a pull request, HEAD is the merge commit: HEAD^1
+      # is the base and HEAD^2 the head.
+      - name: Flag a changed baseline or config
+        if: github.event_name == 'pull_request'
+        run: |
+          git diff --name-only HEAD^1...HEAD^2 > "$RUNNER_TEMP/changed"
+          if grep -qxE '\.dependency-cruiser(-known-violations\.json|\.cjs)' "$RUNNER_TEMP/changed"; then
+            echo "::warning title=Module boundaries::This pull request changes the boundary baseline or rules. Review that diff."
+          fi
+      - name: Check module boundaries (warn mode)
+        run: |
+          out="$RUNNER_TEMP/boundaries.txt"
+          status=0
+          pnpm --silent boundaries > "$out" 2>&1 || status=$?
+          # The output names files from the pull request. It must not run workflow commands.
+          token="$(openssl rand -hex 16)"
+          echo "::stop-commands::${token}"
+          cat "$out"
+          echo "::${token}::"
+          # The fence is one backtick longer than the longest run in the output, so no line closes it.
+          fence="$(awk '{ while (match($0, /`+/)) { if (RLENGTH > n) n = RLENGTH; $0 = substr($0, RSTART + RLENGTH) } }
+            END { if (n < 3) n = 3; for (i = 0; i <= n; i++) printf "`" }' "$out")"
+          {
+            echo "### Module boundaries (warn mode)"
+            echo "${fence}text"
+            cat "$out"
+            echo "${fence}"
+          } >> "$GITHUB_STEP_SUMMARY"
+          # Without a result line the cruise did not finish. A broken gate must not look green.
+          if ! grep -qE "no dependency violations found|dependency violations \(" "$out"; then
+            echo "::error title=Module boundaries::The check did not finish (exit $status)."
+            exit 1
+          fi
+          if ! grep -q "no dependency violations found" "$out"; then
+            echo "::warning title=Module boundaries::New violations, see the job summary. Warn mode: the job stays green."
+          fi
+
+  # Warn mode: compares the wall time of this one workflow run with a budget and never fails on it.
+  # The budget is an assumption (p50 under 5 minutes per pull request), not a measured value. One
+  # run is not a p50, and the time of the other workflows is not counted. A "re-run failed jobs"
+  # attempt does not time the whole workflow, so an attempt above 1 is not measured. An API error
+  # becomes a warning and does not fail the job. A checkout error, a lost runner or a
+  # `timeout-minutes` hit can still turn the job red.
+  duration-budget:
+    needs: [check, browser-changes, browser]
+    if: ${{ !cancelled() && github.event_name == 'pull_request' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 2
+    permissions:
+      actions: read
+    env:
+      BUDGET_SECONDS: 300
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - name: Compare the run time with the budget
+        run: |
+          if [ "${GITHUB_RUN_ATTEMPT}" -gt 1 ]; then
+            echo "::notice title=CI duration::Attempt ${GITHUB_RUN_ATTEMPT} is a re-run. It is not measured."
+            exit 0
+          fi
+          if ! started=$(gh api "repos/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}" --jq .run_started_at); then
+            echo "::warning title=CI duration::The GitHub API call failed. The run time is not measured."
+            exit 0
+          fi
+          if ! start_epoch=$(date -u -d "$started" +%s); then
+            echo "::warning title=CI duration::The start time '${started}' is not a date. The run time is not measured."
+            exit 0
+          fi
+          elapsed=$(( $(date -u +%s) - start_epoch ))
+          if [ "$elapsed" -le "$BUDGET_SECONDS" ]; then verdict="under"; else verdict="over"; fi
+          {
+            echo "### CI duration budget (warn mode)"
+            echo "Wall time of this run so far: ${elapsed} s. Budget: ${BUDGET_SECONDS} s. Result: ${verdict}."
+          } >> "$GITHUB_STEP_SUMMARY"
+          if [ "$verdict" = "over" ]; then
+            echo "::warning title=CI duration::${elapsed} s is over the ${BUDGET_SECONDS} s budget."
+          fi
 
   # The browser checks drive the redesigned app pages in a real browser (test/browser/README.md).
   # A workflow-level `paths` filter would leave the job unreported on other pull requests. This job
@@ -88,7 +258,7 @@ jobs:
       - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
-          node-version: 24
+          node-version: 26
           cache: pnpm
       - run: pnpm install --frozen-lockfile
       # The scripts are zsh and read the results with jq.

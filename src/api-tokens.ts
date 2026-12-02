@@ -1,6 +1,6 @@
 import { recordAudit } from "./audit";
 import { disconnectUserApps } from "./mcp-oauth";
-import { credentialActions } from "./permissions";
+import { scopePermissions } from "./permissions";
 import { base64url } from "./session";
 import { loadUser, type SignedInUser } from "./users";
 
@@ -93,7 +93,7 @@ export async function createApiToken(
       id,
       input.name,
       token.slice(-4),
-      // A token reads events only if its user chose so when creating it; see `credentialActions`.
+      // A token reads events only if its user chose so when creating it; see `scopePermissions`.
       input.events ? "read events" : "read",
       expiresAt,
       user.id,
@@ -122,7 +122,7 @@ export async function listApiTokens(db: D1Database, userId: string): Promise<Api
     .all<Omit<ApiToken, "events"> & { scope: string }>();
   return results.map(({ scope, ...token }) => ({
     ...token,
-    events: credentialActions(scope).has("events:read"),
+    events: scopePermissions(scope.split(" ")).includes("events:read"),
   }));
 }
 
@@ -187,17 +187,18 @@ export async function authenticateToken(
   env: Env,
   header: string | undefined,
   now = Date.now(),
-): Promise<(SignedInUser & { scope: string }) | null> {
+): Promise<(SignedInUser & { scope: string; tokenId: string; expiresAt: string }) | null> {
   const token = /^bearer +(\S+)$/i.exec(header ?? "")?.[1];
   if (!token || !TOKEN_PATTERN.test(token)) return null;
   const hash = await hashToken(token);
   const row = await env.DB.prepare(
-    `SELECT user_id AS userId, session_version AS sessionVersion, expires_at AS expiresAt,
+    `SELECT id, user_id AS userId, session_version AS sessionVersion, expires_at AS expiresAt,
             last_used_at AS lastUsedAt, scope
      FROM api_tokens WHERE token_hash = ?`,
   )
     .bind(hash)
     .first<{
+      id: string;
       userId: string;
       sessionVersion: number;
       expiresAt: string;
@@ -212,7 +213,7 @@ export async function authenticateToken(
       .bind(new Date(now).toISOString(), hash)
       .run();
   }
-  return { ...user, scope: row.scope };
+  return { ...user, scope: row.scope, tokenId: row.id, expiresAt: row.expiresAt };
 }
 
 /**

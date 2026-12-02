@@ -3,69 +3,137 @@ import { MAX_TEXT_LENGTH, withoutLinks } from "../src/mcp-events";
 
 // On Node, because workerd stops its clocks while code runs, so a time limit there cannot fail.
 describe("withoutLinks on long titles", () => {
-  // Five times the 10 000 characters of the first review, so that a quadratic rule takes far over
-  // the limit (the regex pipeline took 1.6 s for "slashes before a word") and a linear one stays
-  // far under it. Inputs end in a word: a rule anchored at the end of the text fails only then.
-  const LENGTH = 50_000;
-  const inputs: [string, string][] = [
-    ["one long word", "a".repeat(LENGTH)],
-    ["dotted labels", "a.".repeat(LENGTH / 2)],
-    ["dotted labels before a path", `${"a.".repeat(LENGTH / 2)}com/x`],
-    ["hyphenated labels", "a-".repeat(LENGTH / 2)],
-    ["dotted labels with slashes", "a.b/".repeat(LENGTH / 4)],
-    ["a run of dots before a word", `x ${".".repeat(LENGTH)}y`],
-    ["runs of dots inside a word", `a${"...b".repeat(LENGTH / 4)}/x`],
-    ["a long link", `https://${"a".repeat(LENGTH)}`],
-    ["a long scheme", `${"a".repeat(LENGTH)}:x`],
-    ["many schemes", `${"tel:".repeat(LENGTH / 4)}1`],
-    ["slashes before a word", `x ${"//a ".repeat(LENGTH / 4)}y`],
-    ["links before a word", `x ${"https://a ".repeat(LENGTH / 10)}y`],
-    ["hosts with paths before a word", `${"a.bc/d ".repeat(LENGTH / 7)}y`],
-    ["separators before a link", `x${" -".repeat(LENGTH / 2)} https://example.com/x`],
-    ["separators before a link and a word", `x${" -".repeat(LENGTH / 2)} https://a.b/c y`],
-    ["separators without a link", `x${" -".repeat(LENGTH / 2)}y`],
-    ["a link and separators", `https://example.com/x x${" -".repeat(LENGTH / 2)}y`],
-    [
-      "white space around a link",
-      `x${" ".repeat(LENGTH)}https://example.com/x${" ".repeat(LENGTH)}y`,
-    ],
-    ["many links", "https://a.b/c ".repeat(Math.ceil(LENGTH / 14))],
-    ["links with stray brackets", `x${" https://a)".repeat(LENGTH / 11)}`],
-    ["open brackets", "[a](".repeat(LENGTH / 4)],
-    ["query marks", `${"?a".repeat(LENGTH / 2)}=`],
-    ["closing brackets after a link", `x https://a${")".repeat(LENGTH)}`],
-    [
-      "brackets around links",
-      `${"(".repeat(LENGTH / 2)}https://a https://b${")".repeat(LENGTH / 2)}`,
-    ],
-    ["words joined by line breaks", "a\n".repeat(LENGTH / 2)],
-    ["a link split by line breaks", `${"https:\n//a\n".repeat(LENGTH / 11)}y`],
-    ["Meet codes after a Meet link", `meet.google.com ${"abc-defg-hij ".repeat(LENGTH / 13)}`],
-    ["percent-encoded bytes", "%41".repeat(Math.ceil(LENGTH / 3))],
-    ["invalid percent-encoded bytes", "%E3".repeat(Math.ceil(LENGTH / 3))],
-    ["digits and dots", "1.1.1.".repeat(Math.ceil(LENGTH / 6))],
+  // A fixed time limit depends on the machine and its load. So each shape runs at two sizes in the
+  // same run, and the test compares the two times. A linear rule grows about as much
+  // as the size (a ratio near GROWTH); a quadratic one grows as its square (a ratio near
+  // GROWTH ** 2: the regex pipeline took 1.6 s for 10 000 characters of "slashes before a word").
+  // Inputs end in a word: a rule anchored at the end of the text fails only then.
+  // Times are CPU time of this thread, not wall-clock time. Wall-clock time also counts the time
+  // the scheduler gives to other processes, and a long sample loses more of it than a short one.
+  // Node before 23.9 has no threadCpuUsage; there the fallback counts the whole process, which
+  // also holds the GC and compiler threads. CI runs 24.
+  const cpuMs = () => {
+    const { user, system } = process.threadCpuUsage?.() ?? process.cpuUsage();
+    return (user + system) / 1000;
+  };
+  // Both sizes stay small, so that the text and its copies fit in the L2 cache of common CPUs. When
+  // only the large size spills into a slower cache level, a linear rule costs more per character
+  // there, and the ratio rises with the cache sizes of the machine, not with the rule. The large
+  // size is still 12 times MAX_TEXT_LENGTH, the longest text that list_events cleans.
+  const SMALL = 384;
+  // A linear rule gives a ratio near 64, an n ** 1.5 rule 512, a quadratic rule 4096.
+  const GROWTH = 64;
+  // A linear rule stays well below this ratio on every machine measured. Shapes whose cost per call
+  // is mostly fixed give a ratio far below GROWTH, so they have the most room. A quadratic pass in
+  // withoutLinks fails every shape, on the ratio or on the limit for one call. The test has a blind
+  // spot: an extra n ** 1.5 pass shows only where it costs at least about 2.8 times the linear
+  // work. It passes at least the four separator shapes and "words joined by line breaks", whose
+  // linear work is the highest, and shapes near that cost can pass on a fast run.
+  const MAX_RATIO = 180;
+  // One call on the large size. A linear rule takes a small fraction of this on a slow machine. A
+  // slow rule fails after one call instead of after all samples.
+  const MAX_LARGE_CALL_MS = 500;
+  // The calibration aims each sample at this length, so that the timer resolution does not decide
+  // the ratio. On GitHub runners the CPU clock counts in steps of 1 ms, and a hot sample can run
+  // shorter than the calibrated one, so a step stays below about an eighth of a sample.
+  const MIN_SAMPLE_MS = 20;
+  const SAMPLES = 7;
+  const builders: [string, (length: number) => string][] = [
+    ["one long word", (n) => "a".repeat(n)],
+    ["dotted labels", (n) => "a.".repeat(n / 2)],
+    ["dotted labels before a path", (n) => `${"a.".repeat(n / 2)}com/x`],
+    ["hyphenated labels", (n) => "a-".repeat(n / 2)],
+    ["dotted labels with slashes", (n) => "a.b/".repeat(n / 4)],
+    ["a run of dots before a word", (n) => `x ${".".repeat(n)}y`],
+    ["runs of dots inside a word", (n) => `a${"...b".repeat(n / 4)}/x`],
+    ["a long link", (n) => `https://${"a".repeat(n)}`],
+    ["a long scheme", (n) => `${"a".repeat(n)}:x`],
+    ["many schemes", (n) => `${"tel:".repeat(n / 4)}1`],
+    ["slashes before a word", (n) => `x ${"//a ".repeat(n / 4)}y`],
+    ["links before a word", (n) => `x ${"https://a ".repeat(n / 10)}y`],
+    ["hosts with paths before a word", (n) => `${"a.bc/d ".repeat(n / 7)}y`],
+    ["separators before a link", (n) => `x${" -".repeat(n / 2)} https://example.com/x`],
+    ["separators before a link and a word", (n) => `x${" -".repeat(n / 2)} https://a.b/c y`],
+    ["separators without a link", (n) => `x${" -".repeat(n / 2)}y`],
+    ["a link and separators", (n) => `https://example.com/x x${" -".repeat(n / 2)}y`],
+    ["white space around a link", (n) => `x${" ".repeat(n)}https://example.com/x${" ".repeat(n)}y`],
+    ["many links", (n) => "https://a.b/c ".repeat(Math.ceil(n / 14))],
+    ["links with stray brackets", (n) => `x${" https://a)".repeat(n / 11)}`],
+    ["open brackets", (n) => "[a](".repeat(n / 4)],
+    ["query marks", (n) => `${"?a".repeat(n / 2)}=`],
+    ["closing brackets after a link", (n) => `x https://a${")".repeat(n)}`],
+    ["brackets around links", (n) => `${"(".repeat(n / 2)}https://a https://b${")".repeat(n / 2)}`],
+    ["words joined by line breaks", (n) => "a\n".repeat(n / 2)],
+    ["a link split by line breaks", (n) => `${"https:\n//a\n".repeat(n / 11)}y`],
+    ["Meet codes after a Meet link", (n) => `meet.google.com ${"abc-defg-hij ".repeat(n / 13)}`],
+    ["percent-encoded bytes", (n) => "%41".repeat(Math.ceil(n / 3))],
+    ["invalid percent-encoded bytes", (n) => "%E3".repeat(Math.ceil(n / 3))],
+    ["digits and dots", (n) => "1.1.1.".repeat(Math.ceil(n / 6))],
   ];
-  for (const [label, text] of inputs) {
+
+  // The ratio of the time per call on the large size to the time per call on the small size. Each
+  // size makes as many calls per sample as it needs to reach MIN_SAMPLE_MS, so that samples of both
+  // sizes have a similar length. The minimum of several samples drops the time that a load spike
+  // adds; with samples of similar length, a spike is about as likely to hit either size. The sizes
+  // alternate, so that a slow phase of the machine hits both.
+  const growth = (build: (length: number) => string) => {
+    const small = build(SMALL);
+    const large = build(SMALL * GROWTH);
+    const time = (text: string, calls: number) => {
+      const started = cpuMs();
+      for (let call = 0; call < calls; call++) withoutLinks(text, Number.POSITIVE_INFINITY);
+      return cpuMs() - started;
+    };
+    // The first call also warms up, so that compilation of the code is not in a sample.
+    // A second slow call rules out a one-time cost on the first one.
+    const first = time(large, 1);
+    if (first >= MAX_LARGE_CALL_MS) {
+      const second = time(large, 1);
+      if (second >= MAX_LARGE_CALL_MS) {
+        return { largeCall: Math.min(first, second), ratio: Number.POSITIVE_INFINITY };
+      }
+    }
+    const callsPerSample = (text: string) => {
+      let calls = 1;
+      while (time(text, calls) < MIN_SAMPLE_MS && calls < 1 << 20) calls *= 2;
+      return calls;
+    };
+    const largeCalls = callsPerSample(large);
+    const smallCalls = callsPerSample(small);
+    let fast = Number.POSITIVE_INFINITY;
+    let slow = Number.POSITIVE_INFINITY;
+    for (let sample = 0; sample < SAMPLES; sample++) {
+      fast = Math.min(fast, time(small, smallCalls));
+      slow = Math.min(slow, time(large, largeCalls));
+    }
+    expect(fast).toBeGreaterThan(0);
+    const largeCall = slow / largeCalls;
+    return { largeCall, ratio: largeCall / (fast / smallCalls) };
+  };
+
+  for (const [label, build] of builders) {
     it(`cleans ${label} in linear time`, () => {
-      const started = performance.now();
-      withoutLinks(text);
-      expect(performance.now() - started).toBeLessThan(50);
+      const { largeCall, ratio } = growth(build);
+      expect(largeCall).toBeLessThan(MAX_LARGE_CALL_MS);
+      expect(ratio).toBeLessThan(MAX_RATIO);
     });
-    // The cut to MAX_TEXT_LENGTH bounds the time; the filter must be linear without it too.
-    it(`cleans ${label} in linear time without the cut`, () => {
-      const started = performance.now();
-      withoutLinks(text, Number.POSITIVE_INFINITY);
-      expect(performance.now() - started).toBeLessThan(250);
+    // The cut to MAX_TEXT_LENGTH bounds the time, so a ratio cannot show growth with it. A generous
+    // ceiling still catches a hang on the default path.
+    it(`cleans ${label} with the cut in under a second`, () => {
+      const text = build(SMALL * GROWTH);
+      const started = cpuMs();
+      withoutLinks(text);
+      expect(cpuMs() - started).toBeLessThan(1000);
     });
   }
 
   // The shape that took 2 s when each closing bracket rebuilt the text before it.
   it("appends many closing brackets after a link in linear time", () => {
-    const started = performance.now();
-    expect(withoutLinks(`x https://a${")".repeat(200_000)}`, Number.POSITIVE_INFINITY)).toBe(
-      `x${")".repeat(200_000)}`,
-    );
-    expect(performance.now() - started).toBeLessThan(250);
+    const input = (brackets: number) => `x https://a${")".repeat(brackets)}`;
+    expect(withoutLinks(input(200_000), Number.POSITIVE_INFINITY)).toBe(`x${")".repeat(200_000)}`);
+    const { largeCall, ratio } = growth((n) => input(n));
+    expect(largeCall).toBeLessThan(MAX_LARGE_CALL_MS);
+    expect(ratio).toBeLessThan(MAX_RATIO);
   });
 
   it("cuts a long text and the word at the cut, whose link part may lie after the cut", () => {

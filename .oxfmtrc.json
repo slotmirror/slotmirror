@@ -3,9 +3,11 @@
   "printWidth": 100,
   "ignorePatterns": [
     "worker-configuration.d.ts",
+    ".dependency-cruiser-known-violations.json",
     "CHANGELOG.md",
     ".release-please-manifest.json",
     "public/next/vendor/**",
-    "dist/**"
+    "dist/**",
+    "test/fixtures/mcp-golden/answers.json"
   ]
 }

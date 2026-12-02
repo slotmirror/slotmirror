@@ -12,7 +12,7 @@ import {
   exposureText,
   type OpenLevel,
 } from "../src/pages/next/describe";
-import { BASE, signIn } from "./helpers";
+import { BASE, signIn, stopClock } from "./helpers";
 
 // The cases of the cold privacy review of 2026-11-21 on Activity and the Overview's change feed:
 // no change that let others see more may disappear from them.
@@ -22,6 +22,10 @@ const { t } = i18n;
 const clock = clockFor(i18n);
 const what = t.next.describe.changes.exposure.what;
 const HOUR = 3_600_000;
+// The windows start up to four hours before the clock. Noon UTC of the next real day lies 12 to 36
+// hours ahead of real time, so alarms stay unfired, and 12 hours from both day boundaries.
+const DAY = 24 * HOUR;
+const MIDDAY = Math.floor(Date.now() / DAY) * DAY + DAY + 12 * HOUR;
 
 /** A user with the accounts `w` and `o`, each with a main calendar that is a source. */
 async function setup(prefix: string) {
@@ -111,13 +115,18 @@ function post(path: string, cookie: string, form: Record<string, string> = {}) {
 }
 
 beforeEach(() => {
+  stopClock();
+  vi.setSystemTime(MIDDAY);
   vi.spyOn(globalThis, "fetch").mockImplementation(async (input) => {
     const url = input instanceof Request ? input.url : String(input);
     if (url.includes("calendarView")) return Response.json({ value: [] });
     return new Response("unexpected", { status: 500 });
   });
 });
-afterEach(() => vi.restoreAllMocks());
+afterEach(() => {
+  vi.useRealTimers();
+  vi.restoreAllMocks();
+});
 
 describe("a window that a turn off ended", () => {
   it("names the source account on every row of the rule, so the rows keep their mirroring", async () => {
