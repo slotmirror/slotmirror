@@ -48,7 +48,8 @@ jobs:
       # `--diff-merges=remerge` shows a merge commit as its conflict resolution, so that a secret
       # added while resolving a conflict is scanned too.
       # If git fails inside gitleaks, gitleaks logs `[git]` errors, prints "no leaks found" and
-      # exits 0. The step reads the log and the commit count, and fails on a mismatch.
+      # exits 0. The step reads the log and fails on such an error or on a missing commit count. The
+      # count itself may be lower than `rev-list`: gitleaks skips commits without a content diff.
       # An error in this step is reported by the next step as a warning, not as a red job.
       - name: Scan the pull request commits
         id: scan
@@ -69,14 +70,17 @@ jobs:
             --log-opts "--diff-merges=remerge HEAD^1..HEAD^2" . \
             > "$RUNNER_TEMP/gitleaks.log" 2>&1 || { cat "$RUNNER_TEMP/gitleaks.log"; exit 1; }
           cat "$RUNNER_TEMP/gitleaks.log"
-          if grep -qE '\[git\]|partial scan' "$RUNNER_TEMP/gitleaks.log"; then
+          if grep -qE '\[git\]|partial scan|stderr is not empty' "$RUNNER_TEMP/gitleaks.log"; then
             echo "gitleaks reported a git error or a partial scan."
             exit 1
           fi
           scanned=$(sed -nE 's/.*[^0-9]([0-9]+) commits scanned.*/\1/p' "$RUNNER_TEMP/gitleaks.log")
-          if [ "$scanned" != "$count" ]; then
-            echo "gitleaks scanned '${scanned}' commits. rev-list counts ${count}."
+          if [ -z "$scanned" ]; then
+            echo "gitleaks did not print a commit count."
             exit 1
+          fi
+          if [ "$scanned" != "$count" ]; then
+            echo "::notice title=Secret scan::gitleaks scanned ${scanned} of ${count} commits. It skips commits without a content diff."
           fi
           test -f "$RUNNER_TEMP/gitleaks.json"
           found=$(jq length "$RUNNER_TEMP/gitleaks.json")
@@ -85,7 +89,13 @@ jobs:
             echo "Commits scanned: ${count}. Findings: ${found}."
           } >> "$GITHUB_STEP_SUMMARY"
           if [ "$found" -gt 0 ]; then
-            jq -r '.[] | "- \(.RuleID) in \(.File | sub("^b/"; "") | @json):\(.StartLine) (commit \(.Commit[0:7]))"' \
+            # gitleaks prefixes the path with `b/` only for findings in a merge commit (remerge).
+            git rev-list --merges HEAD^1..HEAD^2 > "$RUNNER_TEMP/merges.txt"
+            jq -r --rawfile merges "$RUNNER_TEMP/merges.txt" '
+              ($merges | split("\n")) as $merge_commits
+              | .[]
+              | (if (.Commit | IN($merge_commits[])) then (.File | sub("^b/"; "")) else .File end) as $file
+              | "- \(.RuleID) in \($file | @json):\(.StartLine) (commit \(.Commit[0:7]))"' \
               "$RUNNER_TEMP/gitleaks.json" >> "$GITHUB_STEP_SUMMARY"
             echo "::warning title=Secret scan::${found} possible secret(s) in this pull request. See the job summary."
           fi
