@@ -8,7 +8,6 @@
  * This is a `.ts` file on purpose. The typecheck does not report errors in a declaration file, so
  * a name here that no longer resolved would switch off part of the check without a message.
  */
-import type { webcrypto } from "node:crypto";
 import type {
   ActorSql,
   ActorSqlValue,
@@ -26,7 +25,5 @@ declare global {
   type SqlStorage = ActorSql;
   type SqlStorageValue = ActorSqlValue;
   type DurableObjectState = ActorState;
-  // Web Crypto exists in Node, but @types/node declares `CryptoKey` only as a value.
-  type CryptoKey = webcrypto.CryptoKey;
   interface Env extends AppBindings {}
 }
