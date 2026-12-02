@@ -22,7 +22,7 @@ You need:
 - Rights to create an OAuth app at that provider: an app registration in Microsoft Entra, or a
   project in Google Cloud.
 - A tool to generate two random secrets (step 1).
-- For the manual deploy only: Node 22 and pnpm 11.
+- For the manual deploy only: Node 24 and pnpm 11.
 
 The OAuth app of the provider takes the most effort. This page gives no time estimate, because
 none has been measured.
@@ -128,7 +128,7 @@ When the copy appears, the setup works.
 
 ## Deploy by hand
 
-You need Node 22 and pnpm 11. pnpm 10 or later switches to the pinned version by itself.
+You need Node 24 and pnpm 11. pnpm 10 or later switches to the pinned version by itself.
 
 ```sh
 git clone https://github.com/slotmirror/slotmirror && cd slotmirror
