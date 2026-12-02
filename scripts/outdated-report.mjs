@@ -55,7 +55,7 @@ async function pnpmOutdated() {
 
 /** A packument: the dist-tags and the `time` map of one registry package. */
 function packument(name) {
-  return getJson(`${REGISTRY}/${name.replace("/", "%2f")}`);
+  return getJson(`${REGISTRY}/${name.replaceAll("/", "%2f")}`);
 }
 
 async function main() {
