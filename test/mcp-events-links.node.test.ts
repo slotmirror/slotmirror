@@ -3,33 +3,41 @@ import { MAX_TEXT_LENGTH, withoutLinks } from "../src/mcp-events";
 
 // On Node, because workerd stops its clocks while code runs, so a time limit there cannot fail.
 describe("withoutLinks on long titles", () => {
-  // A fixed time limit failed under machine load (74.8 ms against 50 ms). So each shape runs at two
-  // sizes in the same run, and the test compares the two times. A linear rule grows about as much
+  // A fixed time limit depends on the machine and its load. So each shape runs at two sizes in the
+  // same run, and the test compares the two times. A linear rule grows about as much
   // as the size (a ratio near GROWTH); a quadratic one grows as its square (a ratio near
   // GROWTH ** 2: the regex pipeline took 1.6 s for 10 000 characters of "slashes before a word").
   // Inputs end in a word: a rule anchored at the end of the text fails only then.
   // Times are CPU time of this thread, not wall-clock time. Wall-clock time also counts the time
-  // the scheduler gives to other processes: at load 100 a long sample lost far more of it than a
-  // short one, and linear shapes reached ratios of 85. Node before 23.9 has no threadCpuUsage; there
-  // the fallback counts the whole process, which also holds the GC and compiler threads. CI runs 24.
+  // the scheduler gives to other processes, and a long sample loses more of it than a short one.
+  // Node before 23.9 has no threadCpuUsage; there the fallback counts the whole process, which
+  // also holds the GC and compiler threads. CI runs 24.
   const cpuMs = () => {
     const { user, system } = process.threadCpuUsage?.() ?? process.cpuUsage();
     return (user + system) / 1000;
   };
-  const SMALL = 12_000;
-  // At 8 an n ** 1.5 rule (ratio 22.6) was hard to tell from a linear one, so the large size is 16
-  // times the small one: n ** 1.5 gives 64, a quadratic rule 256.
-  const GROWTH = 16;
-  // Linear shapes measured 10.5 to 29.5 in CPU time at load 130 to 290 (cache effects lift them
-  // over 16). 44 leaves about 1.45 times room to both the linear maximum and n ** 1.5.
-  const MAX_RATIO = 44;
-  // One call on the large size. A linear rule took at most 150 ms; the old regex pipeline would take
-  // minutes. A slow rule fails after one call instead of after all samples.
+  // Both sizes stay small, so that the text and its copies fit in the L2 cache of common CPUs. When
+  // only the large size spills into a slower cache level, a linear rule costs more per character
+  // there, and the ratio rises with the cache sizes of the machine, not with the rule. The large
+  // size is still 12 times MAX_TEXT_LENGTH, the longest text that list_events cleans.
+  const SMALL = 384;
+  // A linear rule gives a ratio near 64, an n ** 1.5 rule 512, a quadratic rule 4096.
+  const GROWTH = 64;
+  // A linear rule stays well below this ratio on every machine measured. Shapes whose cost per call
+  // is mostly fixed give a ratio far below GROWTH, so they have the most room. A quadratic pass in
+  // withoutLinks fails every shape, on the ratio or on the limit for one call. The test has a blind
+  // spot: an extra n ** 1.5 pass shows only where it costs at least about 2.8 times the linear
+  // work. It passes at least the four separator shapes and "words joined by line breaks", whose
+  // linear work is the highest, and shapes near that cost can pass on a fast run.
+  const MAX_RATIO = 180;
+  // One call on the large size. A linear rule takes a small fraction of this on a slow machine. A
+  // slow rule fails after one call instead of after all samples.
   const MAX_LARGE_CALL_MS = 500;
-  // A sample of the small size lasts at least this long, so that the timer resolution does not
-  // decide the ratio. The number of calls per sample grows until it does.
-  const MIN_SAMPLE_MS = 10;
-  const SAMPLES = 5;
+  // The calibration aims each sample at this length, so that the timer resolution does not decide
+  // the ratio. On GitHub runners the CPU clock counts in steps of 1 ms, and a hot sample can run
+  // shorter than the calibrated one, so a step stays below about an eighth of a sample.
+  const MIN_SAMPLE_MS = 20;
+  const SAMPLES = 7;
   const builders: [string, (length: number) => string][] = [
     ["one long word", (n) => "a".repeat(n)],
     ["dotted labels", (n) => "a.".repeat(n / 2)],
@@ -63,35 +71,44 @@ describe("withoutLinks on long titles", () => {
     ["digits and dots", (n) => "1.1.1.".repeat(Math.ceil(n / 6))],
   ];
 
-  // The smallest of several samples of both sizes. A scheduler stall only adds time, so the minimum
-  // drops it; the two sizes alternate, so that a load spike hits both.
+  // The ratio of the time per call on the large size to the time per call on the small size. Each
+  // size makes as many calls per sample as it needs to reach MIN_SAMPLE_MS, so that samples of both
+  // sizes have a similar length. The minimum of several samples drops the time that a load spike
+  // adds; with samples of similar length, a spike is about as likely to hit either size. The sizes
+  // alternate, so that a slow phase of the machine hits both.
   const growth = (build: (length: number) => string) => {
     const small = build(SMALL);
     const large = build(SMALL * GROWTH);
-    let calls = 1;
-    const time = (text: string) => {
+    const time = (text: string, calls: number) => {
       const started = cpuMs();
       for (let call = 0; call < calls; call++) withoutLinks(text, Number.POSITIVE_INFINITY);
       return cpuMs() - started;
     };
     // The first call also warms up, so that compilation of the code is not in a sample.
-    // A second slow call rules out a scheduler stall on the first one.
-    const first = time(large);
+    // A second slow call rules out a one-time cost on the first one.
+    const first = time(large, 1);
     if (first >= MAX_LARGE_CALL_MS) {
-      const second = time(large);
+      const second = time(large, 1);
       if (second >= MAX_LARGE_CALL_MS) {
         return { largeCall: Math.min(first, second), ratio: Number.POSITIVE_INFINITY };
       }
     }
-    while (time(small) < MIN_SAMPLE_MS && calls < 4096) calls *= 2;
+    const callsPerSample = (text: string) => {
+      let calls = 1;
+      while (time(text, calls) < MIN_SAMPLE_MS && calls < 1 << 20) calls *= 2;
+      return calls;
+    };
+    const largeCalls = callsPerSample(large);
+    const smallCalls = callsPerSample(small);
     let fast = Number.POSITIVE_INFINITY;
     let slow = Number.POSITIVE_INFINITY;
     for (let sample = 0; sample < SAMPLES; sample++) {
-      fast = Math.min(fast, time(small));
-      slow = Math.min(slow, time(large));
+      fast = Math.min(fast, time(small, smallCalls));
+      slow = Math.min(slow, time(large, largeCalls));
     }
     expect(fast).toBeGreaterThan(0);
-    return { largeCall: slow / calls, ratio: slow / fast };
+    const largeCall = slow / largeCalls;
+    return { largeCall, ratio: largeCall / (fast / smallCalls) };
   };
 
   for (const [label, build] of builders) {
