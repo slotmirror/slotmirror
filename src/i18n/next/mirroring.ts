@@ -72,9 +72,9 @@ export const mirroringEn = {
     short: "Private events",
     label: (source: string) => `Copy titles of private events from ${source}`,
     hintMicrosoft: (source: string, target: string) =>
-      `Events that are private in ${source} arrive in ${target} with their title, still as private events. You and delegates who may see private items in ${target} read the title; others see a private event. Location and description stay out. A title can tell what a private event is about.`,
+      `Private events from ${source} keep their title in ${target} and stay private there. You and delegates who may see private items read it; others see a private event. Location and description stay out.`,
     hintGoogle: (source: string, target: string) =>
-      `Events that are private in ${source} arrive in ${target} with their title, still as private events. You and people who may change events in ${target} read the title; others see “Busy”. Location and description stay out. A title can tell what a private event is about.`,
+      `Private events from ${source} keep their title in ${target} and stay private there. You and people who may change events in ${target} read it; others see “Busy”. Location and description stay out.`,
   },
   copyHint: {
     cap: (level: string) => `Your organisation allows at most “${level}” here.`,
@@ -423,9 +423,9 @@ export const mirroringDe: MirroringMessages = {
     short: "Private Termine",
     label: (source) => `Titel privater Termine aus ${source} kopieren`,
     hintMicrosoft: (source, target) =>
-      `Termine, die in ${source} privat sind, kommen in ${target} mit ihrem Titel an, weiterhin als private Termine. Den Titel sehen du und Stellvertreter, die in ${target} private Elemente sehen dürfen; andere sehen einen privaten Termin. Ort und Beschreibung bleiben weg. Ein Titel kann verraten, worum es bei einem privaten Termin geht.`,
+      `Private Termine aus ${source} behalten in ${target} ihren Titel und bleiben dort privat. Du und Stellvertreter, die private Termine sehen dürfen, lesen ihn; andere sehen einen privaten Termin. Ort und Beschreibung bleiben weg.`,
     hintGoogle: (source, target) =>
-      `Termine, die in ${source} privat sind, kommen in ${target} mit ihrem Titel an, weiterhin als private Termine. Den Titel sehen du und Personen, die in ${target} Termine ändern dürfen; andere sehen „Beschäftigt“. Ort und Beschreibung bleiben weg. Ein Titel kann verraten, worum es bei einem privaten Termin geht.`,
+      `Private Termine aus ${source} behalten in ${target} ihren Titel und bleiben dort privat. Du und Personen, die in ${target} Termine ändern dürfen, lesen ihn; andere sehen „Beschäftigt“. Ort und Beschreibung bleiben weg.`,
   },
   copyHint: {
     cap: (level) => `Deine Organisation erlaubt hier höchstens „${level}“.`,
