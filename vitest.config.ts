@@ -5,7 +5,9 @@ import { TEST_BINDINGS } from "./test/bindings.ts";
 // The build sets the commit at deploy time; tests use a fixed value.
 const BUILD_COMMIT = '"testcommit1234"';
 // The waitlist Worker has its own config and tests, run by `pnpm waitlist:check`.
-const EXCLUDE = ["**/node_modules/**", "waitlist/**", "website/**"];
+// Property tests run in their own CI job (`pnpm test:property`) until they block.
+const PROPERTY_TESTS = "**/*.property.node.test.{ts,tsx}";
+const EXCLUDE = ["**/node_modules/**", "waitlist/**", "website/**", PROPERTY_TESTS];
 // The default 5 s fails tests on a loaded machine, e.g. in the pre-push hook.
 const TEST_TIMEOUT = 30_000;
 // Tests that run only on Node, in any folder. The workers project skips them.

@@ -78,6 +78,9 @@ async function start(projectKey: string) {
     defaults: "2026-01-30",
     cookieless_mode: "always",
     persistence: "memory",
+    // Plain JSON instead of gzip, so that the Worker can add the visitor country to each event
+    // (website/worker.ts). The body is a few hundred bytes, so gzip saves nothing worth having.
+    disable_compression: true,
     autocapture: false,
     capture_pageview: true,
     capture_pageleave: false,
