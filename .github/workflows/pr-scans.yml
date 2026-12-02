@@ -86,7 +86,7 @@ jobs:
           found=$(jq length "$RUNNER_TEMP/gitleaks.json")
           {
             echo "### Secret scan (warn mode)"
-            echo "Commits scanned: ${count}. Findings: ${found}."
+            echo "Commits in range: ${count}. Findings: ${found}."
           } >> "$GITHUB_STEP_SUMMARY"
           if [ "$found" -gt 0 ]; then
             # gitleaks prefixes the path with `b/` only for findings in a merge commit (remerge).
