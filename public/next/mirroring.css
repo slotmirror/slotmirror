@@ -142,6 +142,16 @@
   display: inline;
 }
 
+/* The switch for titles of private events matters only while the copies carry titles. */
+.mx-private-titles {
+  display: none;
+}
+
+.detail-form:has([name="copy"][value="title"]:checked) .mx-private-titles,
+.detail-form:has([name="copy"][value="full"]:checked) .mx-private-titles {
+  display: block;
+}
+
 /* The working-hours hint follows the switch. Both texts are in the page; the switch decides which
    one shows, with and without script. The hidden one is display: none, so assistive tech skips
    it, and the switch's aria-describedby points at the one hint element that holds both. */

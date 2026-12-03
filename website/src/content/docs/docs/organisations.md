@@ -33,6 +33,9 @@ accounts:
 Values: `busy`, `title`, `title_location`.
 
 - The caps apply at every run.
+- A cap limits the detail level. At `busy`, every title stays out, also the title of a private
+  event. At `title` or higher, a user can still opt in to copy the titles of private events. The
+  copy stays private, and the location and the description stay out.
 - A lower cap also rewrites the blocks that a rule already wrote.
 - An invalid value counts as `busy`.
 - On the **Mirroring** page, a capped choice shows the note "Your organisation allows at most … here."

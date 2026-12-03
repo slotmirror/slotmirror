@@ -1367,6 +1367,8 @@ export function sourceBuffer(
  * - `onlyCategories`: per direction, the opt-in list of its rules. An empty list is no filter.
  * - `passCategories`: per direction, the categories that its blocks carry from the source event.
  *   An empty list carries none.
+ * - `copyPrivateTitles`: per direction, whether its blocks carry the title of an event that the
+ *   source marks private.
  * - `sources`: per source account, options for the account and every rule from it.
  */
 export interface RuleDetails {
@@ -1374,6 +1376,7 @@ export interface RuleDetails {
   workHours?: { from: string; to: string; on: boolean }[];
   onlyCategories?: { from: string; to: string; names: string[] }[];
   passCategories?: { from: string; to: string; pairs: PassPair[] }[];
+  copyPrivateTitles?: { from: string; to: string; on: boolean }[];
   sources?: { from: string; options: Partial<SourceOptions> }[];
 }
 
@@ -1388,7 +1391,7 @@ export type RuleDetailsProblem =
   /** The direction is not the user's, or no longer exists. */
   | {
       kind: "direction";
-      field: "color" | "workHours" | "onlyCategories" | "passCategories";
+      field: "color" | "workHours" | "onlyCategories" | "passCategories" | "copyPrivateTitles";
     };
 
 /**
@@ -1438,6 +1441,11 @@ export function ruleDetailsProblem(
       passCalendarsFor(direction),
     );
     if ("problem" in checked) return { kind: "passCategories", reason: checked.problem };
+  }
+  for (const { from, to } of details.copyPrivateTitles ?? []) {
+    if (!state.directions.some((d) => d.from === from && d.to === to)) {
+      return { kind: "direction", field: "copyPrivateTitles" };
+    }
   }
   return null;
 }
@@ -1525,6 +1533,10 @@ export async function setRuleDetails(
     const calendars = passCalendarsFor(direction);
     const checked = passCategoriesFor(source.provider, target.provider, pairs, calendars);
     if ("pairs" in checked) forDirection(direction, { passCategories: checked.pairs });
+  }
+  for (const { from, to, on } of details.copyPrivateTitles ?? []) {
+    const direction = state.directions.find((d) => d.from === from && d.to === to);
+    if (direction) forDirection(direction, { copyPrivateTitles: on });
   }
   await writePatches(env, user, patches, accounts, syncs);
   return true;
@@ -1670,6 +1682,9 @@ function detailChanges(old: RuleOptions, options: RuleOptions): Record<string, s
     detail.bufferBefore = String(options.bufferBefore);
     detail.bufferAfter = String(options.bufferAfter);
   }
+  if (options.copyPrivateTitles !== old.copyPrivateTitles) {
+    detail.copyPrivateTitles = options.copyPrivateTitles ? "on" : "off";
+  }
   if (hoursKey(options) !== hoursKey(old)) {
     detail.workDays = options.workDays.join(",");
     detail.workStart = options.workStart;
@@ -1681,14 +1696,15 @@ function detailChanges(old: RuleOptions, options: RuleOptions): Record<string, s
 
 /**
  * The details of one direction that a save sends with its level (see `setDirections`): the colour
- * of the copies, working hours on or off, the list of categories, the carried categories. A
- * missing field stays as it is.
+ * of the copies, working hours on or off, the list of categories, the carried categories, the
+ * titles of private events. A missing field stays as it is.
  */
 export interface DirectionDetails {
   blockColor?: string;
   workHours?: boolean;
   onlyCategories?: string[];
   passCategories?: PassPair[];
+  copyPrivateTitles?: boolean;
 }
 
 /**
@@ -1719,6 +1735,9 @@ function directionPatch(
       passCalendarsFor(direction),
     );
     if ("pairs" in checked) patch.passCategories = checked.pairs;
+  }
+  if (details.copyPrivateTitles !== undefined) {
+    patch.copyPrivateTitles = details.copyPrivateTitles;
   }
   return patch;
 }

@@ -210,6 +210,7 @@ export interface CompareFailedDetail {
  */
 export const OPTION_ROLES: Record<keyof RuleOptions, "filter" | "times" | "horizon" | "content"> = {
   detailLevel: "content",
+  copyPrivateTitles: "content",
   blockTitle: "content",
   daysAhead: "horizon",
   skipAllDay: "filter",
