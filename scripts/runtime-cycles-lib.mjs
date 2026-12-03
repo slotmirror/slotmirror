@@ -2,12 +2,20 @@
  * Runtime import cycles from a dependency-cruiser JSON report. dependency-cruiser reports only the
  * shortest cycle per edge, so a runtime cycle with a shorter way back through a type-only import is
  * never reported. This reads the graph of runtime edges and finds every strongly connected
- * component instead. A component of two or more modules is a runtime cycle.
+ * component instead. A component of two or more modules is a runtime cycle, and so is one module
+ * with an import of itself.
+ *
+ * Limit: dependency-cruiser marks `import { type X } from "./m"` and `export { type X } from "./m"`
+ * as type-only, but with `verbatimModuleSyntax` TypeScript still emits `import {} from "./m"` and
+ * `export {} from "./m"`, which load the module. The oxlint rule `typescript/no-import-type-side-effects`
+ * bans the import form. No lint rule covers the export form, so `typeOnlyReExports` finds it in
+ * the syntax tree and the script fails on it.
  */
+import { parseSync } from "@swc/core";
 
 /**
  * @param {{ modules: Array<{ source: string, dependencies: Array<{ resolved: string, dependencyTypes: string[] }> }> }} report
- * @returns {string[][]} sorted components of two or more modules, sorted among themselves
+ * @returns {string[][]} sorted components that are runtime cycles, sorted among themselves
  */
 export function runtimeComponents(report) {
   const known = new Set(report.modules.map((module) => module.source));
@@ -20,7 +28,10 @@ export function runtimeComponents(report) {
     edges.set(module.source, targets);
   }
   return stronglyConnected(edges)
-    .filter((component) => component.length >= 2)
+    .filter(
+      (component) =>
+        component.length >= 2 || (edges.get(component[0]) ?? []).includes(component[0]),
+    )
     .map((component) => component.toSorted((a, b) => a.localeCompare(b)))
     .toSorted((a, b) => a[0].localeCompare(b[0]));
 }
@@ -86,4 +97,27 @@ export function unknownComponents(components, baseline) {
   return components.filter(
     (component) => !baseline.some((known) => component.every((module) => known.includes(module))),
   );
+}
+
+/**
+ * Finds `export { type X } from "./m"`: a re-export with at least one specifier, all of them inline
+ * types. The graph counts it as type-only, but TypeScript emits `export {} from "./m"`. The fix is
+ * `export type { X } from "./m"`, which TypeScript erases. Reads the syntax tree, so comments,
+ * strings and a value named `type` do not count.
+ * @param {string} text source of one file
+ * @param {boolean} [tsx] parse JSX, for a `.tsx` file
+ * @returns {string[]} the module specifier of each such re-export
+ */
+export function typeOnlyReExports(text, tsx = false) {
+  const { body } = parseSync(text, { syntax: "typescript", tsx });
+  return body
+    .filter(
+      (node) =>
+        node.type === "ExportNamedDeclaration" &&
+        node.source &&
+        !node.typeOnly &&
+        node.specifiers.length > 0 &&
+        node.specifiers.every((specifier) => specifier.isTypeOnly),
+    )
+    .map((node) => node.source.value);
 }

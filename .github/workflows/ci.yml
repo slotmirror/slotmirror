@@ -157,7 +157,7 @@ jobs:
         if: github.event_name == 'pull_request'
         run: |
           git diff --name-only HEAD^1...HEAD^2 > "$RUNNER_TEMP/changed"
-          if grep -qxE '\.dependency-cruiser(-known-violations\.json|\.cjs)|\.runtime-cycles-baseline\.json' "$RUNNER_TEMP/changed"; then
+          if grep -qxE '\.dependency-cruiser(-known-violations\.json|\.cjs)|\.runtime-cycles-baseline\.json|scripts/runtime-cycles.*\.mjs' "$RUNNER_TEMP/changed"; then
             echo "::warning title=Module boundaries::This pull request changes the boundary baseline or rules. Review that diff."
           fi
       - name: Check module boundaries (warn mode)
@@ -205,13 +205,23 @@ jobs:
             cat "$out"
             echo "${fence}"
           } >> "$GITHUB_STEP_SUMMARY"
-          # Exit 1 with a "new runtime import cycles" line is a finding. Any other result is a
-          # broken run, which must not look green.
-          if [ "$status" -eq 0 ] && grep -q "^no new runtime import cycles" "$out"; then
+          # Every finished run prints one result line per check. Exit 1 with both result lines
+          # and at least one finding line is a finding. Any other result is a broken run, which
+          # must not look green.
+          cycles_done='^(no new runtime import cycles|new runtime import cycles: )'
+          exports_done='^(no type-only re-exports that load the module|type-only re-exports that load the module: )'
+          finished=false
+          if grep -qE "$cycles_done" "$out" && grep -qE "$exports_done" "$out"; then
+            finished=true
+          fi
+          if [ "$status" -eq 0 ] && [ "$finished" = true ] \
+            && grep -q "^no new runtime import cycles" "$out" \
+            && grep -q "^no type-only re-exports" "$out"; then
             exit 0
           fi
-          if [ "$status" -eq 1 ] && grep -q "^new runtime import cycles: " "$out"; then
-            echo "::warning title=Runtime import cycles::New cycles, see the job summary. Warn mode: the job stays green."
+          if [ "$status" -eq 1 ] && [ "$finished" = true ] \
+            && grep -qE '^(new runtime import cycles|type-only re-exports that load the module): ' "$out"; then
+            echo "::warning title=Runtime import cycles::New cycles or type-only re-exports, see the job summary. Warn mode: the job stays green."
             exit 0
           fi
           echo "::error title=Runtime import cycles::The check did not finish (exit $status)."

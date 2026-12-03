@@ -7,3 +7,4 @@ export interface CruiseReport {
 
 export function runtimeComponents(report: CruiseReport): string[][];
 export function unknownComponents(components: string[][], baseline: string[][]): string[][];
+export function typeOnlyReExports(text: string, tsx?: boolean): string[];

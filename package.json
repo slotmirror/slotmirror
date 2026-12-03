@@ -19,6 +19,7 @@
     "lint": "oxlint --type-aware",
     "boundaries": "depcruise src --config .dependency-cruiser.cjs --ignore-known --output-type err-long",
     "boundaries:cycles": "node scripts/runtime-cycles.mjs",
+    "boundaries:cycles:baseline": "node scripts/runtime-cycles.mjs --write-baseline && oxfmt .runtime-cycles-baseline.json",
     "boundaries:baseline": "depcruise src --config .dependency-cruiser.cjs --output-type baseline --output-to .dependency-cruiser-known-violations.json",
     "format": "oxfmt",
     "format:check": "oxfmt --check",
