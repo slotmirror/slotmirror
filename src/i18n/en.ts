@@ -185,6 +185,8 @@ export const en = {
       "These rules changed in the meantime, for example in another tab. Reload the page and check them.",
     workHoursDirection:
       "These working hours belong to a direction that no longer exists. Reload the page. Nothing was saved.",
+    privateTitlesDirection:
+      "This switch belongs to a direction that no longer exists. Reload the page. Nothing was saved.",
     googleColor: (id: string) =>
       [
         "Lavender",

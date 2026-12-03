@@ -82,6 +82,8 @@ export const describeEn = {
     categories: (count: number) =>
       count === 0 ? "All categories" : count === 1 ? "Only 1 category" : `Only ${count} categories`,
     buffer: (before: string, after: string) => `Buffer ${before} min before, ${after} min after`,
+    privateTitles: (on: boolean): string =>
+      on ? "Titles of private events copied" : "Titles of private events no longer copied",
     changed: "Changed",
     settings: "Settings for all mirrorings changed",
     connected: "Connected",
@@ -271,6 +273,8 @@ export const describeDe: DescribeMessages = {
     categories: (count) =>
       count === 0 ? "Alle Kategorien" : count === 1 ? "Nur 1 Kategorie" : `Nur ${count} Kategorien`,
     buffer: (before, after) => `Puffer ${before} Min. davor, ${after} Min. danach`,
+    privateTitles: (on) =>
+      on ? "Titel privater Termine kopiert" : "Titel privater Termine nicht mehr kopiert",
     changed: "Geändert",
     settings: "Einstellungen für alle Spiegelungen geändert",
     connected: "Verbunden",

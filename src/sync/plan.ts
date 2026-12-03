@@ -51,7 +51,9 @@ function included(
 
 /**
  * The block content for a source event at the rule's detail level.
- * Events the source marks private never carry more than "busy", whatever the rule says.
+ * Events the source marks private never carry their location or body, whatever the rule says.
+ * They carry their title only with `copyPrivateTitles` at a level that copies titles, and
+ * "busy" otherwise. Their block stays private either way.
  * The buffers widen timed blocks only; the times of all-day blocks are dates.
  * `sourceCalendarId` is the slotmirror ID of the rule's source calendar. A `passCategories` row
  * for that calendar matches every event; empty, no such row matches. The sync passes it only from
@@ -64,7 +66,8 @@ export function blockContent(
 ): BlockContent {
   const matches = rowMatcher(event, options, sourceCalendarId);
   const level = event.isPrivate ? "busy" : options.detailLevel;
-  const withTitle = level !== "busy" && event.subject.trim() !== "";
+  const titleLevel = event.isPrivate && options.copyPrivateTitles ? options.detailLevel : level;
+  const withTitle = titleLevel !== "busy" && event.subject.trim() !== "";
   const status = event.showAs === "unknown" ? "busy" : event.showAs;
   return {
     start: event.allDay ? event.start : shifted(event.start, -options.bufferBefore),
@@ -113,8 +116,8 @@ function rowMatcher(
  * a category of the event, compared without case, or names the rule's source calendar. In list
  * order and each once. A blank `to` takes `from` as written, and the colour ID for a Google colour
  * "color:<id>". Empty without a match, so that the content stays as before. Categories pass also
- * for an event the source marks private: the list holds only names that the user chose to show,
- * unlike the title or the body.
+ * for an event the source marks private: the list holds only names that the user chose to show.
+ * The title passes only with `copyPrivateTitles`, and the body never does.
  */
 function passedCategories(matches: RowMatcher, options: RuleOptions): { categories?: string[] } {
   if (matches === null) return {};
