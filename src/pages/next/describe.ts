@@ -956,6 +956,9 @@ function detailWords(detail: LooseDetail, t: Messages): string[] {
   if (typeof detail.bufferBefore === "string" && typeof detail.bufferAfter === "string") {
     words.push(text.buffer(detail.bufferBefore, detail.bufferAfter));
   }
+  if (detail.copyPrivateTitles === "on" || detail.copyPrivateTitles === "off") {
+    words.push(text.privateTitles(detail.copyPrivateTitles === "on"));
+  }
   return words;
 }
 

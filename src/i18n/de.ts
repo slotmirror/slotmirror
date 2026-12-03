@@ -184,6 +184,8 @@ export const de: Messages = {
       "Diese Regeln wurden inzwischen geändert, zum Beispiel in einem anderen Tab. Lade die Seite neu und prüf sie.",
     workHoursDirection:
       "Diese Arbeitszeit gehört zu einer Richtung, die es nicht mehr gibt. Lade die Seite neu. Es wurde nichts gespeichert.",
+    privateTitlesDirection:
+      "Dieser Schalter gehört zu einer Richtung, die es nicht mehr gibt. Lade die Seite neu. Es wurde nichts gespeichert.",
     googleColor: (id: string) =>
       [
         "Lavendel",

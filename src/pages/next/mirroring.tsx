@@ -239,6 +239,7 @@ export function directionChanges(
     targetIsGoogle: boolean;
     blockColor: string;
     passCategories: readonly PassPair[];
+    copyPrivateTitles: boolean;
   },
 ): { count: number; fields: string[] } {
   const text = (name: string) => {
@@ -257,6 +258,10 @@ export function directionChanges(
       ...(text("who") !== stored.who ? ["who"] : []),
     ],
     stored.hoursShown && draft.has("workHours") !== stored.workHours ? ["workHours"] : [],
+    draft.has("copyPrivateTitlesShown") &&
+    draft.has("copyPrivateTitles") !== stored.copyPrivateTitles
+      ? ["copyPrivateTitles"]
+      : [],
     stored.sourceIsGoogle
       ? sameSet(onlyColors, stored.onlyCategories)
         ? []
@@ -638,8 +643,17 @@ function SeenBy(props: {
 }
 
 /** Who still sees a private copy anyway, folded into one line under the preview. */
-function WhoStillSees(props: { source: EditorAccount; target: EditorAccount; blockTitle: string }) {
+function WhoStillSees(props: {
+  source: EditorAccount;
+  target: EditorAccount;
+  blockTitle: string;
+  /** The mirroring copies the titles of private events (`copyPrivateTitles`). */
+  privateTitles: boolean;
+}) {
   const { t } = useI18n();
+  const arrives = props.privateTitles
+    ? t.next.mirroring.preview.privateSourceArrivesTitled
+    : t.next.mirroring.preview.privateSourceArrives;
   return (
     <details class="mx-still prop-indent">
       <summary>{t.next.mirroring.preview.stillSees}</summary>
@@ -647,7 +661,7 @@ function WhoStillSees(props: { source: EditorAccount; target: EditorAccount; blo
         {props.target.provider === "google"
           ? t.editor.whoStillSeesGoogle
           : t.editor.whoStillSeesMicrosoft}{" "}
-        {t.next.mirroring.preview.privateSourceArrives(props.source.name, props.blockTitle)}
+        {arrives(props.source.name, props.blockTitle)}
       </p>
     </details>
   );
@@ -1116,6 +1130,7 @@ function DirectionPanel(
   const sourceIsGoogle = from.provider === "google";
   const targetIsGoogle = to.provider === "google";
   const blockColor = fields.text("blockColor", options?.blockColor ?? "");
+  const copyPrivateTitles = options?.copyPrivateTitles ?? false;
 
   const off = level === "off";
   const run = off || !props.stat ? null : mirroringRun(props.stat, props.now, i18n);
@@ -1188,6 +1203,7 @@ function DirectionPanel(
         targetIsGoogle,
         blockColor: options?.blockColor ?? "",
         passCategories: options?.passCategories ?? [],
+        copyPrivateTitles,
       })
     : undefined;
 
@@ -1282,6 +1298,28 @@ function DirectionPanel(
             }))}
           />
         </PropertyRow>
+        {/* CSS shows the switch only while a level that copies titles is chosen. */}
+        <div class="mx-private-titles">
+          <PropertyRow
+            label={text.privateTitles.short}
+            for="mx-private-titles"
+            fields={["copyPrivateTitles"]}
+            hint={
+              targetIsGoogle
+                ? text.privateTitles.hintGoogle(from.name, to.name)
+                : text.privateTitles.hintMicrosoft(from.name, to.name)
+            }
+          >
+            <input type="hidden" name="copyPrivateTitlesShown" value="1" />
+            <Switch
+              id="mx-private-titles"
+              name="copyPrivateTitles"
+              label={text.privateTitles.label(from.name)}
+              describedBy={hintId("mx-private-titles")}
+              checked={fields.flag("copyPrivateTitles", copyPrivateTitles)}
+            />
+          </PropertyRow>
+        </div>
         {/* `data-mixed`: the script asks the browser for an answer while a copied level is chosen
             (`mirroring.js`); "Not copied" needs none, also without script. */}
         <div class="mx-who" data-provider={to.provider} data-mixed={mixed ? "" : undefined}>
@@ -1361,7 +1399,12 @@ function DirectionPanel(
             </div>
           ))}
           {mixed ? <p class="mx-none mx-pv-answer">{text.preview.answerFirst}</p> : null}
-          <WhoStillSees source={from} target={to} blockTitle={blockTitle} />
+          <WhoStillSees
+            source={from}
+            target={to}
+            blockTitle={blockTitle}
+            privateTitles={copyPrivateTitles}
+          />
         </div>
       </Section>
 

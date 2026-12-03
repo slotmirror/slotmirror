@@ -379,6 +379,14 @@ describe("changes of a mirroring on the activity page", () => {
     ).toBe(`${en.next.describe.changes.hours} · ${en.next.describe.changes.buffer("5", "0")}`);
   });
 
+  it("names the switch for titles of private events, on and off", () => {
+    for (const value of ["on", "off"] as const) {
+      expect(
+        describeChanges([row("rule_updated", { copyPrivateTitles: value }, "r1", "x")], en),
+      ).toBe(en.next.describe.changes.privateTitles(value === "on"));
+    }
+  });
+
   it("titles a change with the mirroring and puts the delta in the detail", () => {
     const line = describeActivity(
       row("rule_updated", changed("busy-private", "title-private"), "r1", "x"),

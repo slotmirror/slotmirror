@@ -40,9 +40,12 @@ under the AGPL-3.0. The MIT text is in the
 ## Can the people who see my work calendar read my private events?
 
 Not unless you choose so. After **Mirror all as busy** on the **Mirroring** page, each calendar
-shows the others only as busy, and **What others see** is **Private event**. More detail is a
-choice per mirroring, under **What is copied**. Events marked private in the source
-never carry more than "Busy".
+shows the others only as busy, and **What others see** is **Private event**. More detail is a choice
+per mirroring, under **What is copied**. By default, events marked private in the source carry only
+"Busy". A mirroring can opt in to copy their title. Only the title is copied, the location and the
+description stay out, and the copy stays private: others see only "Busy". Only the calendar owner
+sees the title, plus delegates with access to private items in Outlook and people who may change
+events in Google Calendar.
 
 ## What happens to a moved occurrence of a recurring meeting?
 

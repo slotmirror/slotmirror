@@ -620,6 +620,16 @@ const OPTION_CASES: Record<string, () => Promise<OptionRole>> = {
   blockTitle: () => ignored({ blockTitle: "Away" }),
   markPrivate: () => ignored({ markPrivate: false }),
   blockColor: () => ignored({ blockColor: "5" }),
+  copyPrivateTitles: async () => {
+    // A private event: the option gives its copy the title; the comparison does not read titles.
+    const events = [event("event:1", { subject: "Dentist", isPrivate: true })];
+    const change = { detailLevel: "title" as const, copyPrivateTitles: true };
+    const before = await planned(rule("rule-a", { detailLevel: "title" }), events);
+    const after = await planned(rule("rule-a", change), events);
+    expect(after[0]?.contentHash).not.toBe(before[0]?.contentHash);
+    expect((await compared([rule("rule-a", change)], events, before)).counts).toEqual(NONE);
+    return "content";
+  },
   passCategories: async () => {
     // The event has the category, so the option changes the block; the comparison does not see it.
     const events = [event("event:1", { categories: ["Focus"] })];
