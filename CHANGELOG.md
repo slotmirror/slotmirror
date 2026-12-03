@@ -1,5 +1,24 @@
 # Changelog
 
+## [0.6.0](https://github.com/slotmirror/slotmirror/compare/slotmirror-v0.5.1...slotmirror-v0.6.0) (2026-12-03)
+
+
+### Features
+
+* **permissions:** stage 0 core with an operation catalog and permitkit ([#147](https://github.com/slotmirror/slotmirror/issues/147)) ([43e462e](https://github.com/slotmirror/slotmirror/commit/43e462e4e7b28d2054eb92a12c554a318bd55f28))
+* **rules:** copy titles of private events when a rule allows it ([#164](https://github.com/slotmirror/slotmirror/issues/164)) ([62b170b](https://github.com/slotmirror/slotmirror/commit/62b170bac6008f7d67d05952e15ada71a76ccba4))
+* **website:** add the visitor country to analytics ([#148](https://github.com/slotmirror/slotmirror/issues/148)) ([083a4c4](https://github.com/slotmirror/slotmirror/commit/083a4c4f224c58ab65c402ad4be001d4efd42f9e))
+
+
+### Bug fixes
+
+* **session:** accept only the spelling of a signature that signPayload writes ([#157](https://github.com/slotmirror/slotmirror/issues/157)) ([634f707](https://github.com/slotmirror/slotmirror/commit/634f707f0200be31e5657096d2db2631c48c5428))
+
+
+### Documentation
+
+* **agents:** name mcp-oauth.ts as a query module for the mcp endpoint ([#168](https://github.com/slotmirror/slotmirror/issues/168)) ([9d87168](https://github.com/slotmirror/slotmirror/commit/9d87168e4152ab3e767c74ca6af52971fa469a37))
+
 ## [0.5.1](https://github.com/slotmirror/slotmirror/compare/slotmirror-v0.5.0...slotmirror-v0.5.1) (2026-11-26)
 
 
