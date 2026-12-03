@@ -2,12 +2,7 @@ import { appPath } from "../../app-base";
 import type { Child } from "hono/jsx";
 import type { RecentChanges, RuleOutcome } from "../../audit";
 import { SILENT_RULE_MS } from "../../alerts";
-import {
-  type EditorAccount,
-  type EditorDirection,
-  type EditorState,
-  type Level,
-} from "../../editor";
+import type { EditorAccount, EditorDirection, EditorState, Level } from "../../editor";
 import { useI18n, type Locale } from "../../i18n";
 import type { OverviewMessages } from "../../i18n/next/overview";
 import { reconnectUrl } from "./links";
