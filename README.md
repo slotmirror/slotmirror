@@ -468,9 +468,9 @@ Built by [Michael Jauk](https://github.com/michaeljauk). If this saves you time,
 slotmirror is licensed under the [GNU Affero General Public License v3.0](./LICENSE)
 (`AGPL-3.0-only`). See the [FAQ](https://slotmirror.com/docs/faq/) for what that means in plain words.
 
-Code up to and including commit `fde4b24` stays available under the MIT license. Its text and
+Code up to and including commit `ab46e24` stays available under the MIT license. Its text and
 copyright line are in the
-[LICENSE file at that commit](https://github.com/slotmirror/slotmirror/blob/fde4b24b2ee3cf4e9c57d8c7fd308f54c29a634a/LICENSE).
+[LICENSE file at that commit](https://github.com/slotmirror/slotmirror/blob/ab46e24bae31c35c617ec0c6e70187dfbced3afd/LICENSE).
 Later changes are under AGPL-3.0 only.
 
 Contributions need a signed [Contributor License Agreement](./CLA.md). The CLA bot posts the
