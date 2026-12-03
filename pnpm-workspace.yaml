@@ -3,6 +3,14 @@ packages:
   - website
   - waitlist
 
+# Packages that may run install scripts.
+allowBuilds:
+  esbuild: true
+  workerd: true
+  # Not run, as under pnpm 10: the swc binary comes from its platform package, core-js prints a banner.
+  "@swc/core": false
+  core-js: false
+
 # Supply-chain cooldown: install only versions older than three days.
 minimumReleaseAge: 4320
 
