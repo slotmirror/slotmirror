@@ -37,17 +37,13 @@ module.exports = {
       name: "mcp-tool-handlers-query-through-read-model",
       comment:
         "MCP tool handlers hold no SQL. Each query is a function in src/read-model.ts, " +
-        "src/api-tokens.ts or src/audit.ts, so that a later hosting adapter can replace D1.",
+        "src/api-tokens.ts, src/audit.ts or src/mcp-oauth.ts, so that a later hosting adapter " +
+        "can replace D1.",
       severity: "error",
       from: { path: "^src/(mcp(-events)?\\.ts|api/operations\\.ts)$" },
       to: {
         path: sqlModules.map((file) => `^${escape(file)}$`),
-        pathNot: [
-          "^src/(read-model|api-tokens|audit)\\.ts$",
-          // Not named in AGENTS.md. The MCP endpoint checks the bearer token against the OAuth
-          // grants in src/mcp-oauth.ts; that is authentication, not a tool query.
-          "^src/mcp-oauth\\.ts$",
-        ],
+        pathNot: ["^src/(read-model|api-tokens|audit|mcp-oauth)\\.ts$"],
         dependencyTypesNot: ["type-only"],
       },
     },
@@ -68,16 +64,17 @@ module.exports = {
       name: "providers-only-from-allowed-callers",
       comment:
         "Calendar and OAuth adapters stay behind a short list of callers: AccountSync (sync), " +
-        "routes/auth.tsx (OAuth sign-in), routes/dev.tsx (simulated calendars) and audit.ts " +
-        "(classifies provider errors). Types may be imported from anywhere.",
+        "routes/auth.tsx (OAuth sign-in) and routes/dev.tsx (simulated calendars). Everyone " +
+        "else may import only provider-error.ts, which classifies provider errors. Types may " +
+        "be imported from anywhere.",
       severity: "error",
       from: {
         path: "^src/",
-        pathNot: "^src/(providers/|account-sync\\.ts$|audit\\.ts$|routes/(auth|dev)\\.tsx$)",
+        pathNot: "^src/(providers/|account-sync\\.ts$|routes/(auth|dev)\\.tsx$)",
       },
       to: {
         path: "^src/providers/",
-        pathNot: "^src/providers/(calendar-client|provider-fetch)\\.ts$",
+        pathNot: "^src/providers/(calendar-client|provider-fetch|provider-error)\\.ts$",
         dependencyTypesNot: ["type-only"],
       },
     },
@@ -137,11 +134,22 @@ module.exports = {
     {
       name: "no-circular",
       comment:
-        "A cycle makes two modules one unit: neither can change or be tested alone. This rule " +
-        "warns and stays a warning; the gate does not block on it.",
-      severity: "warn",
+        "A cycle of runtime imports makes two modules one unit: neither can load, change or be " +
+        "tested alone. Break it with an interface in the lower module or an event. This rule " +
+        "shows the path of a cycle, but depcruise reports only the shortest cycle per edge. " +
+        "`pnpm boundaries:cycles` (scripts/runtime-cycles.mjs) is the complete check.",
+      severity: "error",
       from: { path: "^src/" },
-      to: { circular: true },
+      to: { circular: true, viaOnly: { dependencyTypesNot: ["type-only"] } },
+    },
+    {
+      name: "no-circular-through-types",
+      comment:
+        "A cycle that closes only through a type-only import does not exist at runtime. It is a " +
+        "hint that a type sits in the wrong module, not an error.",
+      severity: "info",
+      from: { path: "^src/" },
+      to: { circular: true, via: { dependencyTypes: ["type-only"] } },
     },
   ],
   options: {

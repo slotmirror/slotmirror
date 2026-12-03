@@ -35,6 +35,30 @@ jobs:
       - run: pnpm suite:gate
       - run: pnpm waitlist:check
 
+  # The oldest Node that self-hosters may run (`engines.node` in package.json). The other jobs run
+  # the Node CI version. This job runs the Node runtime tests (the `node` Vitest project) on the
+  # minimum, so a Node API or syntax that needs a newer major turns it red. Only the root package
+  # is installed: the tests read src/ and test/ only. `node-version` is the exact first release
+  # that `engines.node` allows, not the newest 24.x. Raise both together.
+  node-floor:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          # Before 24.21.0, node:sqlite keeps a freed statement after prepare() of a text without a
+          # statement, and close() can crash with SIGSEGV (nodejs/node#65157). Before 24.7.0 it also
+          # miscounts numbered parameters such as `?3` (nodejs/node#59350).
+          node-version: 24.21.0
+          cache: pnpm
+      - run: node --version
+      - run: pnpm install --frozen-lockfile --filter slotmirror
+      - run: pnpm exec vitest run --project node
+
   # Property tests (test/*.property.node.test.ts) in warn mode: a failure gives a warning, the
   # seed and the path in the job summary, never a red check. When the pilot blocks, `pnpm test`
   # takes the file and this job goes away. Budget: the run adds at most 5 s; a longer run warns.
@@ -133,7 +157,7 @@ jobs:
         if: github.event_name == 'pull_request'
         run: |
           git diff --name-only HEAD^1...HEAD^2 > "$RUNNER_TEMP/changed"
-          if grep -qxE '\.dependency-cruiser(-known-violations\.json|\.cjs)' "$RUNNER_TEMP/changed"; then
+          if grep -qxE '\.dependency-cruiser(-known-violations\.json|\.cjs)|\.runtime-cycles-baseline\.json|scripts/runtime-cycles.*\.mjs' "$RUNNER_TEMP/changed"; then
             echo "::warning title=Module boundaries::This pull request changes the boundary baseline or rules. Review that diff."
           fi
       - name: Check module boundaries (warn mode)
@@ -163,6 +187,45 @@ jobs:
           if ! grep -q "no dependency violations found" "$out"; then
             echo "::warning title=Module boundaries::New violations, see the job summary. Warn mode: the job stays green."
           fi
+      - name: Check runtime import cycles (warn mode)
+        run: |
+          out="$RUNNER_TEMP/runtime-cycles.txt"
+          status=0
+          pnpm --silent boundaries:cycles > "$out" 2>&1 || status=$?
+          # The output names files from the pull request. It must not run workflow commands.
+          token="$(openssl rand -hex 16)"
+          echo "::stop-commands::${token}"
+          cat "$out"
+          echo "::${token}::"
+          fence="$(awk '{ while (match($0, /`+/)) { if (RLENGTH > n) n = RLENGTH; $0 = substr($0, RSTART + RLENGTH) } }
+            END { if (n < 3) n = 3; for (i = 0; i <= n; i++) printf "`" }' "$out")"
+          {
+            echo "### Runtime import cycles (warn mode)"
+            echo "${fence}text"
+            cat "$out"
+            echo "${fence}"
+          } >> "$GITHUB_STEP_SUMMARY"
+          # Every finished run prints one result line per check. Exit 1 with both result lines
+          # and at least one finding line is a finding. Any other result is a broken run, which
+          # must not look green.
+          cycles_done='^(no new runtime import cycles|new runtime import cycles: )'
+          exports_done='^(no type-only re-exports that load the module|type-only re-exports that load the module: )'
+          finished=false
+          if grep -qE "$cycles_done" "$out" && grep -qE "$exports_done" "$out"; then
+            finished=true
+          fi
+          if [ "$status" -eq 0 ] && [ "$finished" = true ] \
+            && grep -q "^no new runtime import cycles" "$out" \
+            && grep -q "^no type-only re-exports" "$out"; then
+            exit 0
+          fi
+          if [ "$status" -eq 1 ] && [ "$finished" = true ] \
+            && grep -qE '^(new runtime import cycles|type-only re-exports that load the module): ' "$out"; then
+            echo "::warning title=Runtime import cycles::New cycles or type-only re-exports, see the job summary. Warn mode: the job stays green."
+            exit 0
+          fi
+          echo "::error title=Runtime import cycles::The check did not finish (exit $status)."
+          exit 1
 
   # Warn mode: compares the wall time of this one workflow run with a budget and never fails on it.
   # The budget is an assumption (p50 under 5 minutes per pull request), not a measured value. One

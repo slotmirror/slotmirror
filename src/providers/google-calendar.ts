@@ -16,6 +16,7 @@ import {
   type BatchResult,
 } from "../sync/throttle";
 import { parseEach } from "../schema-issues";
+import { ProviderApiError } from "./provider-error";
 import { cleanupWindow } from "../sync/rules";
 import {
   blockStatusOf,
@@ -74,16 +75,9 @@ const eventsPageSchema = z.object({
   nextPageToken: z.optional(z.string()),
 });
 
-export class GoogleApiError extends Error {
-  constructor(
-    readonly status: number,
-    message: string,
-    /** From `Retry-After`, on throttled responses. */
-    readonly retryAfterMs?: number,
-    /** Google `error.errors[0].reason`, e.g. "rateLimitExceeded". */
-    readonly reason?: string,
-  ) {
-    super(message);
+export class GoogleApiError extends ProviderApiError {
+  constructor(status: number, message: string, retryAfterMs?: number, reason?: string) {
+    super("google", status, message, retryAfterMs, reason);
   }
 }
 

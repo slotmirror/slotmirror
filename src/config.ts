@@ -35,9 +35,17 @@ const ruleOptionsFields = z.object({
   /**
    * How much of each source event reaches the target: "busy" (default), "title",
    * "title_location" or "full" (adds the body). A rule has one direction, so each direction has
-   * its own level. Events the source marks private never get more than "busy".
+   * its own level. Events the source marks private never get more than "busy", unless
+   * `copyPrivateTitles` lets their title pass.
    */
   detailLevel: z._default(z.enum(["busy", "title", "title_location", "full"]), "busy"),
+  /**
+   * Copy the title of an event that the source marks private, at a detail level that copies
+   * titles. Its location and body still stay out, and its copy stays private in the target, so
+   * that only the calendar owner and people allowed to see private events read the title. Off by
+   * default: a title can tell what a private event is about.
+   */
+  copyPrivateTitles: z._default(z.boolean(), false),
   /** Subject of blocks at detail level "busy", and the fallback for events without a title. */
   blockTitle: z._default(z.string().check(z.trim(), z.minLength(1), z.maxLength(255)), "Busy"),
   /** How many days ahead to mirror. The window moves forward every day. */
