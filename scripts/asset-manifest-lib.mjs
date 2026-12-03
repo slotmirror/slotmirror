@@ -13,8 +13,7 @@
  * `scripts/asset-manifest.mjs` writes the hashes into `src/asset-manifest.ts`; `asset()` in
  * `src/pages/next/assets.ts` builds the hashed URL. The hash covers the minified output, so it
  * depends on the esbuild version: it is pinned in `package.json`.
- * Plain JavaScript on purpose: `wrangler deploy` runs the generator, and Node runs `.ts` files only
- * from 22.18, while the docs name Node 22. Types are in `asset-manifest-lib.d.mts`.
+ * Types are in `asset-manifest-lib.d.mts`.
  */
 import { createHash } from "node:crypto";
 import {

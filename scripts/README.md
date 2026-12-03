@@ -190,7 +190,7 @@ profile, as the audit log gets one row per step.
 
 ### Prerequisites
 
-The script runs TypeScript directly, so it needs Node 22.18 or newer.
+The script runs TypeScript directly, so it needs Node 24 or newer.
 
 Local, to try the script:
 

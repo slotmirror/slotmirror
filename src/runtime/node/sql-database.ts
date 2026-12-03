@@ -193,7 +193,8 @@ function compile(db: DatabaseSync, sql: string): Compiled {
     source = statement.sourceSQL;
   } catch (error) {
     // A text without a statement, for example an unterminated comment after the last statement.
-    // Node 24.22 fails in prepare(); Node 24.16 returns a finalized statement that fails on use.
+    // Since Node 24.21, prepare() rejects it (nodejs/node#65157). Older releases return an empty
+    // statement that fails on use.
     const code = (error as { code?: unknown }).code;
     if (code === "ERR_INVALID_ARG_VALUE" || code === "ERR_INVALID_STATE") {
       throw new Error("D1_ERROR: SQL code did not contain a statement.", { cause: error });
