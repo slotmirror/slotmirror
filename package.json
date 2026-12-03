@@ -8,6 +8,7 @@
   "scripts": {
     "dev": "wrangler dev",
     "trial:report": "node scripts/trial-report.ts",
+    "outdated:report": "node scripts/outdated-report.mjs",
     "assets:generate": "node scripts/asset-manifest.mjs",
     "assets:check": "node scripts/asset-manifest.mjs --check",
     "deploy": "wrangler d1 migrations apply DB --remote && wrangler deploy --define \"__BUILD_COMMIT__:\\\"$(git rev-parse --short=9 HEAD 2>/dev/null)\\\"\"",
@@ -32,26 +33,26 @@
     "prepare": "husky"
   },
   "dependencies": {
-    "hono": "4.13.20",
+    "hono": "4.13.23",
     "permitkit": "0.1.0",
     "zod": "4.6.7"
   },
   "devDependencies": {
-    "@cloudflare/vitest-plugin": "1.9.0",
-    "@commitlint/cli": "21.2.4",
-    "@commitlint/config-conventional": "21.2.4",
+    "@cloudflare/vitest-plugin": "1.10.1",
+    "@commitlint/cli": "21.3.0",
+    "@commitlint/config-conventional": "21.3.0",
     "@swc/core": "1.16.22",
-    "@types/node": "26.6.6",
+    "@types/node": "26.6.11",
     "dependency-cruiser": "18.9.0",
     "esbuild": "0.28.2",
     "fast-check": "4.11.0",
     "husky": "9.1.7",
-    "oxfmt": "0.79.0",
-    "oxlint": "1.94.0",
-    "oxlint-tsgolint": "7.0.2008",
+    "oxfmt": "0.80.0",
+    "oxlint": "1.95.0",
+    "oxlint-tsgolint": "7.0.2009",
     "typescript": "7.0.2",
-    "vitest": "5.1.1",
-    "wrangler": "4.166.0"
+    "vitest": "5.1.2",
+    "wrangler": "4.169.1"
   },
   "engines": {
     "node": ">=24.21"
