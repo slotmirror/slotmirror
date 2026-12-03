@@ -16,8 +16,12 @@ import { parseSync } from "@swc/core";
 /**
  * @param {{ modules: Array<{ source: string, dependencies: Array<{ resolved: string, dependencyTypes: string[] }> }> }} report
  * @returns {string[][]} sorted components that are runtime cycles, sorted among themselves
+ * @throws {Error} if the report has no modules, because an empty graph has no cycles by accident
  */
 export function runtimeComponents(report) {
+  if (!Array.isArray(report?.modules) || report.modules.length === 0) {
+    throw new Error("the dependency report has no modules, so the graph is broken");
+  }
   const known = new Set(report.modules.map((module) => module.source));
   const edges = new Map();
   for (const module of report.modules) {
@@ -84,6 +88,29 @@ function stronglyConnected(edges) {
     }
   }
   return components;
+}
+
+/**
+ * Parses the baseline file: a JSON array of components, each an array of module paths.
+ * @param {string} text content of the baseline file
+ * @returns {string[][]}
+ * @throws {Error} if the text is not JSON or does not have that shape
+ */
+export function parseBaseline(text) {
+  let baseline;
+  try {
+    baseline = JSON.parse(text);
+  } catch {
+    throw new Error("the baseline is not valid JSON");
+  }
+  const valid =
+    Array.isArray(baseline) &&
+    baseline.every(
+      (component) =>
+        Array.isArray(component) && component.every((module) => typeof module === "string"),
+    );
+  if (!valid) throw new Error("the baseline must be an array of arrays of module paths");
+  return baseline;
 }
 
 /**
