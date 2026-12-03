@@ -1,9 +1,6 @@
 import { runQueries, single, type Query } from "./batch";
 import { closeAbandonedTombstones } from "./cleanup";
-import { GoogleApiError } from "./providers/google-calendar";
-import { GraphError } from "./providers/graph-calendar";
-import { TokenError } from "./providers/microsoft";
-import { parseProviderErrorMessage } from "./sync/throttle";
+import { providerErrorCode } from "./providers/provider-error";
 import { safeCode, safeMessage } from "./error-fields";
 import { log } from "./telemetry";
 
@@ -226,32 +223,14 @@ export async function runsWithOutcome(
 
 /** A short code for an error, safe to store: no response bodies, no event content. */
 export function errorCode(error: unknown): string {
-  if (error instanceof TokenError) {
-    // The code comes from the token endpoint; only a plain code goes into a log or the audit log.
-    return `token_${/^[a-z0-9_]{1,64}$/i.test(error.code) ? error.code : "unknown_error"}`;
-  }
-  if (error instanceof GraphError) return withReason(`graph_${error.status}`, error.reason);
-  if (error instanceof GoogleApiError) return withReason(`google_${error.status}`, error.reason);
+  const providerCode = providerErrorCode(error);
+  if (providerCode) return providerCode;
   if (error instanceof Error) {
     // Over the Durable Object boundary a subclass becomes a plain Error with its own properties.
-    if (error.name === "Error") {
-      // A TokenError that crossed the boundary: its message is its code.
-      const code = safeCode(error);
-      if (code && error.message.startsWith(code)) return `token_${code}`;
-      // A provider error that crossed the boundary: the same code as before it crossed.
-      const crossed = parseProviderErrorMessage(error.message);
-      if (crossed) {
-        return withReason(`${crossed.provider.toLowerCase()}_${crossed.status}`, crossed.reason);
-      }
-      return safeMessage(error) ?? code ?? "Error";
-    }
+    if (error.name === "Error") return safeMessage(error) ?? safeCode(error) ?? "Error";
     return error.name;
   }
   return "unknown";
-}
-
-function withReason(code: string, reason: string | undefined): string {
-  return reason ? `${code}_${reason}` : code;
 }
 
 /** The org and user that own an account, or null if the account is gone. */
