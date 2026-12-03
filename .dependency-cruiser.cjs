@@ -68,16 +68,17 @@ module.exports = {
       name: "providers-only-from-allowed-callers",
       comment:
         "Calendar and OAuth adapters stay behind a short list of callers: AccountSync (sync), " +
-        "routes/auth.tsx (OAuth sign-in), routes/dev.tsx (simulated calendars) and audit.ts " +
-        "(classifies provider errors). Types may be imported from anywhere.",
+        "routes/auth.tsx (OAuth sign-in) and routes/dev.tsx (simulated calendars). Everyone " +
+        "else may import only provider-error.ts, which classifies provider errors. Types may " +
+        "be imported from anywhere.",
       severity: "error",
       from: {
         path: "^src/",
-        pathNot: "^src/(providers/|account-sync\\.ts$|audit\\.ts$|routes/(auth|dev)\\.tsx$)",
+        pathNot: "^src/(providers/|account-sync\\.ts$|routes/(auth|dev)\\.tsx$)",
       },
       to: {
         path: "^src/providers/",
-        pathNot: "^src/providers/(calendar-client|provider-fetch)\\.ts$",
+        pathNot: "^src/providers/(calendar-client|provider-fetch|provider-error)\\.ts$",
         dependencyTypesNot: ["type-only"],
       },
     },

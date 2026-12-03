@@ -28,6 +28,7 @@ import {
   type SyncAction,
 } from "../sync/types";
 import { parseEach } from "../schema-issues";
+import { ProviderApiError } from "./provider-error";
 import { outlookCategoryName } from "../sync/category-values";
 import type {
   CalendarClient,
@@ -122,16 +123,9 @@ const batchResponseSchema = z.object({
   ),
 });
 
-export class GraphError extends Error {
-  constructor(
-    readonly status: number,
-    message: string,
-    /** From `Retry-After`, on throttled responses. */
-    readonly retryAfterMs?: number,
-    /** Graph `error.code`, e.g. "ApplicationThrottled". */
-    readonly reason?: string,
-  ) {
-    super(message);
+export class GraphError extends ProviderApiError {
+  constructor(status: number, message: string, retryAfterMs?: number, reason?: string) {
+    super("graph", status, message, retryAfterMs, reason);
   }
 }
 

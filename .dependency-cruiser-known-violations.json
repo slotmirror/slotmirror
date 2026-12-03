@@ -15,22 +15,6 @@
         "dependencyTypes": ["local", "import"]
       },
       {
-        "name": "src/audit.ts",
-        "dependencyTypes": ["local", "import"]
-      },
-      {
-        "name": "src/providers/google-calendar.ts",
-        "dependencyTypes": ["local", "import"]
-      },
-      {
-        "name": "src/sync/rules.ts",
-        "dependencyTypes": ["local", "import"]
-      },
-      {
-        "name": "src/users.ts",
-        "dependencyTypes": ["local", "import"]
-      },
-      {
         "name": "src/permissions.ts",
         "dependencyTypes": ["local", "import"]
       },
@@ -71,31 +55,15 @@
   },
   {
     "type": "cycle",
-    "from": "src/api/authenticate.ts",
-    "to": "src/api-tokens.ts",
-    "unresolvedTo": "../api-tokens",
+    "from": "src/api-tokens.ts",
+    "to": "src/users.ts",
+    "unresolvedTo": "./users",
     "dependencyTypes": ["local", "import"],
     "rule": {
       "severity": "warn",
       "name": "no-circular"
     },
     "cycle": [
-      {
-        "name": "src/api-tokens.ts",
-        "dependencyTypes": ["local", "import"]
-      },
-      {
-        "name": "src/audit.ts",
-        "dependencyTypes": ["local", "import"]
-      },
-      {
-        "name": "src/providers/google-calendar.ts",
-        "dependencyTypes": ["local", "import"]
-      },
-      {
-        "name": "src/sync/rules.ts",
-        "dependencyTypes": ["local", "import"]
-      },
       {
         "name": "src/users.ts",
         "dependencyTypes": ["local", "import"]
@@ -107,6 +75,10 @@
       {
         "name": "src/api/authenticate.ts",
         "dependencyTypes": ["local", "import", "type-only"]
+      },
+      {
+        "name": "src/api-tokens.ts",
+        "dependencyTypes": ["local", "import"]
       }
     ]
   },
@@ -123,22 +95,6 @@
     "cycle": [
       {
         "name": "src/mcp-oauth.ts",
-        "dependencyTypes": ["local", "import"]
-      },
-      {
-        "name": "src/audit.ts",
-        "dependencyTypes": ["local", "import"]
-      },
-      {
-        "name": "src/providers/google-calendar.ts",
-        "dependencyTypes": ["local", "import"]
-      },
-      {
-        "name": "src/sync/rules.ts",
-        "dependencyTypes": ["local", "import"]
-      },
-      {
-        "name": "src/users.ts",
         "dependencyTypes": ["local", "import"]
       },
       {
@@ -194,72 +150,6 @@
       {
         "name": "src/audit.ts",
         "dependencyTypes": ["local", "import", "type-only"]
-      }
-    ]
-  },
-  {
-    "type": "cycle",
-    "from": "src/audit.ts",
-    "to": "src/providers/google-calendar.ts",
-    "unresolvedTo": "./providers/google-calendar",
-    "dependencyTypes": ["local", "import"],
-    "rule": {
-      "severity": "warn",
-      "name": "no-circular"
-    },
-    "cycle": [
-      {
-        "name": "src/providers/google-calendar.ts",
-        "dependencyTypes": ["local", "import"]
-      },
-      {
-        "name": "src/sync/rules.ts",
-        "dependencyTypes": ["local", "import"]
-      },
-      {
-        "name": "src/users.ts",
-        "dependencyTypes": ["local", "import"]
-      },
-      {
-        "name": "src/audit.ts",
-        "dependencyTypes": ["local", "import"]
-      }
-    ]
-  },
-  {
-    "type": "cycle",
-    "from": "src/audit.ts",
-    "to": "src/providers/graph-calendar.ts",
-    "unresolvedTo": "./providers/graph-calendar",
-    "dependencyTypes": ["local", "import"],
-    "rule": {
-      "severity": "warn",
-      "name": "no-circular"
-    },
-    "cycle": [
-      {
-        "name": "src/providers/graph-calendar.ts",
-        "dependencyTypes": ["local", "import"]
-      },
-      {
-        "name": "src/providers/calendar-client.ts",
-        "dependencyTypes": ["local", "import", "type-only"]
-      },
-      {
-        "name": "src/providers/google-calendar.ts",
-        "dependencyTypes": ["local", "import"]
-      },
-      {
-        "name": "src/sync/rules.ts",
-        "dependencyTypes": ["local", "import"]
-      },
-      {
-        "name": "src/users.ts",
-        "dependencyTypes": ["local", "import"]
-      },
-      {
-        "name": "src/audit.ts",
-        "dependencyTypes": ["local", "import"]
       }
     ]
   },
@@ -378,14 +268,18 @@
   {
     "type": "cycle",
     "from": "src/mcp-oauth.ts",
-    "to": "src/permissions.ts",
-    "unresolvedTo": "./permissions",
+    "to": "src/users.ts",
+    "unresolvedTo": "./users",
     "dependencyTypes": ["local", "import"],
     "rule": {
       "severity": "warn",
       "name": "no-circular"
     },
     "cycle": [
+      {
+        "name": "src/users.ts",
+        "dependencyTypes": ["local", "import"]
+      },
       {
         "name": "src/permissions.ts",
         "dependencyTypes": ["local", "import"]
