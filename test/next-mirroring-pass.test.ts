@@ -589,6 +589,7 @@ describe("directionChanges for the carried categories", () => {
     hoursShown: false,
     onlyCategories: [],
     blockColor: "",
+    copyPrivateTitles: false,
   };
   const form = (fields: [string, string][]) => {
     const data = new FormData();

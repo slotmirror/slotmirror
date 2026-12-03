@@ -180,6 +180,10 @@ export async function saveMirroring(
       const pairs = passCategoriesOf(form, source, target, direction, stored);
       if (pairs) details.passCategories = pairs;
     }
+    if (form.has("copyPrivateTitlesShown")) {
+      const on = form.get("copyPrivateTitles") === "1";
+      if (on !== (options?.copyPrivateTitles ?? false)) details.copyPrivateTitles = on;
+    }
   }
   const ruleDetails: RuleDetails = {
     ...(details.blockColor === undefined
@@ -194,6 +198,9 @@ export async function saveMirroring(
     ...(details.passCategories === undefined
       ? {}
       : { passCategories: [{ from, to, pairs: details.passCategories }] }),
+    ...(details.copyPrivateTitles === undefined
+      ? {}
+      : { copyPrivateTitles: [{ from, to, on: details.copyPrivateTitles }] }),
   };
   const problem = ruleDetailsProblem(state, ruleDetails);
   if (problem) return detailsRefusal(t, problem, source, target);

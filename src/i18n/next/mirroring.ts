@@ -62,6 +62,20 @@ export const mirroringEn = {
     title: "The time and the title.",
     full: "Time, title, location and description.",
   },
+  /**
+   * The switch under "What is copied" that lets the title of an event that the source marks private
+   * pass. The page shows it only while the copies carry titles. The hint names the trade-off: the
+   * copy stays private, but whoever may read private events in the target reads its title.
+   */
+  privateTitles: {
+    /** The label in the property grid. The switch is named by `label`. */
+    short: "Private events",
+    label: (source: string) => `Copy titles of private events from ${source}`,
+    hintMicrosoft: (source: string, target: string) =>
+      `Private events from ${source} keep their title in ${target} and stay private there. You and delegates who may see private items read it; others see a private event. Location and description stay out.`,
+    hintGoogle: (source: string, target: string) =>
+      `Private events from ${source} keep their title in ${target} and stay private there. You and people who may change events in ${target} read it; others see “Busy”. Location and description stay out.`,
+  },
   copyHint: {
     cap: (level: string) => `Your organisation allows at most “${level}” here.`,
     readOnly: (target: string) =>
@@ -116,6 +130,9 @@ export const mirroringEn = {
     /** Events that are private in the source arrive with the copies' own title, at any level. */
     privateSourceArrives: (source: string, blockTitle: string) =>
       `Events that are private in ${source} arrive only as “${blockTitle}”.`,
+    /** The same line while the mirroring copies the titles of private events. */
+    privateSourceArrivesTitled: (source: string, blockTitle: string) =>
+      `Events that are private in ${source} arrive as private events, with their title while the copies show titles, else as “${blockTitle}”.`,
   },
   limits: "Limits",
   hours: {
@@ -402,6 +419,14 @@ export const mirroringDe: MirroringMessages = {
     title: "Zeit und Titel.",
     full: "Zeit, Titel, Ort und Beschreibung.",
   },
+  privateTitles: {
+    short: "Private Termine",
+    label: (source) => `Titel privater Termine aus ${source} kopieren`,
+    hintMicrosoft: (source, target) =>
+      `Private Termine aus ${source} behalten in ${target} ihren Titel und bleiben dort privat. Du und Stellvertreter, die private Termine sehen dürfen, lesen ihn; andere sehen einen privaten Termin. Ort und Beschreibung bleiben weg.`,
+    hintGoogle: (source, target) =>
+      `Private Termine aus ${source} behalten in ${target} ihren Titel und bleiben dort privat. Du und Personen, die in ${target} Termine ändern dürfen, lesen ihn; andere sehen „Beschäftigt“. Ort und Beschreibung bleiben weg.`,
+  },
   copyHint: {
     cap: (level) => `Deine Organisation erlaubt hier höchstens „${level}“.`,
     readOnly: (target) =>
@@ -443,6 +468,8 @@ export const mirroringDe: MirroringMessages = {
     stillSees: "Wer sieht es trotzdem?",
     privateSourceArrives: (source, blockTitle) =>
       `Termine, die in ${source} privat sind, kommen nur als „${blockTitle}“ an.`,
+    privateSourceArrivesTitled: (source, blockTitle) =>
+      `Termine, die in ${source} privat sind, kommen als private Termine an: mit ihrem Titel, solange die Kopien Titel zeigen, sonst als „${blockTitle}“.`,
   },
   limits: "Einschränkungen",
   hours: {

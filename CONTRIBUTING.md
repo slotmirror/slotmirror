@@ -19,7 +19,7 @@ under other license terms. You keep the copyright of your change.
 
 ## Development
 
-Requirements: Node.js 26, the version CI runs (older versions are not tested), and pnpm 11.
+Requirements: Node.js 26, the version CI runs, and pnpm 11. Self-hosting needs Node 24.21 or newer, the minimum that CI also tests.
 pnpm 10 or later switches to the pinned version by itself.
 
 ```sh

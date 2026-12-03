@@ -6,6 +6,7 @@ describe("parseRuleOptions", () => {
   it("fills defaults for an empty object", () => {
     expect(parseRuleOptions("{}")).toEqual({
       detailLevel: "busy",
+      copyPrivateTitles: false,
       blockTitle: "Busy",
       daysAhead: 90,
       skipAllDay: false,

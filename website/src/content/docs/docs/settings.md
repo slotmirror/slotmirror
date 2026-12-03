@@ -149,7 +149,11 @@ apply to every mirroring.
 | Skip events with these categories     | Outlook category names, separated by commas, for example `Private, Focus`.                                                                                                                                                                                                                                                               |
 | Skip Google events with these colours | Google event colours to leave out.                                                                                                                                                                                                                                                                                                       |
 
-Events marked private in the source never carry more than "Busy".
+By default, events marked private in the source carry only "Busy". A mirroring can opt in to copy
+their title: under **What is copied**, choose **Title** or more, and turn on **Copy titles of
+private events**. Only the title is copied. The location and the description stay out. The copy
+stays private, so others see only "Busy". Only the calendar owner sees the title, plus delegates
+with access to private items in Outlook and people who may change events in Google Calendar.
 
 ## Copy only some categories
 
