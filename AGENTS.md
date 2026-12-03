@@ -77,7 +77,8 @@ Local secrets live in `.dev.vars` (copy `.dev.vars.example`). Never commit `.dev
   or an audit `detail`. Every query has an upper bound: D1 refuses all queries of a deployment at its
   daily limit, also those of the sync. Tool calls are charged with the rows they read
   (`src/d1-rows.ts`). Tool handlers hold no SQL: each query is a function in `src/read-model.ts`,
-  `src/api-tokens.ts` or `src/audit.ts`, so that a later hosting adapter can replace D1.
+  `src/api-tokens.ts`, `src/audit.ts` or `src/mcp-oauth.ts` (OAuth clients and grants), so that a
+  later hosting adapter can replace D1.
 - **Recurring events are read per occurrence** (Graph `calendarView`, Google `singleEvents=true`).
   Never sync series masters.
 - **Provider calls go through `client()` in `AccountSync`.** It runs them one at a time, because

@@ -37,17 +37,13 @@ module.exports = {
       name: "mcp-tool-handlers-query-through-read-model",
       comment:
         "MCP tool handlers hold no SQL. Each query is a function in src/read-model.ts, " +
-        "src/api-tokens.ts or src/audit.ts, so that a later hosting adapter can replace D1.",
+        "src/api-tokens.ts, src/audit.ts or src/mcp-oauth.ts, so that a later hosting adapter " +
+        "can replace D1.",
       severity: "error",
       from: { path: "^src/(mcp(-events)?\\.ts|api/operations\\.ts)$" },
       to: {
         path: sqlModules.map((file) => `^${escape(file)}$`),
-        pathNot: [
-          "^src/(read-model|api-tokens|audit)\\.ts$",
-          // Not named in AGENTS.md. The MCP endpoint checks the bearer token against the OAuth
-          // grants in src/mcp-oauth.ts; that is authentication, not a tool query.
-          "^src/mcp-oauth\\.ts$",
-        ],
+        pathNot: ["^src/(read-model|api-tokens|audit|mcp-oauth)\\.ts$"],
         dependencyTypesNot: ["type-only"],
       },
     },
