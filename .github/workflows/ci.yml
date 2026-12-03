@@ -157,7 +157,7 @@ jobs:
         if: github.event_name == 'pull_request'
         run: |
           git diff --name-only HEAD^1...HEAD^2 > "$RUNNER_TEMP/changed"
-          if grep -qxE '\.dependency-cruiser(-known-violations\.json|\.cjs)' "$RUNNER_TEMP/changed"; then
+          if grep -qxE '\.dependency-cruiser(-known-violations\.json|\.cjs)|\.runtime-cycles-baseline\.json' "$RUNNER_TEMP/changed"; then
             echo "::warning title=Module boundaries::This pull request changes the boundary baseline or rules. Review that diff."
           fi
       - name: Check module boundaries (warn mode)
@@ -187,6 +187,35 @@ jobs:
           if ! grep -q "no dependency violations found" "$out"; then
             echo "::warning title=Module boundaries::New violations, see the job summary. Warn mode: the job stays green."
           fi
+      - name: Check runtime import cycles (warn mode)
+        run: |
+          out="$RUNNER_TEMP/runtime-cycles.txt"
+          status=0
+          pnpm --silent boundaries:cycles > "$out" 2>&1 || status=$?
+          # The output names files from the pull request. It must not run workflow commands.
+          token="$(openssl rand -hex 16)"
+          echo "::stop-commands::${token}"
+          cat "$out"
+          echo "::${token}::"
+          fence="$(awk '{ while (match($0, /`+/)) { if (RLENGTH > n) n = RLENGTH; $0 = substr($0, RSTART + RLENGTH) } }
+            END { if (n < 3) n = 3; for (i = 0; i <= n; i++) printf "`" }' "$out")"
+          {
+            echo "### Runtime import cycles (warn mode)"
+            echo "${fence}text"
+            cat "$out"
+            echo "${fence}"
+          } >> "$GITHUB_STEP_SUMMARY"
+          # Exit 1 with a "new runtime import cycles" line is a finding. Any other result is a
+          # broken run, which must not look green.
+          if [ "$status" -eq 0 ] && grep -q "^no new runtime import cycles" "$out"; then
+            exit 0
+          fi
+          if [ "$status" -eq 1 ] && grep -q "^new runtime import cycles: " "$out"; then
+            echo "::warning title=Runtime import cycles::New cycles, see the job summary. Warn mode: the job stays green."
+            exit 0
+          fi
+          echo "::error title=Runtime import cycles::The check did not finish (exit $status)."
+          exit 1
 
   # Warn mode: compares the wall time of this one workflow run with a budget and never fails on it.
   # The budget is an assumption (p50 under 5 minutes per pull request), not a measured value. One
