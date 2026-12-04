@@ -1,5 +1,17 @@
 # Changelog
 
+## [0.6.1](https://github.com/slotmirror/slotmirror/compare/slotmirror-v0.6.0...slotmirror-v0.6.1) (2026-12-04)
+
+
+### Bug fixes
+
+* **boundaries:** fail the cycle gate on an empty graph or a malformed baseline ([#173](https://github.com/slotmirror/slotmirror/issues/173)) ([a953214](https://github.com/slotmirror/slotmirror/commit/a953214754e484c9bf84373549728262e89f5ae1))
+
+
+### Documentation
+
+* point commit links at the rewritten history ([#172](https://github.com/slotmirror/slotmirror/issues/172)) ([4c57961](https://github.com/slotmirror/slotmirror/commit/4c57961ef082059b98ffaa6dc4b44866dc0ee24b))
+
 ## [0.6.0](https://github.com/slotmirror/slotmirror/compare/slotmirror-v0.5.1...slotmirror-v0.6.0) (2026-12-03)
 
 
