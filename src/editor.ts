@@ -1094,6 +1094,14 @@ export async function setDefaultBlockTitle(env: Env, userId: string, title: stri
     .run();
 }
 
+/** The block title of the user's settings for all rules, which every new rule takes. */
+export async function settingsBlockTitle(env: Env, userId: string): Promise<string> {
+  const row = await env.DB.prepare("SELECT sync_settings AS json FROM users WHERE id = ?")
+    .bind(userId)
+    .first<{ json: string }>();
+  return parseSettings(row?.json ?? "{}").blockTitle;
+}
+
 /** Longest Outlook category name for blocks. */
 export const MAX_CATEGORY_LENGTH = 100;
 
@@ -1418,10 +1426,12 @@ function categoryListProblem(
   const source = state.accounts.find((account) => account.id === from);
   const known = state.directions.some((d) => d.from === from && d.to === to);
   if (!source || !known) return "direction";
-  if (source.provider === "google" && !names.every((name) => GOOGLE_COLOR_CATEGORY.test(name))) {
-    return "names";
-  }
-  return null;
+  return categoriesFitSource(source.provider, names) ? null : "names";
+}
+
+/** True if events of a `provider` source can carry every name: Google events have colours only. */
+export function categoriesFitSource(provider: Provider, names: readonly string[]): boolean {
+  return provider !== "google" || names.every((name) => GOOGLE_COLOR_CATEGORY.test(name));
 }
 
 /**

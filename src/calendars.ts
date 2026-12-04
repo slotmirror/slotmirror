@@ -21,6 +21,7 @@ export interface CalendarRow {
   accountId: string;
   accountEmail: string;
   accountTenantId: string | null;
+  accountProvider: Provider;
   name: string;
   canEdit: boolean;
   isDefault: boolean;
@@ -44,7 +45,7 @@ export async function userCalendars(db: D1Database, userId: string): Promise<Cal
   const { results } = await db
     .prepare(
       `SELECT c.id, c.account_id AS accountId, a.email AS accountEmail,
-              a.tenant_id AS accountTenantId, c.name,
+              a.tenant_id AS accountTenantId, a.provider AS accountProvider, c.name,
               c.can_edit AS canEdit, c.is_default AS isDefault
        FROM calendars c JOIN accounts a ON a.id = c.account_id
        WHERE a.user_id = ?
@@ -56,6 +57,7 @@ export async function userCalendars(db: D1Database, userId: string): Promise<Cal
       accountId: string;
       accountEmail: string;
       accountTenantId: string | null;
+      accountProvider: Provider;
       name: string;
       canEdit: number;
       isDefault: number;
