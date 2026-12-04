@@ -2,7 +2,7 @@ import type { Action, McpForMembers } from "../src/permissions";
 import type { Role } from "../src/access";
 
 /**
- * The hand-written permission checks that permitkit replaced, frozen as they were at 11433a3
+ * The hand-written permission checks that permitkit replaced, frozen as they were at 32adbd6
  * (`src/permissions.ts`), as the oracle of `test/permissions-parity.test.ts`. Do not change them
  * to match a new policy: the parity test pins the old behavior.
  */
