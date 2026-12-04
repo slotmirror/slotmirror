@@ -339,7 +339,8 @@ jobs:
         with:
           path: ~/.agent-browser/browsers
           key: agent-browser-${{ runner.os }}-${{ env.AGENT_BROWSER_VERSION }}
-      # Downloads the browser on a cache miss only. No --with-deps: it upgrades ten Mesa and ALSA
+      # Downloads the Chrome build of this agent-browser version if the cache lacks it; an older
+      # build can stay in the cache next to it. No --with-deps: it upgrades ten Mesa and ALSA
       # libraries and adds CJK fonts through apt, and the apt mirror of the runner sometimes
       # answers at 160 kB/s (8.5 to 20 minutes, runs 47125315791 and 47175720912). If a library
       # is missing, the check below names it.
@@ -349,11 +350,14 @@ jobs:
       - name: Check the browser libraries
         timeout-minutes: 2
         run: |
-          chrome="$(find "$HOME/.agent-browser/browsers" -type f -name chrome | head -n 1)"
+          dir="$(find "$HOME/.agent-browser/browsers" -mindepth 1 -maxdepth 1 -type d -name 'chrome-*' | sort -V | tail -n 1)"
+          test -n "$dir"
+          chrome="$(find "$dir" -type f -name chrome | head -n 1)"
           test -n "$chrome"
-          missing="$(ldd "$chrome" | grep 'not found' || true)"
-          if [ -n "$missing" ]; then
-            echo "$missing"
+          echo "Checking $chrome"
+          ldd "$chrome" > "$RUNNER_TEMP/ldd.txt"
+          grep -q 'libc\.so' "$RUNNER_TEMP/ldd.txt"
+          if grep 'not found' "$RUNNER_TEMP/ldd.txt"; then
             exit 1
           fi
       # Fake values only. The sign-in bypass works on localhost only; the simulated calendars
