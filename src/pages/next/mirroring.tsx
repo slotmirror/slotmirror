@@ -235,6 +235,7 @@ export function directionChanges(
     /** The panel shows the working-hours switch only if the target has hours. */
     hoursShown: boolean;
     onlyCategories: readonly string[];
+    ruleSkipCategories: readonly string[];
     sourceIsGoogle: boolean;
     targetIsGoogle: boolean;
     blockColor: string;
@@ -248,9 +249,17 @@ export function directionChanges(
   };
   const sameSet = (a: readonly string[], b: readonly string[]) =>
     a.length === b.length && a.every((value) => b.includes(value));
-  const onlyColors = draft
-    .getAll("onlyColor")
-    .filter((value): value is string => typeof value === "string");
+  const colors = (name: string) =>
+    draft.getAll(name).filter((value): value is string => typeof value === "string");
+  /** A category list is one change: its colour boxes for a Google source, else its text field. */
+  const listChange = (names: string, boxes: string, saved: readonly string[]) =>
+    stored.sourceIsGoogle
+      ? sameSet(colors(boxes), saved)
+        ? []
+        : [boxes]
+      : text(names) !== saved.join(", ")
+        ? [names]
+        : [];
   // One entry per change, with the form fields it is made of; the two questions are one change.
   const changes: string[][] = [
     [
@@ -262,13 +271,10 @@ export function directionChanges(
     draft.has("copyPrivateTitles") !== stored.copyPrivateTitles
       ? ["copyPrivateTitles"]
       : [],
-    stored.sourceIsGoogle
-      ? sameSet(onlyColors, stored.onlyCategories)
-        ? []
-        : ["onlyColor"]
-      : text("onlyCategories") !== stored.onlyCategories.join(", ")
-        ? ["onlyCategories"]
-        : [],
+    listChange("onlyCategories", "onlyColor", stored.onlyCategories),
+    draft.has("ruleSkipCategoriesShown")
+      ? listChange("ruleSkipCategories", "skipColor", stored.ruleSkipCategories)
+      : [],
     text("blockColor") !== stored.blockColor ? ["blockColor"] : [],
     ...passChanges(draft, stored),
   ].filter((fields) => fields.length > 0);
@@ -333,6 +339,7 @@ function RowTags(props: {
   const options = direction.options;
   if (direction.effective === "off" || !options) return null;
   const only = options.onlyCategories.length;
+  const skipped = options.ruleSkipCategories.length;
   const color = options.blockColor;
   return (
     <>
@@ -340,6 +347,13 @@ function RowTags(props: {
       {only > 0 ? (
         <Tag>
           {source.provider === "google" ? text.tags.colors(only) : text.tags.categories(only)}
+        </Tag>
+      ) : null}
+      {skipped > 0 ? (
+        <Tag>
+          {source.provider === "google"
+            ? text.tags.skippedColors(skipped)
+            : text.tags.skippedCategories(skipped)}
         </Tag>
       ) : null}
       {color ? (
@@ -773,6 +787,63 @@ interface ExtraOption {
 }
 
 /**
+ * A list of categories that filters the events of a direction: colour boxes for a Google source,
+ * which has colours only, else a text field of comma-separated names. The hidden `<name>Shown`
+ * field tells the save that the page had the list, so that a page without it leaves the list alone.
+ */
+function CategoryListRow(props: {
+  id: string;
+  /** The text field, and the prefix of the hidden field. */
+  name: string;
+  /** The colour boxes. */
+  colorName: string;
+  sourceIsGoogle: boolean;
+  label: string;
+  hint: string;
+  placeholder: string;
+  stored: readonly string[];
+  fields: Fields;
+  error?: string;
+}) {
+  const { id, name, colorName, sourceIsGoogle, stored, fields, error } = props;
+  const invalid = error !== undefined;
+  return (
+    <PropertyRow
+      label={props.label}
+      for={sourceIsGoogle ? undefined : id}
+      group={sourceIsGoogle ? id : undefined}
+      stacked={sourceIsGoogle}
+      fields={[sourceIsGoogle ? colorName : name]}
+      error={error}
+      hint={props.hint}
+    >
+      <input type="hidden" name={`${name}Shown`} value="1" />
+      {sourceIsGoogle ? (
+        <ColorChecks
+          name={colorName}
+          id={id}
+          hint
+          invalid={invalid}
+          chosen={fields.all(colorName, stored)}
+        />
+      ) : (
+        <input
+          class="input"
+          id={id}
+          type="text"
+          name={name}
+          autocomplete="off"
+          maxlength={2000}
+          placeholder={props.placeholder}
+          {...describedBy(id, { hint: true, invalid })}
+          value={fields.text(name, stored.join(", "))}
+        />
+      )}
+    </PropertyRow>
+  );
+}
+
+/**
  * The categories that the copies carry from their events. Between two calendars of one provider
  * the list holds the source values, as the filter does: names for Outlook, ticked colours for
  * Google. Between providers each row pairs a source value with a target value: a name and a
@@ -1127,6 +1198,7 @@ function DirectionPanel(
 
   // Filters and look of the copies.
   const onlyNames = options?.onlyCategories ?? [];
+  const skipNames = options?.ruleSkipCategories ?? [];
   const sourceIsGoogle = from.provider === "google";
   const targetIsGoogle = to.provider === "google";
   const blockColor = fields.text("blockColor", options?.blockColor ?? "");
@@ -1199,6 +1271,7 @@ function DirectionPanel(
         workHours: options !== null && hasWorkingHours(options),
         hoursShown: hours !== null,
         onlyCategories: onlyNames,
+        ruleSkipCategories: skipNames,
         sourceIsGoogle,
         targetIsGoogle,
         blockColor: options?.blockColor ?? "",
@@ -1447,43 +1520,34 @@ function DirectionPanel(
               <span class="mx-none">{text.hours.missing(to.name)}</span>
             )}
           </PropertyRow>
-          <PropertyRow
+          <CategoryListRow
+            id="mx-only"
+            name="onlyCategories"
+            colorName="onlyColor"
+            sourceIsGoogle={sourceIsGoogle}
             label={sourceIsGoogle ? text.only.colors : text.only.categories}
-            for={sourceIsGoogle ? undefined : "mx-only"}
-            group={sourceIsGoogle ? "mx-only" : undefined}
-            stacked={sourceIsGoogle}
-            fields={[sourceIsGoogle ? "onlyColor" : "onlyCategories"]}
-            error={errorAt("onlyCategories")}
             hint={
               sourceIsGoogle ? text.only.colorsHint(from.name) : text.only.categoriesHint(from.name)
             }
-          >
-            <input type="hidden" name="onlyCategoriesShown" value="1" />
-            {sourceIsGoogle ? (
-              <ColorChecks
-                name="onlyColor"
-                id="mx-only"
-                hint
-                invalid={errorAt("onlyCategories") !== undefined}
-                chosen={fields.all("onlyColor", onlyNames)}
-              />
-            ) : (
-              <input
-                class="input"
-                id="mx-only"
-                type="text"
-                name="onlyCategories"
-                autocomplete="off"
-                maxlength={2000}
-                placeholder={text.only.placeholder}
-                {...describedBy("mx-only", {
-                  hint: true,
-                  invalid: errorAt("onlyCategories") !== undefined,
-                })}
-                value={fields.text("onlyCategories", onlyNames.join(", "))}
-              />
-            )}
-          </PropertyRow>
+            placeholder={text.only.placeholder}
+            stored={onlyNames}
+            fields={fields}
+            error={errorAt("onlyCategories")}
+          />
+          <CategoryListRow
+            id="mx-skip"
+            name="ruleSkipCategories"
+            colorName="skipColor"
+            sourceIsGoogle={sourceIsGoogle}
+            label={sourceIsGoogle ? text.skip.colors : text.skip.categories}
+            hint={
+              sourceIsGoogle ? text.skip.colorsHint(from.name) : text.skip.categoriesHint(from.name)
+            }
+            placeholder={text.skip.placeholder}
+            stored={skipNames}
+            fields={fields}
+            error={errorAt("ruleSkipCategories")}
+          />
         </Section>
 
         <Section title={text.copies.title}>

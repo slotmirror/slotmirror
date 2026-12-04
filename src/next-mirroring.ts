@@ -29,6 +29,7 @@ import {
   onlyCategoriesField,
   passPairsFromForm,
   ruleDetailsError,
+  ruleSkipCategoriesField,
   settingsFrom,
 } from "./form";
 import { hasWorkingHours } from "./sync/working-hours";
@@ -41,7 +42,12 @@ import { directionVersion, isStale, settingsVersion } from "./versions";
  */
 
 /** A form field that a refusal is about, so that the panel can show the reason at the field. */
-export type MirroringField = "blockColor" | "onlyCategories" | "passCategories" | "who";
+export type MirroringField =
+  | "blockColor"
+  | "onlyCategories"
+  | "ruleSkipCategories"
+  | "passCategories"
+  | "who";
 
 /**
  * The end of a save. A refusal names its reason in the user's words, and the field if one field
@@ -76,6 +82,7 @@ function detailsRefusal(
     return refuse(text.colorInvalid, "blockColor");
   }
   if (problem.kind === "onlyCategories") return refuse(text.onlyGoogle, "onlyCategories");
+  if (problem.kind === "ruleSkipCategories") return refuse(text.onlyGoogle, "ruleSkipCategories");
   if (problem.kind === "passCategories") {
     // The side that does not fit: a Google colour comes from a list, a name is typed.
     const side = problem.reason === "from" ? source : problem.reason === "to" ? target : undefined;
@@ -175,6 +182,11 @@ export async function saveMirroring(
       const stored = options?.onlyCategories ?? [];
       if (names.join("\n") !== stored.join("\n")) details.onlyCategories = names;
     }
+    if (form.has("ruleSkipCategoriesShown")) {
+      const names = categoryNames(ruleSkipCategoriesField(form));
+      const stored = options?.ruleSkipCategories ?? [];
+      if (names.join("\n") !== stored.join("\n")) details.ruleSkipCategories = names;
+    }
     if (form.has("passCategoriesShown") && source) {
       const stored = options?.passCategories ?? [];
       const pairs = passCategoriesOf(form, source, target, direction, stored);
@@ -195,6 +207,9 @@ export async function saveMirroring(
     ...(details.onlyCategories === undefined
       ? {}
       : { onlyCategories: [{ from, to, names: details.onlyCategories }] }),
+    ...(details.ruleSkipCategories === undefined
+      ? {}
+      : { ruleSkipCategories: [{ from, to, names: details.ruleSkipCategories }] }),
     ...(details.passCategories === undefined
       ? {}
       : { passCategories: [{ from, to, pairs: details.passCategories }] }),

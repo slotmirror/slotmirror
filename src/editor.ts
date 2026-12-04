@@ -1094,6 +1094,14 @@ export async function setDefaultBlockTitle(env: Env, userId: string, title: stri
     .run();
 }
 
+/** The block title of the user's settings for all rules, which every new rule takes. */
+export async function settingsBlockTitle(env: Env, userId: string): Promise<string> {
+  const row = await env.DB.prepare("SELECT sync_settings AS json FROM users WHERE id = ?")
+    .bind(userId)
+    .first<{ json: string }>();
+  return parseSettings(row?.json ?? "{}").blockTitle;
+}
+
 /** Longest Outlook category name for blocks. */
 export const MAX_CATEGORY_LENGTH = 100;
 
@@ -1365,6 +1373,8 @@ export function sourceBuffer(
  * - `workHours`: per direction, true copies the target account's working hours into the rules,
  *   false clears them.
  * - `onlyCategories`: per direction, the opt-in list of its rules. An empty list is no filter.
+ * - `ruleSkipCategories`: per direction, the categories its rules skip in addition to those that
+ *   the settings skip for all rules. An empty list skips none.
  * - `passCategories`: per direction, the categories that its blocks carry from the source event.
  *   An empty list carries none.
  * - `copyPrivateTitles`: per direction, whether its blocks carry the title of an event that the
@@ -1375,6 +1385,7 @@ export interface RuleDetails {
   colors?: { from: string; to: string; value: string }[];
   workHours?: { from: string; to: string; on: boolean }[];
   onlyCategories?: { from: string; to: string; names: string[] }[];
+  ruleSkipCategories?: { from: string; to: string; names: string[] }[];
   passCategories?: { from: string; to: string; pairs: PassPair[] }[];
   copyPrivateTitles?: { from: string; to: string; on: boolean }[];
   sources?: { from: string; options: Partial<SourceOptions> }[];
@@ -1387,12 +1398,41 @@ export type RuleDetailsProblem =
   | { kind: "noWorkHours"; account: string }
   /** A Google source has colours only, so a name would stop every event of the direction. */
   | { kind: "onlyCategories" }
+  /** The same for a list of skipped categories. */
+  | { kind: "ruleSkipCategories" }
   | { kind: "passCategories"; reason: PassProblem }
   /** The direction is not the user's, or no longer exists. */
   | {
       kind: "direction";
-      field: "color" | "workHours" | "onlyCategories" | "passCategories" | "copyPrivateTitles";
+      field:
+        | "color"
+        | "workHours"
+        | "onlyCategories"
+        | "ruleSkipCategories"
+        | "passCategories"
+        | "copyPrivateTitles";
     };
+
+/**
+ * Why a category list cannot be stored for a direction: the direction is not in the state, or the
+ * source is a Google account, which has colours only, and the list holds a name. Null if it fits.
+ */
+function categoryListProblem(
+  state: EditorState,
+  from: string,
+  to: string,
+  names: readonly string[],
+): "direction" | "names" | null {
+  const source = state.accounts.find((account) => account.id === from);
+  const known = state.directions.some((d) => d.from === from && d.to === to);
+  if (!source || !known) return "direction";
+  return categoriesFitSource(source.provider, names) ? null : "names";
+}
+
+/** True if events of a `provider` source can carry every name: Google events have colours only. */
+export function categoriesFitSource(provider: Provider, names: readonly string[]): boolean {
+  return provider !== "google" || names.every((name) => GOOGLE_COLOR_CATEGORY.test(name));
+}
 
 /**
  * Check rule details against a state before anything is written, so that an invalid detail
@@ -1421,12 +1461,11 @@ export function ruleDetailsProblem(
     const has = direction.options !== null && hasWorkingHours(direction.options);
     if (on && !target.workHours && !has) return { kind: "noWorkHours", account: target.name };
   }
-  for (const { from, to, names } of details.onlyCategories ?? []) {
-    const source = state.accounts.find((account) => account.id === from);
-    const known = state.directions.some((d) => d.from === from && d.to === to);
-    if (!source || !known) return { kind: "direction", field: "onlyCategories" };
-    if (source.provider === "google" && !names.every((name) => GOOGLE_COLOR_CATEGORY.test(name))) {
-      return { kind: "onlyCategories" };
+  for (const field of ["onlyCategories", "ruleSkipCategories"] as const) {
+    for (const { from, to, names } of details[field] ?? []) {
+      const problem = categoryListProblem(state, from, to, names);
+      if (problem === "direction") return { kind: "direction", field };
+      if (problem === "names") return { kind: field };
     }
   }
   for (const { from, to, pairs } of details.passCategories ?? []) {
@@ -1524,6 +1563,10 @@ export async function setRuleDetails(
   for (const { from, to, names } of details.onlyCategories ?? []) {
     const direction = state.directions.find((d) => d.from === from && d.to === to);
     if (direction) forDirection(direction, { onlyCategories: names });
+  }
+  for (const { from, to, names } of details.ruleSkipCategories ?? []) {
+    const direction = state.directions.find((d) => d.from === from && d.to === to);
+    if (direction) forDirection(direction, { ruleSkipCategories: names });
   }
   for (const { from, to, pairs } of details.passCategories ?? []) {
     const source = state.accounts.find((account) => account.id === from);
@@ -1674,6 +1717,9 @@ function detailChanges(old: RuleOptions, options: RuleOptions): Record<string, s
   if (options.onlyCategories.join("\u0000") !== old.onlyCategories.join("\u0000")) {
     detail.onlyCategories = String(options.onlyCategories.length);
   }
+  if (options.ruleSkipCategories.join("\u0000") !== old.ruleSkipCategories.join("\u0000")) {
+    detail.ruleSkipCategories = String(options.ruleSkipCategories.length);
+  }
   // Carried categories are the user's own words too; the log keeps the count.
   if (JSON.stringify(options.passCategories) !== JSON.stringify(old.passCategories)) {
     detail.passCategories = String(options.passCategories.length);
@@ -1696,13 +1742,14 @@ function detailChanges(old: RuleOptions, options: RuleOptions): Record<string, s
 
 /**
  * The details of one direction that a save sends with its level (see `setDirections`): the colour
- * of the copies, working hours on or off, the list of categories, the carried categories, the
- * titles of private events. A missing field stays as it is.
+ * of the copies, working hours on or off, the list of categories, the skipped categories, the
+ * carried categories, the titles of private events. A missing field stays as it is.
  */
 export interface DirectionDetails {
   blockColor?: string;
   workHours?: boolean;
   onlyCategories?: string[];
+  ruleSkipCategories?: string[];
   passCategories?: PassPair[];
   copyPrivateTitles?: boolean;
 }
@@ -1727,6 +1774,9 @@ function directionPatch(
   if (details.workHours === false) Object.assign(patch, NO_WORKING_HOURS);
   else if (details.workHours === true && target.workHours) Object.assign(patch, target.workHours);
   if (details.onlyCategories !== undefined) patch.onlyCategories = details.onlyCategories;
+  if (details.ruleSkipCategories !== undefined) {
+    patch.ruleSkipCategories = details.ruleSkipCategories;
+  }
   if (details.passCategories !== undefined) {
     const checked = passCategoriesFor(
       source.provider,
@@ -2480,13 +2530,14 @@ export async function resetDirection(
     const markPrivate = choice === "busy" ? state.settings.markPrivate : undefined;
     await setDirections(env, user, [{ from: fromId, to: toId, choice, markPrivate }], syncs);
     await setBlockColor(env, user, fromId, toId, "", syncs);
-    // Last, so that a rule that goes away never runs without its list. The carried categories go
-    // too: they are an opt-in of the exception, not of the group.
+    // Last, so that a rule that goes away never runs without its list. The skipped and the carried
+    // categories go too: they belong to the exception, not to the group.
     await setRuleDetails(
       env,
       user,
       {
         onlyCategories: [{ from: fromId, to: toId, names: [] }],
+        ruleSkipCategories: [{ from: fromId, to: toId, names: [] }],
         passCategories: [{ from: fromId, to: toId, pairs: [] }],
       },
       syncs,

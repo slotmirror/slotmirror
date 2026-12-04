@@ -68,6 +68,15 @@ const ruleOptionsFields = z.object({
     [],
   ),
   /**
+   * Skip events with any of these categories too, in the form of `skipCategories`. This list
+   * belongs to the rule alone: the editor sets it per direction, and a save of the settings for
+   * all rules never writes it, while it replaces `skipCategories` in every rule.
+   */
+  ruleSkipCategories: z._default(
+    z.array(z.string().check(z.maxLength(100))).check(z.maxLength(50)),
+    [],
+  ),
+  /**
    * Mirror only events with at least one of these categories, in the form of `skipCategories`. An
    * event in both lists stays out. Empty: no such filter, so an event without a category stays in.
    * The editor sets this list per direction, not for all rules of a user: Outlook events have

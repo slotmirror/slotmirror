@@ -14,6 +14,9 @@ export const mirroringEn = {
   tags: {
     categories: (count: number) => (count === 1 ? "1 category" : `${count} categories`),
     colors: (count: number) => (count === 1 ? "1 colour" : `${count} colours`),
+    skippedCategories: (count: number) =>
+      count === 1 ? "Skips 1 category" : `Skips ${count} categories`,
+    skippedColors: (count: number) => (count === 1 ? "Skips 1 colour" : `Skips ${count} colours`),
     hours: "Working hours",
     color: (name: string) => `Colour ${name}`,
     category: (name: string) => `Category ${name}`,
@@ -154,6 +157,15 @@ export const mirroringEn = {
       `Leave empty to copy every event of ${source}. Separate names with commas.`,
     colorsHint: (source: string) => `Leave empty to copy every event of ${source}.`,
     placeholder: "e.g. Work, Customer",
+  },
+  /** The categories that one mirroring skips, on top of those skipped for all mirrorings. */
+  skip: {
+    categories: "Skip these categories",
+    colors: "Skip these colours",
+    categoriesHint: (source: string) =>
+      `Events of ${source} with one of them are not copied here. Separate names with commas.`,
+    colorsHint: (source: string) => `Events of ${source} in one of them are not copied here.`,
+    placeholder: "e.g. Work Blocker",
   },
   copies: {
     title: "Look of the copies",
@@ -376,6 +388,9 @@ export const mirroringDe: MirroringMessages = {
   tags: {
     categories: (count) => (count === 1 ? "1 Kategorie" : `${count} Kategorien`),
     colors: (count) => (count === 1 ? "1 Farbe" : `${count} Farben`),
+    skippedCategories: (count) =>
+      count === 1 ? "Lässt 1 Kategorie aus" : `Lässt ${count} Kategorien aus`,
+    skippedColors: (count) => (count === 1 ? "Lässt 1 Farbe aus" : `Lässt ${count} Farben aus`),
     hours: "Arbeitszeit",
     color: (name) => `Farbe ${name}`,
     category: (name) => `Kategorie ${name}`,
@@ -489,6 +504,14 @@ export const mirroringDe: MirroringMessages = {
       `Leer lassen, um jeden Termin von ${source} zu kopieren. Namen mit Komma trennen.`,
     colorsHint: (source) => `Leer lassen, um jeden Termin von ${source} zu kopieren.`,
     placeholder: "z. B. Arbeit, Kunde",
+  },
+  skip: {
+    categories: "Diese Kategorien auslassen",
+    colors: "Diese Farben auslassen",
+    categoriesHint: (source) =>
+      `Termine von ${source} mit einer davon werden hier nicht kopiert. Namen mit Komma trennen.`,
+    colorsHint: (source) => `Termine von ${source} in einer davon werden hier nicht kopiert.`,
+    placeholder: "z. B. Work Blocker",
   },
   copies: {
     title: "Darstellung der Kopien",

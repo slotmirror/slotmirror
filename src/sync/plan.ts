@@ -14,10 +14,13 @@ export function isIncluded(event: SourceEvent, options: RuleOptions): boolean {
   return included(event, options, skippedCategories(options), requiredCategories(options));
 }
 
-/** The skipped categories of a rule, trimmed and in lower case; null if it skips none. */
+/**
+ * The skipped categories of a rule, those of all rules and its own, trimmed and in lower case;
+ * null if it skips none.
+ */
 function skippedCategories(options: RuleOptions): ReadonlySet<string> | null {
-  if (options.skipCategories.length === 0) return null;
-  return new Set(options.skipCategories.map(categoryKey));
+  const names = [...options.skipCategories, ...options.ruleSkipCategories];
+  return names.length === 0 ? null : new Set(names.map(categoryKey));
 }
 
 /**

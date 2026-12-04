@@ -568,6 +568,7 @@ describe("the switch for titles of private events in the mirroring panel", () =>
       workHours: false,
       hoursShown: false,
       onlyCategories: [],
+      ruleSkipCategories: [],
       sourceIsGoogle: true,
       targetIsGoogle: false,
       blockColor: "",

@@ -391,6 +391,44 @@ describe("category filter", () => {
   });
 });
 
+describe("skipped categories of one rule", () => {
+  const event = (categories: string[]): SourceEvent => ({
+    occurrenceKey: "event:x",
+    start: "2026-10-26T10:00:00.000Z",
+    end: "2026-10-26T11:00:00.000Z",
+    allDay: false,
+    showAs: "busy",
+    isPrivate: false,
+    declined: false,
+    categories,
+    subject: "x",
+    location: "",
+    body: "",
+    isMirror: false,
+  });
+
+  it("skips events with a listed Outlook category or Google colour, ignoring case", () => {
+    const opts = options({ ruleSkipCategories: [" work blocker ", "color:8"] });
+    expect(isIncluded(event(["Work Blocker"]), opts)).toBe(false);
+    expect(isIncluded(event(["color:8"]), opts)).toBe(false);
+    expect(isIncluded(event(["Kunde"]), opts)).toBe(true);
+    expect(isIncluded(event([]), opts)).toBe(true);
+  });
+
+  it("skips the categories of the rule and those of all rules together", () => {
+    const opts = options({ skipCategories: ["Privat"], ruleSkipCategories: ["Arbeitsblock"] });
+    expect(isIncluded(event(["Privat"]), opts)).toBe(false);
+    expect(isIncluded(event(["Arbeitsblock"]), opts)).toBe(false);
+    expect(isIncluded(event(["Kunde"]), opts)).toBe(true);
+  });
+
+  it("wins over the opt-in list", () => {
+    const opts = options({ onlyCategories: ["Kunde"], ruleSkipCategories: ["Work Blocker"] });
+    expect(isIncluded(event(["Kunde", "Work Blocker"]), opts)).toBe(false);
+    expect(isIncluded(event(["Kunde"]), opts)).toBe(true);
+  });
+});
+
 describe("opt-in category filter", () => {
   function event(categories: string[], overrides: Partial<SourceEvent> = {}): SourceEvent {
     return {

@@ -8,6 +8,7 @@ import { parseRuleOptions, ruleOptionsSchema, type RuleOptions } from "../config
 import { detailLevelFor } from "../detail-policy";
 import { i18nFromContext, type Messages } from "../i18n";
 import {
+  categoriesFitSource,
   deleteRuleWithBlocks,
   EditorConflict,
   fromAccountDetail,
@@ -25,6 +26,7 @@ import {
   setGroupMemberships,
   setRuleDetails,
   setSettings,
+  settingsBlockTitle,
   setSourceCalendar,
   withoutSources,
   type BlockBuffer,
@@ -39,6 +41,7 @@ import {
   passPairsFromForm,
   passPairsFromJson,
   ruleDetailsError,
+  ruleSkipCategoriesField,
   settingsFrom,
 } from "../form";
 import { currentUser } from "./current-user";
@@ -124,7 +127,10 @@ rules.post("/", async (c) => {
   const calendars = new Map(
     (await userCalendars(c.env.DB, user.id)).map((calendar) => [calendar.id, calendar]),
   );
+  const sourceCalendar = typeof source === "string" ? calendars.get(source) : undefined;
+  const ruleSkipCategories = categoryNames(ruleSkipCategoriesField(form));
   const parsed = ruleOptionsSchema.safeParse({
+    ruleSkipCategories,
     detailLevel: form.get("detailLevel") ?? undefined,
     daysAhead: Number(form.get("daysAhead") ?? 60),
     markPrivate: form.has("markPrivate"),
@@ -138,23 +144,28 @@ rules.post("/", async (c) => {
     typeof source === "string" &&
     typeof target === "string" &&
     source !== target &&
-    calendars.has(source) &&
+    sourceCalendar !== undefined &&
     calendars.get(target)?.canEdit === true;
   if (!valid) return c.text(t.rules.invalid, 400);
+  if (!categoriesFitSource(sourceCalendar.accountProvider, ruleSkipCategories)) {
+    return c.text(ruleDetailsError(t, { kind: "ruleSkipCategories" }), 400);
+  }
 
   const ruleId = crypto.randomUUID();
-  const fromAccount = calendars.get(source)?.accountId ?? "";
+  const fromAccount = sourceCalendar.accountId;
   const toAccount = calendars.get(target)?.accountId ?? "";
   // The level the sync copies at, with the org caps, so the log never names a wider one.
   const { detailLevel } = await cappedOptions(c.env, user.id, parsed.data, fromAccount, toAccount);
-  // Store the default title of the user's language before the first rule exists.
+  // Store the default title of the user's language before the first rule exists. The rule takes
+  // the title of the settings for all rules, as a rule of the editor does.
   await setDefaultBlockTitle(c.env, user.id, t.editor.defaultBlockTitle);
+  const options = { ...parsed.data, blockTitle: await settingsBlockTitle(c.env, user.id) };
   await c.env.DB.prepare(
     // New rules start paused, so that nothing is written before the user checked the preview.
     `INSERT INTO rules (id, user_id, source_calendar_id, target_calendar_id, options, enabled)
      VALUES (?, ?, ?, ?, ?, 0)`,
   )
-    .bind(ruleId, user.id, source, target, JSON.stringify(parsed.data))
+    .bind(ruleId, user.id, source, target, JSON.stringify(options))
     .run();
   await recordAudit(c.env.DB, {
     orgId: user.orgId,
@@ -399,8 +410,9 @@ function isEditorField(name: string | undefined): boolean {
 
 // The details of one direction from the form without the editor script: the block colour and,
 // with "workHoursShown", the working-hours checkbox. "onlyCategoriesShown" marks a page with the
-// opt-in list, so that a page from before the option leaves the list alone, and
-// "passCategoriesShown" does the same for the carried categories (see `passPairsFromForm`).
+// opt-in list, so that a page from before the option leaves the list alone.
+// "ruleSkipCategoriesShown" does the same for the skipped categories, and "passCategoriesShown"
+// for the carried categories (see `passPairsFromForm`).
 rules.post("/direction/details", async (c) => {
   const user = currentUser(c);
   const { t } = i18nFromContext(c);
@@ -416,6 +428,9 @@ rules.post("/direction/details", async (c) => {
     workHours: form.has("workHoursShown") ? [{ from, to, on: form.get("workHours") === "1" }] : [],
     onlyCategories: form.has("onlyCategoriesShown")
       ? [{ from, to, names: categoryNames(onlyCategoriesField(form)) }]
+      : [],
+    ruleSkipCategories: form.has("ruleSkipCategoriesShown")
+      ? [{ from, to, names: categoryNames(ruleSkipCategoriesField(form)) }]
       : [],
     passCategories:
       form.has("passCategoriesShown") && sourceProvider && targetProvider

@@ -801,6 +801,7 @@ describe("tools", () => {
     const options = JSON.stringify({
       blockTitle: "Doctor visit",
       skipCategories: ["Therapy"],
+      ruleSkipCategories: ["Workout"],
       onlyCategories: ["Clients"],
       blockColor: "Secret colour",
       bufferBefore: 15,
@@ -823,8 +824,17 @@ describe("tools", () => {
       filters: { categories: true, workingHours: true },
     });
     expect(JSON.stringify(data)).not.toMatch(
-      /Doctor|Therapy|Clients|Secret colour|Vienna|remote-secret/,
+      /Doctor|Therapy|Workout|Clients|Secret colour|Vienna|remote-secret/,
     );
+  });
+
+  it("names a skip list of the rule alone as a category filter", async () => {
+    const { token, userId } = await tokenFor("owner@example.com");
+    const ruleId = await seedRule(userId, "rskip", '{"ruleSkipCategories":["Work Blocker"]}');
+    const data = await call(token, "list_rules");
+    const rule = (data.rules as Record<string, unknown>[]).find((row) => row.id === ruleId);
+    expect(rule?.filters).toEqual({ categories: true, workingHours: false });
+    expect(JSON.stringify(data)).not.toContain("Work Blocker");
   });
 
   it("reports the level a cap lowers the rule to, not the stored one", async () => {

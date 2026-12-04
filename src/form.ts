@@ -43,8 +43,18 @@ export function workHoursFrom(form: FormData, switchSent: boolean): AccountWorkH
 
 /** The names and the checked colours of the opt-in list, as one comma list. */
 export function onlyCategoriesField(form: FormData): string {
-  const colors = form.getAll("onlyColor").filter((value) => typeof value === "string");
-  return [formText(form, "onlyCategories"), ...colors].join(",");
+  return categoryListField(form, "onlyCategories", "onlyColor");
+}
+
+/** The names and the checked colours of the skipped categories of a direction, as one comma list. */
+export function ruleSkipCategoriesField(form: FormData): string {
+  return categoryListField(form, "ruleSkipCategories", "skipColor");
+}
+
+/** The typed names of field `names` and the checked boxes of field `colors`, as one comma list. */
+function categoryListField(form: FormData, names: string, colors: string): string {
+  const checked = form.getAll(colors).filter((value) => typeof value === "string");
+  return [formText(form, names), ...checked].join(",");
 }
 
 /** A comma list as a rule's list of categories: no blanks, no repeats, within the schema's limits. */
@@ -134,6 +144,7 @@ export function ruleDetailsError(t: Messages, problem: RuleDetailsProblem): stri
     case "noWorkHours":
       return t.editor.workHoursMissing(problem.account);
     case "onlyCategories":
+    case "ruleSkipCategories":
       return t.editor.onlyCategoriesGoogle;
     case "passCategories":
       return {
@@ -145,7 +156,9 @@ export function ruleDetailsError(t: Messages, problem: RuleDetailsProblem): stri
         calendar: t.editor.passCategoriesCalendar,
       }[problem.reason];
     case "direction":
-      if (problem.field === "onlyCategories") return t.editor.onlyCategoriesDirection;
+      if (problem.field === "onlyCategories" || problem.field === "ruleSkipCategories") {
+        return t.editor.onlyCategoriesDirection;
+      }
       if (problem.field === "passCategories") return t.editor.passCategoriesDirection;
       if (problem.field === "copyPrivateTitles") return t.editor.privateTitlesDirection;
       return problem.field === "color" ? t.editor.blockColorInvalid : t.editor.workHoursDirection;
