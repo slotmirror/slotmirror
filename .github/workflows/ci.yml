@@ -308,7 +308,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 15
     env:
-      AGENT_BROWSER_VERSION: 0.43.0
+      AGENT_BROWSER_VERSION: 0.45.0
       BASE_URL: http://localhost:8822
       WRANGLER_SEND_METRICS: "false"
       # Headless Chrome on a runner has no mouse, so it matches `(hover: none)`, and the pages hide
