@@ -587,3 +587,12 @@ describe("the note under a cut changes list", () => {
     }
   });
 });
+
+describe("skipped categories of a mirroring", () => {
+  it("names how many categories a change skips, in both languages, without a name", () => {
+    const rows = [row("rule_updated", { ruleSkipCategories: "2" }, "r1", "2026-11-17T10:00:00Z")];
+    expect(describeChanges(rows, en, clock)).toBe(en.next.describe.changes.skipped(2));
+    expect(describeChanges(rows, de, clock)).toBe(de.next.describe.changes.skipped(2));
+    expect(en.next.describe.changes.skipped(0)).not.toBe(en.next.describe.changes.skipped(1));
+  });
+});

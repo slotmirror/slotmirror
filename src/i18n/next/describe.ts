@@ -81,6 +81,12 @@ export const describeEn = {
     colour: "Colour of the copies changed",
     categories: (count: number) =>
       count === 0 ? "All categories" : count === 1 ? "Only 1 category" : `Only ${count} categories`,
+    skipped: (count: number) =>
+      count === 0
+        ? "No category skipped"
+        : count === 1
+          ? "Skips 1 category"
+          : `Skips ${count} categories`,
     buffer: (before: string, after: string) => `Buffer ${before} min before, ${after} min after`,
     privateTitles: (on: boolean): string =>
       on ? "Titles of private events copied" : "Titles of private events no longer copied",
@@ -272,6 +278,12 @@ export const describeDe: DescribeMessages = {
     colour: "Farbe der Kopien geändert",
     categories: (count) =>
       count === 0 ? "Alle Kategorien" : count === 1 ? "Nur 1 Kategorie" : `Nur ${count} Kategorien`,
+    skipped: (count) =>
+      count === 0
+        ? "Keine Kategorie ausgelassen"
+        : count === 1
+          ? "Lässt 1 Kategorie aus"
+          : `Lässt ${count} Kategorien aus`,
     buffer: (before, after) => `Puffer ${before} Min. davor, ${after} Min. danach`,
     privateTitles: (on) =>
       on ? "Titel privater Termine kopiert" : "Titel privater Termine nicht mehr kopiert",

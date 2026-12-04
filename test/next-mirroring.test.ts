@@ -236,6 +236,70 @@ describe("saving a mirroring", () => {
     });
   });
 
+  it("stores the skipped categories of the mirroring and shows them in its panel", async () => {
+    const { user, cookie, w, o } = await setup("nmskip");
+    await setDirection(env, user, w, o, "busy");
+    const markPrivate = (await ruleOptions(w, o))?.markPrivate ? "private" : "open";
+    const response = await postForm(
+      levelForm(w, o, {
+        copy: "busy",
+        who: markPrivate,
+        ruleSkipCategoriesShown: "1",
+        ruleSkipCategories: "Work Blocker, Arbeitsblock",
+      }),
+      cookie,
+    );
+    expect(response.status).toBe(303);
+    expect(await ruleOptions(w, o)).toMatchObject({
+      ruleSkipCategories: ["Work Blocker", "Arbeitsblock"],
+      skipCategories: [],
+    });
+    const html = await (await get(`/mirroring?d=${w}~${o}`, cookie)).text();
+    expect(html).toContain(en.next.mirroring.skip.categories);
+    expect(html).toMatch(/name="ruleSkipCategories"[^>]*value="Work Blocker, Arbeitsblock"/);
+  });
+
+  it("offers colour boxes to skip for a Google source and stores the chosen colour", async () => {
+    const { user, cookie, w, g } = await setup("nmskipcolor");
+    await setDirection(env, user, g, w, "busy");
+    const html = await (await get(`/mirroring?d=${g}~${w}`, cookie)).text();
+    expect(html).toContain(en.next.mirroring.skip.colors);
+    expect(html).toContain('name="skipColor"');
+    const markPrivate = (await ruleOptions(g, w))?.markPrivate ? "private" : "open";
+    const body = new URLSearchParams(
+      levelForm(g, w, { copy: "busy", who: markPrivate, ruleSkipCategoriesShown: "1" }),
+    );
+    body.append("skipColor", "color:8");
+    const response = await exports.default.fetch(`${BASE}/mirroring`, {
+      method: "POST",
+      redirect: "manual",
+      headers: { cookie, "content-type": "application/x-www-form-urlencoded" },
+      body,
+    });
+    expect(response.status).toBe(303);
+    expect(await ruleOptions(g, w)).toMatchObject({ ruleSkipCategories: ["color:8"] });
+  });
+
+  it("refuses a skipped name for a Google source at its field", async () => {
+    const { user, cookie, w, g } = await setup("nmskipgoogle");
+    await setDirection(env, user, g, w, "busy");
+    const markPrivate = (await ruleOptions(g, w))?.markPrivate ? "private" : "open";
+    const response = await postForm(
+      levelForm(g, w, {
+        copy: "busy",
+        who: markPrivate,
+        ruleSkipCategoriesShown: "1",
+        ruleSkipCategories: "Work Blocker",
+      }),
+      cookie,
+    );
+    expect(response.status).toBe(400);
+    expect(decode(await response.text())).toContain(
+      `<p class="prop-error" id="mx-skip-error">${en.next.mirroring.fieldErrors.onlyGoogle}</p>`,
+    );
+    expect(await ruleOptions(g, w)).toMatchObject({ ruleSkipCategories: [] });
+  });
+
   it("refuses an invalid detail with the reason in the panel, keeps the input, saves nothing", async () => {
     const { cookie, w, o } = await setup("nmerror");
     const response = await postForm(

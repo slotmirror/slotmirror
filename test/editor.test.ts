@@ -643,6 +643,159 @@ describe("opt-in categories", () => {
   });
 });
 
+describe("skipped categories of a direction", () => {
+  async function skipListOf(calendar: string) {
+    const row = await env.DB.prepare("SELECT options FROM rules WHERE source_calendar_id = ?")
+      .bind(calendar)
+      .first<{ options: string }>();
+    const options = JSON.parse(row?.options ?? "{}") as {
+      ruleSkipCategories?: string[];
+      skipCategories?: string[];
+    };
+    return { own: options.ruleSkipCategories, all: options.skipCategories };
+  }
+
+  function saveDetails(cookie: string, body: URLSearchParams) {
+    return exports.default.fetch(`${BASE}/rules/direction/details`, {
+      method: "POST",
+      redirect: "manual",
+      headers: { cookie, "content-type": "application/x-www-form-urlencoded" },
+      body,
+    });
+  }
+
+  const SAVED = {
+    skipAllDay: false,
+    skipTentative: false,
+    markPrivate: true,
+    blockTitle: "Busy",
+    skipCategories: [],
+  };
+
+  it("stores names for one direction only, and reads them back in the state", async () => {
+    const { user, cookie, w, o, g } = await setup("rskipone");
+    await setDirection(env, user, w, g, "busy");
+    await setDirection(env, user, o, g, "busy");
+    const response = await saveDetails(
+      cookie,
+      new URLSearchParams({
+        from: w,
+        to: g,
+        ruleSkipCategoriesShown: "1",
+        ruleSkipCategories: "Work Blocker, Arbeitsblock,, Work Blocker",
+      }),
+    );
+    expect(response.status).toBe(302);
+    expect((await skipListOf(`${w}-cal`)).own).toEqual(["Work Blocker", "Arbeitsblock"]);
+    expect((await skipListOf(`${o}-cal`)).own).toEqual([]);
+    const state = await loadEditorState(env, user.id);
+    const direction = state.directions.find((d) => d.from === w && d.to === g);
+    expect(direction?.options?.ruleSkipCategories).toEqual(["Work Blocker", "Arbeitsblock"]);
+  });
+
+  it("stores colours of a Google source", async () => {
+    const { user, cookie, w, g } = await setup("rskipcolor");
+    await setDirection(env, user, g, w, "busy");
+    const body = new URLSearchParams({ from: g, to: w, ruleSkipCategoriesShown: "1" });
+    body.append("skipColor", "color:8");
+    await saveDetails(cookie, body);
+    expect((await skipListOf(`${g}-cal`)).own).toEqual(["color:8"]);
+  });
+
+  it("refuses names for a Google source and stores nothing", async () => {
+    const { user, cookie, w, g } = await setup("rskiprefused");
+    await setDirection(env, user, g, w, "busy");
+    const response = await saveDetails(
+      cookie,
+      new URLSearchParams({
+        from: g,
+        to: w,
+        ruleSkipCategoriesShown: "1",
+        ruleSkipCategories: "Work Blocker",
+      }),
+    );
+    expect(response.status).toBe(400);
+    expect(await response.text()).toContain("Google events have colours");
+    expect((await skipListOf(`${g}-cal`)).own).toEqual([]);
+  });
+
+  it("stays through a save of the settings for all mirrorings", async () => {
+    const { user, cookie, w, g } = await setup("rskipsettings");
+    await setDirection(env, user, w, g, "busy");
+    await saveDetails(
+      cookie,
+      new URLSearchParams({
+        from: w,
+        to: g,
+        ruleSkipCategoriesShown: "1",
+        ruleSkipCategories: "Work Blocker",
+      }),
+    );
+    await setSettings(env, user, { ...SAVED, skipCategories: ["Privat"] });
+    expect(await skipListOf(`${w}-cal`)).toEqual({ own: ["Work Blocker"], all: ["Privat"] });
+    await setSettings(env, user, SAVED);
+    expect(await skipListOf(`${w}-cal`)).toEqual({ own: ["Work Blocker"], all: [] });
+    expect(Object.keys((await loadEditorState(env, user.id)).settings)).not.toContain(
+      "ruleSkipCategories",
+    );
+  });
+
+  it("keeps the list if a page without the field saves its details", async () => {
+    const { user, cookie, w, g } = await setup("rskipstale");
+    await setDirection(env, user, w, g, "busy");
+    await saveDetails(
+      cookie,
+      new URLSearchParams({
+        from: w,
+        to: g,
+        ruleSkipCategoriesShown: "1",
+        ruleSkipCategories: "X",
+      }),
+    );
+    await saveDetails(cookie, new URLSearchParams({ from: w, to: g, blockColor: "3" }));
+    expect((await skipListOf(`${w}-cal`)).own).toEqual(["X"]);
+  });
+
+  it("goes away with a reset of the direction", async () => {
+    const { user, cookie, w, g } = await setup("rskipreset");
+    await setGroupMembership(env, user, w, true);
+    await setGroupMembership(env, user, g, true);
+    await setDirection(env, user, w, g, "title");
+    await saveDetails(
+      cookie,
+      new URLSearchParams({
+        from: w,
+        to: g,
+        ruleSkipCategoriesShown: "1",
+        ruleSkipCategories: "X",
+      }),
+    );
+    await resetDirection(env, user, w, g);
+    expect((await skipListOf(`${w}-cal`)).own).toEqual([]);
+  });
+
+  it("logs the number of names, never a name", async () => {
+    const { user, cookie, w, g } = await setup("rskipaudit");
+    await setDirection(env, user, w, g, "busy");
+    await saveDetails(
+      cookie,
+      new URLSearchParams({
+        from: w,
+        to: g,
+        ruleSkipCategoriesShown: "1",
+        ruleSkipCategories: "Geheimkunde, Arbeit",
+      }),
+    );
+    const row = await env.DB.prepare(
+      "SELECT detail FROM audit_events WHERE user_id = ? AND kind = 'rule_updated' ORDER BY id DESC",
+    )
+      .bind(user.id)
+      .first<{ detail: string }>();
+    expect(JSON.parse(row?.detail ?? "{}")).toEqual({ ruleSkipCategories: "2", fromAccount: w });
+    expect(row?.detail).not.toContain("Geheimkunde");
+  });
+});
+
 describe("carried categories", () => {
   type Pair = { from: string; to: string; tentative?: boolean };
 

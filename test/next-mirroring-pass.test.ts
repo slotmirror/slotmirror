@@ -588,6 +588,7 @@ describe("directionChanges for the carried categories", () => {
     workHours: false,
     hoursShown: false,
     onlyCategories: [],
+    ruleSkipCategories: [],
     blockColor: "",
     copyPrivateTitles: false,
   };

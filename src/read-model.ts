@@ -92,7 +92,10 @@ function ruleSettings(
       bufferBefore: options.bufferBefore,
       bufferAfter: options.bufferAfter,
       filters: {
-        categories: options.skipCategories.length > 0 || options.onlyCategories.length > 0,
+        categories:
+          options.skipCategories.length > 0 ||
+          options.ruleSkipCategories.length > 0 ||
+          options.onlyCategories.length > 0,
         workingHours: hasWorkingHours(options),
       },
     };

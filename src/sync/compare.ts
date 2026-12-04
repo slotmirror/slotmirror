@@ -218,6 +218,7 @@ export const OPTION_ROLES: Record<keyof RuleOptions, "filter" | "times" | "horiz
   skipTentative: "filter",
   skipDeclined: "filter",
   skipCategories: "filter",
+  ruleSkipCategories: "filter",
   onlyCategories: "filter",
   workDays: "filter",
   workStart: "filter",
@@ -326,7 +327,9 @@ function isWanted(event: SourceEvent, options: RuleOptions): boolean {
   if (options.skipDeclined && event.declined) return false;
   if (options.skipFree && event.showAs === "free") return false;
   if (options.skipTentative && event.showAs === "tentative") return false;
-  const skipped = options.skipCategories.map((name) => name.trim().toLowerCase());
+  const skipped = [...options.skipCategories, ...options.ruleSkipCategories].map((name) =>
+    name.trim().toLowerCase(),
+  );
   const categories = event.categories.map((name) => name.trim().toLowerCase());
   if (categories.some((name) => skipped.includes(name))) return false;
   const needed = options.onlyCategories.map((name) => name.trim().toLowerCase()).filter(Boolean);

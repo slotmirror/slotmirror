@@ -576,6 +576,12 @@ const OPTION_CASES: Record<string, () => Promise<OptionRole>> = {
       { skipCategories: [] },
       event("event:1", { categories: ["privat"] }),
     ),
+  ruleSkipCategories: () =>
+    filters(
+      { ruleSkipCategories: ["color:8"] },
+      { ruleSkipCategories: [] },
+      event("event:1", { categories: ["COLOR:8"] }),
+    ),
   onlyCategories: () =>
     filters(
       { onlyCategories: ["Kunde"] },

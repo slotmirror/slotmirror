@@ -39,6 +39,7 @@ import {
   passPairsFromForm,
   passPairsFromJson,
   ruleDetailsError,
+  ruleSkipCategoriesField,
   settingsFrom,
 } from "../form";
 import { currentUser } from "./current-user";
@@ -399,8 +400,9 @@ function isEditorField(name: string | undefined): boolean {
 
 // The details of one direction from the form without the editor script: the block colour and,
 // with "workHoursShown", the working-hours checkbox. "onlyCategoriesShown" marks a page with the
-// opt-in list, so that a page from before the option leaves the list alone, and
-// "passCategoriesShown" does the same for the carried categories (see `passPairsFromForm`).
+// opt-in list, so that a page from before the option leaves the list alone.
+// "ruleSkipCategoriesShown" does the same for the skipped categories, and "passCategoriesShown"
+// for the carried categories (see `passPairsFromForm`).
 rules.post("/direction/details", async (c) => {
   const user = currentUser(c);
   const { t } = i18nFromContext(c);
@@ -416,6 +418,9 @@ rules.post("/direction/details", async (c) => {
     workHours: form.has("workHoursShown") ? [{ from, to, on: form.get("workHours") === "1" }] : [],
     onlyCategories: form.has("onlyCategoriesShown")
       ? [{ from, to, names: categoryNames(onlyCategoriesField(form)) }]
+      : [],
+    ruleSkipCategories: form.has("ruleSkipCategoriesShown")
+      ? [{ from, to, names: categoryNames(ruleSkipCategoriesField(form)) }]
       : [],
     passCategories:
       form.has("passCategoriesShown") && sourceProvider && targetProvider

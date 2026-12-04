@@ -953,6 +953,9 @@ function detailWords(detail: LooseDetail, t: Messages): string[] {
   if (typeof detail.onlyCategories === "string") {
     words.push(text.categories(Number(detail.onlyCategories) || 0));
   }
+  if (typeof detail.ruleSkipCategories === "string") {
+    words.push(text.skipped(Number(detail.ruleSkipCategories) || 0));
+  }
   if (typeof detail.bufferBefore === "string" && typeof detail.bufferAfter === "string") {
     words.push(text.buffer(detail.bufferBefore, detail.bufferAfter));
   }
