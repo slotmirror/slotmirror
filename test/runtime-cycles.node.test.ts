@@ -172,3 +172,86 @@ describe("runtime-cycles script output", () => {
     expect(cycle.lines.at(-1)).toBe("new runtime import cycles: 1");
   });
 });
+
+describe("runtime-cycles script failures", () => {
+  const script = join(import.meta.dirname, "../scripts/runtime-cycles.mjs");
+  const goodReport = JSON.stringify(report("a>b", "b>a:type"));
+
+  /** Runs the script on a project root with the given report and baseline file texts. */
+  async function exec(reportText: string, baselineText: string | null) {
+    const root = mkdtempSync(join(tmpdir(), "runtime-cycles-"));
+    try {
+      mkdirSync(join(root, "src"));
+      writeFileSync(join(root, "report.json"), reportText);
+      if (baselineText !== null)
+        writeFileSync(join(root, ".runtime-cycles-baseline.json"), baselineText);
+      try {
+        const { stdout, stderr } = await execFileAsync(
+          process.execPath,
+          [script, "--root", root, join(root, "report.json")],
+          { encoding: "utf8" },
+        );
+        return { code: 0, stdout, stderr };
+      } catch (error) {
+        const { code, stdout, stderr } = error as { code: number; stdout: string; stderr: string };
+        return { code, stdout, stderr };
+      }
+    } finally {
+      rmSync(root, { recursive: true });
+    }
+  }
+
+  it("exits 2 on a report with an empty module list", async () => {
+    const result = await exec('{"modules": []}', "[]");
+    expect(result.code).toBe(2);
+    expect(result.stderr).toContain("the dependency report has no modules");
+    expect(result.stdout).not.toContain("no new runtime import cycles");
+  });
+
+  it("exits 2 on a report without a module list", async () => {
+    const result = await exec("{}", "[]");
+    expect(result.code).toBe(2);
+    expect(result.stderr).toContain("the dependency report has no modules");
+  });
+
+  it("exits 2 on a report that does not parse", async () => {
+    const result = await exec("{not json", "[]");
+    expect(result.code).toBe(2);
+    expect(result.stderr).toContain("the check could not run");
+  });
+
+  it("exits 2 when the baseline file is missing", async () => {
+    const result = await exec(goodReport, null);
+    expect(result.code).toBe(2);
+    expect(result.stderr).toContain("ENOENT");
+  });
+
+  it("exits 2 on a baseline that is null", async () => {
+    const result = await exec(goodReport, "null");
+    expect(result.code).toBe(2);
+    expect(result.stderr).toContain("the baseline must be an array of arrays");
+  });
+
+  it("exits 2 on a baseline that is an object", async () => {
+    const result = await exec(goodReport, "{}");
+    expect(result.code).toBe(2);
+    expect(result.stderr).toContain("the baseline must be an array of arrays");
+  });
+
+  it("exits 2 on a baseline with a component that is not an array of strings", async () => {
+    const result = await exec(goodReport, '[["a"], [1]]');
+    expect(result.code).toBe(2);
+    expect(result.stderr).toContain("the baseline must be an array of arrays");
+  });
+
+  it("exits 2 on a baseline that is not JSON", async () => {
+    const result = await exec(goodReport, "[[");
+    expect(result.code).toBe(2);
+    expect(result.stderr).toContain("the baseline is not valid JSON");
+  });
+
+  it("still exits 0 on a clean graph with an empty baseline", async () => {
+    const result = await exec(goodReport, "[]");
+    expect(result.code).toBe(0);
+  });
+});

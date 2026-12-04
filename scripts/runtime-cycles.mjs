@@ -7,14 +7,21 @@
  * JSON report instead of running it, and `--root <dir>` checks another project root. It also
  * fails on `export { type X } from "./m"`, see `typeOnlyReExports` in the lib. The last lines
  * name each finding kind: `new runtime import cycles: N` and
- * `type-only re-exports that load the module: N`.
+ * `type-only re-exports that load the module: N`. Exit 2 means the check could not run: an empty
+ * or missing module list, a report that does not parse, or a baseline that is missing or not an
+ * array of arrays.
  */
 import { execFile } from "node:child_process";
 import { readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
-import { runtimeComponents, typeOnlyReExports, unknownComponents } from "./runtime-cycles-lib.mjs";
+import {
+  parseBaseline,
+  runtimeComponents,
+  typeOnlyReExports,
+  unknownComponents,
+} from "./runtime-cycles-lib.mjs";
 
 const run = promisify(execFile);
 const args = process.argv.slice(2);
@@ -49,9 +56,22 @@ function typeOnlyReExportViolations() {
   );
 }
 
+/** Exit 2 means the check could not run, so a broken graph or baseline never passes as clean. */
+function abort(error) {
+  const reason = error instanceof Error ? error.message : String(error);
+  console.error(`runtime cycles: the check could not run: ${reason}`);
+  process.exit(2);
+}
+
 const writeBaseline = args.includes("--write-baseline");
-const reExports = typeOnlyReExportViolations();
-const components = runtimeComponents(await cruise(reportFile));
+let reExports;
+let components;
+try {
+  reExports = typeOnlyReExportViolations();
+  components = runtimeComponents(await cruise(reportFile));
+} catch (error) {
+  abort(error);
+}
 
 if (writeBaseline) {
   writeFileSync(BASELINE, `${JSON.stringify(components, null, 2)}\n`);
@@ -72,7 +92,12 @@ if (reExports.length > 0) {
   console.log("no type-only re-exports that load the module");
 }
 
-const baseline = JSON.parse(readFileSync(BASELINE, "utf8"));
+let baseline;
+try {
+  baseline = parseBaseline(readFileSync(BASELINE, "utf8"));
+} catch (error) {
+  abort(error);
+}
 const fresh = unknownComponents(components, baseline);
 if (fresh.length === 0) {
   console.log(`no new runtime import cycles (${components.length} known components)`);
