@@ -1,6 +1,6 @@
 import { env } from "cloudflare:workers";
 import { vi } from "vitest";
-import { decideAccess, DEFAULT_ORG_ID, policyFromEnv } from "../src/access";
+import { decideAccess, DEFAULT_ORG_ID, policyFromEnv, type AccessPolicy } from "../src/access";
 import { FakeCalendar } from "../src/providers/fake-calendar";
 import {
   BATCH_TIMEOUT_MS,
@@ -53,6 +53,21 @@ export function stopClock(): void {
   vi.setSystemTime(Date.now() + 3_600_000);
 }
 
+/** The test is wrongly set up, so its outcome says nothing about the code under test. */
+export class TestSetupError extends Error {
+  override name = "TestSetupError";
+}
+
+function refusedSignInMessage(email: string, policy: AccessPolicy): string {
+  const list = (entries: string[]) => (entries.length > 0 ? entries.join(", ") : "none");
+  return [
+    `Test setup error, not a test result: ${email} is not allowed by the test bindings.`,
+    `Allowed emails: ${list(policy.allowedEmails)}.`,
+    `Allowed domains: ${list(policy.allowedDomains)}.`,
+    `Admin emails: ${list(policy.adminEmails)}.`,
+  ].join(" ");
+}
+
 /**
  * Sign in an address allowed by the test bindings and return the user and its session cookie.
  * The user is created or updated directly, without a provider identity, so that it stays unbound
@@ -63,7 +78,7 @@ export async function signIn(
 ): Promise<{ user: CurrentUser & { sessionVersion: number }; cookie: string }> {
   const policy = policyFromEnv(env);
   const decision = decideAccess(policy, { email });
-  if (!decision.allowed) throw new Error(`${email} is not allowed by the test bindings`);
+  if (!decision.allowed) throw new TestSetupError(refusedSignInMessage(email, policy));
   const [, result] = await env.DB.batch([
     env.DB.prepare(
       // A new org gets "all", as an org from before migration 0024 does. Tests of the default
