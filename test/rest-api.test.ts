@@ -300,6 +300,9 @@ describe("limits and arguments at /api/v1", () => {
     const { userId, events } = await tokensFor("owner@example.com");
     const cases: [string, string][] = [
       ["/accounts?verbose=1", en.api.errors.noParameters],
+      ["/accounts?__proto__=x", en.api.errors.noParameters],
+      ["/accounts?__proto__=a&__proto__=b", en.api.errors.noParameters],
+      ["/events?__proto__=a&__proto__=b", en.mcp.errors.eventArguments],
       ["/status?", ""],
       ["/events?from=2036-01-05", en.mcp.errors.eventArguments],
       ["/events?start=yesterday", en.mcp.errors.eventTime],
