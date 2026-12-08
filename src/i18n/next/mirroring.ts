@@ -11,6 +11,12 @@ export const mirroringEn = {
   appearsIn: (name: string) => `Appears in ${name}`,
   fromTo: (from: string, to: string) => `${from} to ${to}`,
   hoursHint: (hours: string) => `Working hours ${hours}`,
+  /** Rules that run between calendars other than the main ones. They have no direction panel. */
+  otherRules: {
+    title: "Other rules",
+    hint: "Between calendars other than the main ones",
+    rowLabel: (source: string, target: string) => `${source} to ${target}: other rule`,
+  },
   tags: {
     categories: (count: number) => (count === 1 ? "1 category" : `${count} categories`),
     colors: (count: number) => (count === 1 ? "1 colour" : `${count} colours`),
@@ -385,6 +391,11 @@ export const mirroringDe: MirroringMessages = {
   appearsIn: (name) => `Erscheint in ${name}`,
   fromTo: (from, to) => `${from} nach ${to}`,
   hoursHint: (hours) => `Arbeitszeit ${hours}`,
+  otherRules: {
+    title: "Weitere Regeln",
+    hint: "Zwischen anderen Kalendern als den Hauptkalendern",
+    rowLabel: (source, target) => `${source} nach ${target}: weitere Regel`,
+  },
   tags: {
     categories: (count) => (count === 1 ? "1 Kategorie" : `${count} Kategorien`),
     colors: (count) => (count === 1 ? "1 Farbe" : `${count} Farben`),

@@ -1,4 +1,4 @@
-import type { EditorDirection, EditorState } from "./editor";
+import { otherRuleEntry, type EditorDirection, type EditorState } from "./editor";
 
 /**
  * Versions of the state that a panel renders, for the hidden field `v` of its form. A save that
@@ -70,6 +70,17 @@ export function directionVersion(state: EditorState, direction: EditorDirection)
     ),
     ...sorted(direction.parked.map((rule) => `p:${rule.id}`)),
   ]);
+}
+
+/**
+ * One rule under "Other rules" as its panel draws it: the rule as stored, whether it runs, and the
+ * names of its two calendars. Null if the state has no such rule.
+ */
+export function otherRuleVersion(state: EditorState, ruleId: string): string | null {
+  const entry = otherRuleEntry(state, ruleId);
+  const other = state.others.find((row) => row.ruleId === ruleId);
+  if (!entry || !other) return null;
+  return hash(["o", rulePart(entry.rule), other.source, other.target]);
 }
 
 /**

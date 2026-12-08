@@ -1375,6 +1375,8 @@ export function sourceBuffer(
  * - `onlyCategories`: per direction, the opt-in list of its rules. An empty list is no filter.
  * - `ruleSkipCategories`: per direction, the categories its rules skip in addition to those that
  *   the settings skip for all rules. An empty list skips none.
+ * - `otherRuleSkipCategories`: the same list for one rule under "Other rules", which no direction
+ *   covers. An empty list skips none.
  * - `passCategories`: per direction, the categories that its blocks carry from the source event.
  *   An empty list carries none.
  * - `copyPrivateTitles`: per direction, whether its blocks carry the title of an event that the
@@ -1386,6 +1388,7 @@ export interface RuleDetails {
   workHours?: { from: string; to: string; on: boolean }[];
   onlyCategories?: { from: string; to: string; names: string[] }[];
   ruleSkipCategories?: { from: string; to: string; names: string[] }[];
+  otherRuleSkipCategories?: { ruleId: string; names: string[] }[];
   passCategories?: { from: string; to: string; pairs: PassPair[] }[];
   copyPrivateTitles?: { from: string; to: string; on: boolean }[];
   sources?: { from: string; options: Partial<SourceOptions> }[];
@@ -1409,6 +1412,7 @@ export type RuleDetailsProblem =
         | "workHours"
         | "onlyCategories"
         | "ruleSkipCategories"
+        | "otherRuleSkipCategories"
         | "passCategories"
         | "copyPrivateTitles";
     };
@@ -1427,6 +1431,13 @@ function categoryListProblem(
   const known = state.directions.some((d) => d.from === from && d.to === to);
   if (!source || !known) return "direction";
   return categoriesFitSource(source.provider, names) ? null : "names";
+}
+
+/** The rule of a row under "Other rules" with its accounts, or undefined if the state has none. */
+export function otherRuleEntry(state: EditorState, ruleId: string) {
+  return state.others.some((other) => other.ruleId === ruleId)
+    ? state.rules.find(({ rule }) => rule.id === ruleId)
+    : undefined;
 }
 
 /** True if events of a `provider` source can carry every name: Google events have colours only. */
@@ -1467,6 +1478,12 @@ export function ruleDetailsProblem(
       if (problem === "direction") return { kind: "direction", field };
       if (problem === "names") return { kind: field };
     }
+  }
+  for (const { ruleId, names } of details.otherRuleSkipCategories ?? []) {
+    const entry = otherRuleEntry(state, ruleId);
+    const source = entry && state.accounts.find((account) => account.id === entry.from);
+    if (!source) return { kind: "direction", field: "otherRuleSkipCategories" };
+    if (!categoriesFitSource(source.provider, names)) return { kind: "ruleSkipCategories" };
   }
   for (const { from, to, pairs } of details.passCategories ?? []) {
     const source = state.accounts.find((account) => account.id === from);
@@ -1567,6 +1584,12 @@ export async function setRuleDetails(
   for (const { from, to, names } of details.ruleSkipCategories ?? []) {
     const direction = state.directions.find((d) => d.from === from && d.to === to);
     if (direction) forDirection(direction, { ruleSkipCategories: names });
+  }
+  for (const { ruleId, names } of details.otherRuleSkipCategories ?? []) {
+    const entry = otherRuleEntry(state, ruleId);
+    if (entry) {
+      patches.push({ ...entry, patch: { ruleSkipCategories: names } });
+    }
   }
   for (const { from, to, pairs } of details.passCategories ?? []) {
     const source = state.accounts.find((account) => account.id === from);
