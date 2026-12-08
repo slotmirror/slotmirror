@@ -80,17 +80,22 @@ function callProblem(c: Context<AppEnv>, t: Messages, error: CallError): Respons
  * operation's own check refuses it: an unknown name, a repeated single value, or "yes".
  */
 export function argumentsOf(url: URL, schema: InputSchema): Record<string, unknown> {
-  const args: Record<string, unknown> = {};
-  for (const name of new Set(url.searchParams.keys())) {
-    const values = url.searchParams.getAll(name);
-    const type = Object.hasOwn(schema.properties, name) ? schema.properties[name]?.type : undefined;
-    const [value] = values;
-    if (type === "array" || values.length !== 1) args[name] = values;
-    else if (type === "boolean" && (value === "true" || value === "false")) {
-      args[name] = value === "true";
-    } else args[name] = value;
-  }
-  return args;
+  // Object.fromEntries defines own properties, so a name such as "__proto__" stays a key that
+  // the check refuses, instead of an assignment that sets the prototype.
+  return Object.fromEntries(
+    [...new Set(url.searchParams.keys())].map((name) => {
+      const values = url.searchParams.getAll(name);
+      const type = Object.hasOwn(schema.properties, name)
+        ? schema.properties[name]?.type
+        : undefined;
+      const [value] = values;
+      if (type === "array" || values.length !== 1) return [name, values];
+      if (type === "boolean" && (value === "true" || value === "false")) {
+        return [name, value === "true"];
+      }
+      return [name, value];
+    }),
+  );
 }
 
 export const restApi = new Hono<AppEnv>();
