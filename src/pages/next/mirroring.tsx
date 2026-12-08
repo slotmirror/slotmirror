@@ -10,6 +10,7 @@ import {
   type EditorState,
   type Level,
   levelOf,
+  otherRuleEntry,
   canPassCalendar,
   canPassTentative,
   passCalendarOf,
@@ -22,7 +23,7 @@ import { passCalendarKey } from "../../config";
 import { passPairsFromForm } from "../../form";
 import { useI18n } from "../../i18n";
 import type { MirroringField } from "../../next-mirroring";
-import { directionVersion, settingsVersion } from "../../versions";
+import { directionVersion, otherRuleVersion, settingsVersion } from "../../versions";
 import { hasWorkingHours } from "../../sync/working-hours";
 import { GOOGLE_COLORS } from "../../colors";
 import { reconnectUrl } from "./links";
@@ -70,6 +71,8 @@ import { hoursText } from "./work-hours";
 export interface MirroringProps extends PageBase {
   /** The direction whose panel is open, from `?d=<from>~<to>`; validated against the state. */
   selected?: { from: string; to: string };
+  /** The rule under "Other rules" whose panel is open, from `?r=<id>`; validated against the state. */
+  selectedRule?: string;
   /** The panel with the settings for all mirrorings is open (`?d=all`). */
   settingsOpen: boolean;
   /** A save just finished (`?saved=1`). */
@@ -97,6 +100,12 @@ export interface MirroringProps extends PageBase {
 /** The address of one mirroring's panel. */
 export function mirroringHref(from: string, to: string, saved = false): string {
   const base = `${appPath("/mirroring")}?d=${encodeURIComponent(from)}~${encodeURIComponent(to)}`;
+  return saved ? `${base}&saved=1` : base;
+}
+
+/** The address of the panel of one rule under "Other rules". */
+export function otherRuleHref(ruleId: string, saved = false): string {
+  const base = `${appPath("/mirroring")}?r=${encodeURIComponent(ruleId)}`;
   return saved ? `${base}&saved=1` : base;
 }
 
@@ -498,6 +507,7 @@ function MirroringList(
   props: PageBase & {
     ready: EditorAccount[];
     selected?: MirroringProps["selected"];
+    selectedRule?: string;
     stats: Map<string, MirroringStat>;
     now: number;
   },
@@ -538,7 +548,51 @@ function MirroringList(
           </ListGroup>
         );
       })}
+      <OtherRules state={state} selected={props.selectedRule} />
     </div>
+  );
+}
+
+/**
+ * The rules that no direction covers, for example one between two calendars of one account. Each
+ * row opens a panel with the one setting that these rules have here: the skipped categories.
+ */
+function OtherRules(props: { state: EditorState; selected?: string }) {
+  const { t } = useI18n();
+  const text = t.next.mirroring;
+  const { state } = props;
+  if (state.others.length === 0) return null;
+  return (
+    <ListGroup
+      label={text.otherRules.title}
+      title={text.otherRules.title}
+      hint={text.otherRules.hint}
+    >
+      {state.others.map((other) => {
+        const options = otherRuleEntry(state, other.ruleId)?.rule.options;
+        const skipped = options?.ruleSkipCategories.length ?? 0;
+        const source = state.rules.find(({ rule }) => rule.id === other.ruleId)?.from;
+        const google =
+          state.accounts.find((account) => account.id === source)?.provider === "google";
+        return (
+          <ListRow
+            id={`row-r-${other.ruleId}`}
+            href={otherRuleHref(other.ruleId)}
+            selected={props.selected === other.ruleId}
+            label={text.otherRules.rowLabel(other.source, other.target)}
+            title={other.source}
+            meta={other.target}
+            tags={
+              skipped > 0 ? (
+                <Tag>
+                  {google ? text.tags.skippedColors(skipped) : text.tags.skippedCategories(skipped)}
+                </Tag>
+              ) : undefined
+            }
+          />
+        );
+      })}
+    </ListGroup>
   );
 }
 
@@ -1600,6 +1654,54 @@ function DirectionPanel(
   );
 }
 
+/** The panel of a rule under "Other rules": the list of categories that the rule skips. */
+function OtherRulePanel(props: MirroringProps & { ruleId: string }) {
+  const { t } = useI18n();
+  const text = t.next.mirroring;
+  const { state, ruleId } = props;
+  const entry = otherRuleEntry(state, ruleId);
+  const other = state.others.find((row) => row.ruleId === ruleId);
+  const source = state.accounts.find((account) => account.id === entry?.from);
+  const version = otherRuleVersion(state, ruleId);
+  if (!entry || !other || !source || version === null) return null;
+  const fields = new Fields(props.draft);
+  const sourceIsGoogle = source.provider === "google";
+  const stored = entry.rule.options.ruleSkipCategories;
+  return (
+    <Panel
+      title={<span class="mx-title-text">{text.fromTo(other.source, other.target)}</span>}
+      saved={props.saved}
+      closeHref={appPath("/mirroring")}
+      form={{ action: appPath("/mirroring") }}
+      footer={<SaveBar forced={props.error !== undefined} />}
+    >
+      <input type="hidden" name="scope" value="rule" />
+      <input type="hidden" name="ruleId" value={ruleId} />
+      <input type="hidden" name="back" value={otherRuleHref(ruleId, true)} />
+      <input type="hidden" name="v" value={version} />
+      <PanelNotices conflict={props.conflict} error={props.error} field={props.errorField} />
+      <Section>
+        <CategoryListRow
+          id="mx-skip"
+          name="ruleSkipCategories"
+          colorName="skipColor"
+          sourceIsGoogle={sourceIsGoogle}
+          label={sourceIsGoogle ? text.skip.colors : text.skip.categories}
+          hint={
+            sourceIsGoogle
+              ? text.skip.colorsHint(source.name)
+              : text.skip.categoriesHint(source.name)
+          }
+          placeholder={text.skip.placeholder}
+          stored={stored}
+          fields={fields}
+          error={props.errorField === "ruleSkipCategories" ? props.error : undefined}
+        />
+      </Section>
+    </Panel>
+  );
+}
+
 // Panel for all mirrorings --------------------------------------------------------------------------
 
 function SettingsPanel(props: MirroringProps) {
@@ -1829,7 +1931,9 @@ export function MirroringPage(props: MirroringProps) {
   const to = selected ? state.accounts.find((account) => account.id === selected.to) : undefined;
   const direction = selected ? directionOf(state, selected.from, selected.to) : undefined;
   const panel =
-    from && to && direction ? (
+    props.selectedRule && !selected ? (
+      <OtherRulePanel {...props} ruleId={props.selectedRule} />
+    ) : from && to && direction ? (
       <DirectionPanel
         {...props}
         from={from}
@@ -1886,6 +1990,11 @@ export function MirroringPage(props: MirroringProps) {
       ) : (
         <MirroringList {...props} ready={ready} stats={stats} now={now} />
       )}
+      {ready.length < 2 && state.others.length > 0 ? (
+        <div class="list mx-list">
+          <OtherRules state={state} selected={props.selectedRule} />
+        </div>
+      ) : null}
     </Shell>
   );
 }

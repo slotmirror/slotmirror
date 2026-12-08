@@ -156,7 +156,11 @@ export function ruleDetailsError(t: Messages, problem: RuleDetailsProblem): stri
         calendar: t.editor.passCategoriesCalendar,
       }[problem.reason];
     case "direction":
-      if (problem.field === "onlyCategories" || problem.field === "ruleSkipCategories") {
+      if (
+        problem.field === "onlyCategories" ||
+        problem.field === "ruleSkipCategories" ||
+        problem.field === "otherRuleSkipCategories"
+      ) {
         return t.editor.onlyCategoriesDirection;
       }
       if (problem.field === "passCategories") return t.editor.passCategoriesDirection;

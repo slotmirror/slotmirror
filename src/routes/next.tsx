@@ -28,7 +28,7 @@ import { operatorNotice } from "../operator-notice";
 import { can } from "../permissions";
 import { ActivityPage } from "../pages/next/activity";
 import { CalendarsPage } from "../pages/next/calendars";
-import { saveAllMirrorings, saveMirroring } from "../next-mirroring";
+import { saveAllMirrorings, saveMirroring, saveOtherRule } from "../next-mirroring";
 import { MirroringPage } from "../pages/next/mirroring";
 import { OverviewPage } from "../pages/next/overview";
 import type { PageBase } from "../pages/next/types";
@@ -115,6 +115,14 @@ export function selectedDirection(
     : undefined;
 }
 
+/** The rule named by `?r=<id>` if it shows under "Other rules", else undefined. */
+export function selectedOtherRule(
+  state: EditorState,
+  value: string | undefined,
+): string | undefined {
+  return state.others.find((other) => other.ruleId === value)?.ruleId;
+}
+
 /** The account named by `?c=<id>`, if the state has it. */
 export function selectedAccount(state: EditorState, value: string | undefined): string | undefined {
   return state.accounts.find((account) => account.id === value)?.id;
@@ -197,6 +205,7 @@ mirroring.get("/", async (c) => {
     <MirroringPage
       {...base}
       selected={selectedDirection(base.state, d)}
+      selectedRule={selectedOtherRule(base.state, c.req.query("r"))}
       settingsOpen={d === "all"}
       saved={c.req.query("saved") === "1"}
       requested={d}
@@ -214,16 +223,20 @@ mirroring.post("/", async (c) => {
   const form = await readForm(c.req.raw);
   if (!form) return c.text("Bad request", 400);
   const all = form.get("scope") === "all";
+  const other = form.get("scope") === "rule";
   // A first rule gets the block title in the user's language: `saveMirroring` stores it, and the
   // settings save stores the title of its form.
   const result = all
     ? await saveAllMirrorings(c.env, user, form, t)
-    : await saveMirroring(c.env, user, form, t);
+    : other
+      ? await saveOtherRule(c.env, user, form, t)
+      : await saveMirroring(c.env, user, form, t);
   if (result.ok) return c.redirect(backPath(form, appPath("/mirroring")), 303);
   const { base } = await loadBase(c);
   const from = formText(form, "from");
   const to = formText(form, "to");
-  const selected = all ? undefined : selectedDirection(base.state, `${from}~${to}`);
+  const selected = all || other ? undefined : selectedDirection(base.state, `${from}~${to}`);
+  const selectedRule = other ? selectedOtherRule(base.state, formText(form, "ruleId")) : undefined;
   if ("conflict" in result) {
     const text = t.next.mirroring;
     return render(
@@ -231,6 +244,7 @@ mirroring.post("/", async (c) => {
       <MirroringPage
         {...base}
         selected={selected}
+        selectedRule={selectedRule}
         settingsOpen={all}
         saved={false}
         conflict={all ? text.all.conflict : text.conflict}
@@ -243,6 +257,7 @@ mirroring.post("/", async (c) => {
     <MirroringPage
       {...base}
       selected={selected}
+      selectedRule={selectedRule}
       settingsOpen={all}
       saved={false}
       error={result.error}
