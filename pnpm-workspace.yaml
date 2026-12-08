@@ -2,6 +2,7 @@ packages:
   - .
   - website
   - waitlist
+  - cli
 
 # Packages that may run install scripts.
 allowBuilds:

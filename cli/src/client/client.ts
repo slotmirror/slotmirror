@@ -1,0 +1,220 @@
+import {
+  ERROR_CODES,
+  OPERATION_PATHS,
+  type OperationName,
+  type Operations,
+  type Problem,
+} from "./api.gen.ts";
+
+/**
+ * A typed client of the read-only REST API `/api/v1` of one slotmirror deployment. It has one
+ * function per operation, and its types come from the OpenAPI document (`api.gen.ts`). It uses
+ * only web APIs, so it runs in Node, a browser or a Worker.
+ *
+ * A call never throws for an answer of the server or a failed connection: it returns a result
+ * that names the error. Only a wrong `baseUrl` throws, in `createClient`.
+ */
+
+export type ErrorCode = Problem["code"];
+
+/** The transport. `globalThis.fetch` by default; tests and other runtimes pass their own. */
+export type Fetch = (request: Request) => Promise<Response>;
+
+export interface ClientOptions {
+  /** The address of the deployment, for example `https://sync.example.com`. */
+  baseUrl: string;
+  /** A personal API token (`sm_pat_...`) or an OAuth access token (`sm_oat_...`). */
+  token: string;
+  fetch?: Fetch;
+  /** Milliseconds until a call gives up. Default: 30 000. */
+  timeoutMs?: number;
+  /** The `User-Agent` header, for example `slotmirror-cli/0.1.0`. */
+  userAgent?: string;
+}
+
+/** Why a call has no answer. */
+export type ApiError =
+  /** The API refused or failed the call, with a code of its error catalog. */
+  | {
+      kind: "problem";
+      status: number;
+      problem: Problem;
+      body: string;
+      /** Seconds from `Retry-After`, sent with the code `limit`. */
+      retryAfterSeconds?: number;
+    }
+  /** No answer: the address did not resolve, refused the connection or timed out. */
+  | { kind: "network"; message: string }
+  /**
+   * A redirect, which the client does not follow: it would send the token on. `location` is
+   * null where the runtime hides it (a browser).
+   */
+  | { kind: "redirect"; status: number; location: string | null }
+  /** An answer that is not the REST API's, for example the HTML page of a proxy. */
+  | { kind: "unexpected"; status: number; contentType: string; body: string };
+
+/**
+ * The outcome of a call. `body` is the answer as the server sent it, so that a caller can pass it
+ * on unchanged.
+ */
+export type Result<T> = { ok: true; data: T; body: string } | { ok: false; error: ApiError };
+
+export interface SlotmirrorClient {
+  listAccounts(): Promise<Result<Operations["list_accounts"]["answer"]>>;
+  listCalendars(): Promise<Result<Operations["list_calendars"]["answer"]>>;
+  listRules(): Promise<Result<Operations["list_rules"]["answer"]>>;
+  getSyncStatus(): Promise<Result<Operations["get_sync_status"]["answer"]>>;
+  listEvents(
+    parameters?: Operations["list_events"]["parameters"],
+  ): Promise<Result<Operations["list_events"]["answer"]>>;
+}
+
+/** The client function of each operation. A test fails if an operation has none. */
+export const CLIENT_FUNCTIONS: { readonly [N in OperationName]: keyof SlotmirrorClient } = {
+  list_accounts: "listAccounts",
+  list_calendars: "listCalendars",
+  list_rules: "listRules",
+  get_sync_status: "getSyncStatus",
+  list_events: "listEvents",
+};
+
+export const API_BASE_PATH = "/api/v1";
+
+const DEFAULT_TIMEOUT_MS = 30_000;
+const LOOPBACK_HOSTS = new Set(["localhost", "127.0.0.1", "[::1]"]);
+const KNOWN_CODES: ReadonlySet<string> = new Set(ERROR_CODES);
+
+/**
+ * The URL of the API below a deployment's address. A token goes over HTTPS only; plain HTTP is
+ * allowed for a deployment on this machine (`pnpm dev`).
+ */
+export function apiBaseUrl(baseUrl: string): URL {
+  let url: URL;
+  try {
+    url = new URL(baseUrl);
+  } catch {
+    throw new TypeError(`"${baseUrl}" is not a URL. Use the address of the deployment.`);
+  }
+  if (url.username || url.password) {
+    throw new TypeError("The address must not contain a user name or password.");
+  }
+  const loopback = LOOPBACK_HOSTS.has(url.hostname);
+  if (url.protocol !== "https:" && !(url.protocol === "http:" && loopback)) {
+    throw new TypeError("The address must start with https:// (http:// only for localhost).");
+  }
+  url.search = "";
+  url.hash = "";
+  url.pathname = `${url.pathname.replace(/\/+$/, "")}${API_BASE_PATH}`;
+  return url;
+}
+
+/** The query string of the parameters. A list repeats its name, as the API expects. */
+function queryOf(parameters: Readonly<Record<string, unknown>>): URLSearchParams {
+  const query = new URLSearchParams();
+  for (const [name, value] of Object.entries(parameters)) {
+    if (value === undefined) continue;
+    for (const item of Array.isArray(value) ? value : [value]) query.append(name, String(item));
+  }
+  return query;
+}
+
+function isProblem(value: unknown): value is Problem {
+  if (typeof value !== "object" || value === null) return false;
+  const { code, status, detail } = value as Record<string, unknown>;
+  return (
+    typeof code === "string" &&
+    KNOWN_CODES.has(code) &&
+    typeof status === "number" &&
+    typeof detail === "string"
+  );
+}
+
+function parseJson(body: string): unknown {
+  try {
+    return JSON.parse(body);
+  } catch {
+    return undefined;
+  }
+}
+
+function networkMessage(error: unknown): string {
+  if (error instanceof DOMException && error.name === "TimeoutError") return "The call timed out.";
+  if (error instanceof Error) {
+    // Node names a refused connection only in the cause's `code`, with an empty message.
+    const reason =
+      error.cause instanceof Error
+        ? error.cause.message || String((error.cause as { code?: unknown }).code ?? "")
+        : "";
+    const cause = reason ? `: ${reason}` : "";
+    return `${error.message}${cause}`;
+  }
+  return String(error);
+}
+
+export function createClient(options: ClientOptions): SlotmirrorClient {
+  const base = apiBaseUrl(options.baseUrl);
+  const transport: Fetch = options.fetch ?? ((request) => globalThis.fetch(request));
+  const timeoutMs = options.timeoutMs ?? DEFAULT_TIMEOUT_MS;
+
+  async function call<N extends OperationName>(
+    name: N,
+    parameters: Readonly<Record<string, unknown>> = {},
+  ): Promise<Result<Operations[N]["answer"]>> {
+    const url = new URL(base);
+    url.pathname += OPERATION_PATHS[name];
+    url.search = queryOf(parameters).toString();
+    const headers: Record<string, string> = {
+      accept: "application/json, application/problem+json",
+      authorization: `Bearer ${options.token}`,
+    };
+    if (options.userAgent) headers["user-agent"] = options.userAgent;
+    let response: Response;
+    let body: string;
+    try {
+      // "manual", not "error": workerd refuses "error". A redirect ends the call below.
+      const request = new Request(url, {
+        headers,
+        redirect: "manual",
+        signal: AbortSignal.timeout(timeoutMs),
+      });
+      response = await transport(request);
+      body = await response.text();
+    } catch (error) {
+      return { ok: false, error: { kind: "network", message: networkMessage(error) } };
+    }
+    // A browser hides a redirect as type "opaqueredirect"; workerd's types do not know it.
+    const type: string = response.type;
+    if (type === "opaqueredirect" || (response.status >= 300 && response.status < 400)) {
+      const location = response.headers.get("location");
+      return { ok: false, error: { kind: "redirect", status: response.status, location } };
+    }
+    const contentType = response.headers.get("content-type") ?? "";
+    const json = parseJson(body);
+    if (
+      response.ok &&
+      contentType.startsWith("application/json") &&
+      typeof json === "object" &&
+      json !== null
+    ) {
+      return { ok: true, data: json as Operations[N]["answer"], body };
+    }
+    if (!response.ok && contentType.startsWith("application/problem+json") && isProblem(json)) {
+      const retryAfter = Number(response.headers.get("retry-after") ?? Number.NaN);
+      const error: ApiError = { kind: "problem", status: response.status, problem: json, body };
+      if (Number.isFinite(retryAfter)) error.retryAfterSeconds = retryAfter;
+      return { ok: false, error };
+    }
+    return {
+      ok: false,
+      error: { kind: "unexpected", status: response.status, contentType, body },
+    };
+  }
+
+  return {
+    listAccounts: () => call("list_accounts"),
+    listCalendars: () => call("list_calendars"),
+    listRules: () => call("list_rules"),
+    getSyncStatus: () => call("get_sync_status"),
+    listEvents: (parameters = {}) => call("list_events", parameters),
+  };
+}

@@ -20,6 +20,7 @@ pnpm test              # Vitest inside the Workers runtime
 pnpm suite             # scenario suite against the simulated calendars, see suite/README.md
 pnpm cf-typegen        # regenerate worker-configuration.d.ts after changing wrangler.jsonc
 pnpm openapi:generate  # rewrite src/api/openapi.json after changing the operation catalog
+pnpm cli:types         # rewrite cli/src/client/api.gen.ts after changing src/api/openapi.json
 ```
 
 Local secrets live in `.dev.vars` (copy `.dev.vars.example`). Never commit `.dev.vars`.
@@ -35,6 +36,7 @@ Local secrets live in `.dev.vars` (copy `.dev.vars.example`). Never commit `.dev
 | `src/api/rest.ts`                 | Read-only REST API `/api/v1`: one GET route per operation, problem+json errors    |
 | `src/api/errors.ts`, `invoke.ts`  | Error catalog and call path (limits, row count) that MCP and REST share           |
 | `src/api/openapi.ts`              | OpenAPI 3.1 document from the catalog; `openapi:generate` writes `openapi.json`   |
+| `cli/`                            | The `slotmirror` CLI on the REST API; `cli/src/client/` is the typed client (SDK) |
 | `src/mcp.ts`, `src/read-model.ts` | Read-only MCP endpoint: protocol, and the fields that tools may show              |
 | `src/permissions.ts`              | Actions, roles and credentials as a permitkit policy; `can` decides through it    |
 | `src/api-tokens.ts`               | Personal API tokens: hashes, expiry, the daily limit of tool calls                |

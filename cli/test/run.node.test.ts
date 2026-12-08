@@ -1,0 +1,416 @@
+import { describe, expect, it } from "vitest";
+import { ERROR_CODES, type Fetch } from "../src/client/index.ts";
+import { environmentCredentials } from "../src/credentials.ts";
+import { EXIT, PROBLEM_EXIT } from "../src/exit-codes.ts";
+import { run } from "../src/run.ts";
+import { fakeFetch, jsonAnswer, problemAnswer, TOKEN } from "./fake-fetch.ts";
+
+const URL_OK = "https://sync.example.com";
+
+interface Ran {
+  code: number;
+  stdout: string;
+  stderr: string;
+}
+
+async function cli(
+  argv: string[],
+  fetch: Fetch,
+  env: Record<string, string> = { SLOTMIRROR_URL: URL_OK, SLOTMIRROR_TOKEN: TOKEN },
+): Promise<Ran> {
+  let stdout = "";
+  let stderr = "";
+  const code = await run(argv, {
+    credentials: environmentCredentials(env),
+    fetch,
+    stdout: (text) => (stdout += text),
+    stderr: (text) => (stderr += text),
+  });
+  // No case prints the token, also not an error.
+  expect(stdout + stderr).not.toContain(TOKEN);
+  return { code, stdout, stderr };
+}
+
+const answering = (body: string) => fakeFetch(() => jsonAnswer(body)).fetch;
+
+const ACCOUNTS = JSON.stringify({
+  accounts: [
+    {
+      id: "acc-1",
+      provider: "microsoft",
+      email: "me@work.example",
+      name: "Work",
+      needsReconnect: false,
+      calendars: 3,
+    },
+    {
+      id: "acc-2",
+      provider: "google",
+      email: "me@example.com",
+      name: "Private",
+      needsReconnect: true,
+      calendars: 1,
+    },
+  ],
+  truncated: true,
+});
+
+const CALENDARS = JSON.stringify({
+  calendars: [
+    {
+      id: "cal-1",
+      accountId: "acc-1",
+      name: "Calendar",
+      default: true,
+      source: true,
+      writable: true,
+    },
+  ],
+  truncated: false,
+});
+
+const RULES = JSON.stringify({
+  rules: [
+    {
+      id: "rule-1",
+      source: { accountId: "acc-1", calendar: "Calendar" },
+      target: { accountId: "acc-2", calendar: "Busy" },
+      enabled: true,
+      detailLevel: "busy",
+      daysAhead: null,
+      bufferBefore: null,
+      bufferAfter: 15,
+      filters: null,
+    },
+  ],
+  truncated: false,
+});
+
+const STATUS = JSON.stringify({
+  rules: [
+    {
+      ruleId: "rule-1",
+      enabled: true,
+      state: "ok",
+      at: "2026-12-08T07:00:00.000Z",
+      changes: { create: 2, update: 1, delete: 0, unchanged: 40 },
+      blocks: 43,
+      blocksExact: false,
+      blocksAt: "2026-12-08T07:00:00.000Z",
+    },
+    {
+      ruleId: "rule-2",
+      enabled: false,
+      state: "paused",
+      at: null,
+      blocks: null,
+      blocksExact: true,
+      blocksAt: null,
+    },
+  ],
+  truncated: false,
+});
+
+const EVENTS = JSON.stringify({
+  start: "2026-05-04T00:00:00+02:00",
+  end: "2026-05-05T00:00:00+02:00",
+  timeZone: "Europe/Vienna",
+  events: [
+    {
+      accountId: "acc-1",
+      account: "me@work.example",
+      calendar: "Calendar",
+      title: null,
+      location: null,
+      start: "2026-05-04",
+      end: "2026-05-05",
+      allDay: true,
+      showAs: "free",
+      private: false,
+      declined: false,
+      recurring: false,
+      mirror: false,
+    },
+    {
+      accountId: "acc-1",
+      account: "me@work.example",
+      calendar: "Calendar",
+      title: "Review\u001b[2J",
+      location: null,
+      start: "2026-05-04T09:00:00+02:00",
+      end: "2026-05-04T10:30:00+02:00",
+      allDay: false,
+      showAs: "busy",
+      private: true,
+      declined: false,
+      recurring: true,
+      mirror: false,
+    },
+  ],
+  errors: [{ accountId: "acc-2", calendar: "Home", code: "throttled", retryAfterSeconds: 30 }],
+  truncated: false,
+  calendarsTruncated: false,
+});
+
+describe("human output", () => {
+  it("prints accounts as a table and names a truncated answer on stderr", async () => {
+    const ran = await cli(["accounts"], answering(ACCOUNTS));
+    expect(ran).toEqual({
+      code: 0,
+      stdout: [
+        "ID     PROVIDER   EMAIL            NAME     CALENDARS  STATE",
+        "acc-1  microsoft  me@work.example  Work     3          ok",
+        "acc-2  google     me@example.com   Private  1          reconnect",
+        "",
+      ].join("\n"),
+      stderr: "The answer lists the first 2 accounts; more exist.\n",
+    });
+  });
+
+  it("prints calendars, rules and status as tables", async () => {
+    expect((await cli(["calendars"], answering(CALENDARS))).stdout).toBe(
+      [
+        "ID     ACCOUNT  NAME      DEFAULT  SOURCE  WRITABLE",
+        "cal-1  acc-1    Calendar  yes      yes     yes",
+        "",
+      ].join("\n"),
+    );
+    expect((await cli(["rules"], answering(RULES))).stdout).toBe(
+      [
+        "ID      SOURCE            TARGET        ENABLED  DETAIL  DAYS AHEAD",
+        "rule-1  Calendar (acc-1)  Busy (acc-2)  yes      busy    -",
+        "",
+      ].join("\n"),
+    );
+    expect((await cli(["status"], answering(STATUS))).stdout).toBe(
+      [
+        "RULE    STATE   ENABLED  LAST RUN                  CHANGES   BLOCKS  CODE",
+        "rule-1  ok      yes      2026-12-08T07:00:00.000Z  +2 ~1 -0  ~43     -",
+        "rule-2  paused  no       -                         -         -       -",
+        "",
+      ].join("\n"),
+    );
+  });
+
+  it("prints events in the answer's zone, without control characters of a title", async () => {
+    const ran = await cli(["events"], answering(EVENTS));
+    expect(ran.stdout).toBe(
+      [
+        "Events from 2026-05-04T00:00:00+02:00 to 2026-05-05T00:00:00+02:00 (Europe/Vienna)",
+        "START             END               ACCOUNT          CALENDAR  TITLE       SHOW AS  NOTES",
+        "2026-05-04        2026-05-05        me@work.example  Calendar  -           free",
+        "2026-05-04 09:00  2026-05-04 10:30  me@work.example  Calendar  Review [2J  busy     private, recurring",
+        "",
+      ].join("\n"),
+    );
+    expect(ran.stdout).not.toContain("\u001b");
+    expect(ran.stderr).toBe(
+      'Not read: calendar "Home" of account acc-2: throttled, retry in 30 s.\n',
+    );
+  });
+
+  it("says so when a list is empty", async () => {
+    const ran = await cli(["rules"], answering('{"rules":[],"truncated":false}'));
+    expect(ran.stdout).toBe("No rules.\n");
+  });
+});
+
+describe("--json", () => {
+  it("prints the body of the REST answer unchanged", async () => {
+    for (const [command, body] of [
+      ["accounts", ACCOUNTS],
+      ["calendars", CALENDARS],
+      ["rules", RULES],
+      ["status", STATUS],
+      ["events", EVENTS],
+      // Spacing and key order as sent: the CLI does not parse and print again.
+      ["accounts", '{ "truncated": false,\n  "accounts": [] }\n'],
+    ] as const) {
+      const ran = await cli([command, "--json"], answering(body));
+      expect(ran).toEqual({
+        code: 0,
+        stdout: body.endsWith("\n") ? body : `${body}\n`,
+        stderr: "",
+      });
+    }
+  });
+
+  it("prints a problem of the API unchanged on stdout and exits with its code", async () => {
+    const problem = problemAnswer("forbidden", 403, "This token may not read events.");
+    const body = await problem.clone().text();
+    const ran = await cli(["events", "--json"], fakeFetch(() => problem).fetch);
+    expect(ran).toEqual({
+      code: PROBLEM_EXIT.forbidden,
+      stdout: `${body}\n`,
+      stderr: "slotmirror: This token may not read events.\n",
+    });
+  });
+});
+
+describe("events options", () => {
+  it("passes the options as the query parameters of /events", async () => {
+    const { fetch, requests } = fakeFetch(() => jsonAnswer(EVENTS));
+    const ran = await cli(
+      [
+        "events",
+        "--from",
+        "2026-05-04",
+        "--to=2026-05-09",
+        "--calendar",
+        "Work",
+        "--calendar",
+        "Home",
+        "--account",
+        "me@example.com",
+        "--time-zone",
+        "Europe/Vienna",
+        "--query",
+        "standup",
+        "--include-mirrors",
+      ],
+      fetch,
+    );
+    expect(ran.code).toBe(0);
+    const query = new URL(requests[0]?.url ?? "").searchParams;
+    expect([...query]).toEqual([
+      ["start", "2026-05-04"],
+      ["end", "2026-05-09"],
+      ["timeZone", "Europe/Vienna"],
+      ["accounts", "me@example.com"],
+      ["calendars", "Work"],
+      ["calendars", "Home"],
+      ["query", "standup"],
+      ["includeMirrors", "true"],
+    ]);
+  });
+
+  it("sends no parameter that was not given", async () => {
+    const { fetch, requests } = fakeFetch(() => jsonAnswer(EVENTS));
+    await cli(["events"], fetch);
+    expect(requests[0]?.url).toBe("https://sync.example.com/api/v1/events");
+  });
+});
+
+describe("exit codes", () => {
+  it("gives each code of the error catalog its own exit code", async () => {
+    const seen = new Set<number>();
+    for (const code of ERROR_CODES) {
+      const ran = await cli(
+        ["status"],
+        fakeFetch(() => problemAnswer(code, 400, "Refused.")).fetch,
+      );
+      expect(ran.code).toBe(PROBLEM_EXIT[code]);
+      seen.add(ran.code);
+    }
+    expect(seen.size).toBe(ERROR_CODES.length);
+    for (const reserved of Object.values(EXIT)) expect(seen.has(reserved)).toBe(false);
+  });
+
+  it("names the wait of a daily limit and the variable of a refused token", async () => {
+    const limit = await cli(
+      ["status"],
+      fakeFetch(() => problemAnswer("limit", 429, "Daily limit reached.", { "retry-after": "60" }))
+        .fetch,
+    );
+    expect(limit.stderr).toBe("slotmirror: Daily limit reached. Try again in 60 s.\n");
+    const refused = await cli(
+      ["status"],
+      fakeFetch(() => problemAnswer("unauthorized", 401, "Invalid token.")).fetch,
+    );
+    expect(refused.stderr).toBe("slotmirror: Invalid token. Check SLOTMIRROR_TOKEN.\n");
+  });
+
+  it("exits 11 without an answer and 1 for an answer that is not the API's", async () => {
+    const network = await cli(
+      ["accounts"],
+      fakeFetch(() => {
+        throw new TypeError("fetch failed");
+      }).fetch,
+    );
+    expect(network.code).toBe(EXIT.network);
+    expect(network.stderr).toBe(
+      "slotmirror: no answer from https://sync.example.com: fetch failed\n",
+    );
+    const html = new Response("<html></html>", {
+      status: 404,
+      headers: { "content-type": "text/html" },
+    });
+    const unexpected = await cli(["accounts", "--json"], fakeFetch(() => html).fetch);
+    expect(unexpected.code).toBe(EXIT.unexpected);
+    expect(unexpected.stdout).toBe("");
+    expect(unexpected.stderr).toMatch(
+      /did not answer as the slotmirror REST API \(HTTP 404, text\/html\)/,
+    );
+  });
+
+  it("names the address of a redirect and exits 1", async () => {
+    const moved = new Response(null, {
+      status: 308,
+      headers: { location: "https://new.example.com/api/v1/status" },
+    });
+    const ran = await cli(["status"], fakeFetch(() => moved).fetch);
+    expect(ran).toEqual({
+      code: EXIT.unexpected,
+      stdout: "",
+      stderr:
+        "slotmirror: https://sync.example.com redirected to https://new.example.com/api/v1/status. " +
+        "Set SLOTMIRROR_URL to the address that answers.\n",
+    });
+  });
+
+  it("refuses a wrong command line with exit 2 and calls nothing", async () => {
+    const { fetch, requests } = fakeFetch(() => jsonAnswer(ACCOUNTS));
+    for (const argv of [
+      [],
+      ["unknown"],
+      ["accounts", "--from", "2026-05-04"],
+      ["accounts", "extra"],
+      ["events", "--from"],
+      ["events", "--from", "a", "--from", "b"],
+      ["events", "--json=yes"],
+    ]) {
+      const ran = await cli(argv, fetch);
+      expect(ran.code, argv.join(" ")).toBe(EXIT.usage);
+      expect(ran.stdout).toBe("");
+      expect(ran.stderr).not.toBe("");
+    }
+    expect(requests).toHaveLength(0);
+  });
+
+  it("exits 2 without an address and 4 without a token, before any call", async () => {
+    const { fetch, requests } = fakeFetch(() => jsonAnswer(ACCOUNTS));
+    const noUrl = await cli(["accounts"], fetch, { SLOTMIRROR_TOKEN: TOKEN });
+    expect(noUrl).toMatchObject({
+      code: EXIT.usage,
+      stderr: expect.stringMatching(/SLOTMIRROR_URL/),
+    });
+    const noToken = await cli(["accounts"], fetch, {
+      SLOTMIRROR_URL: URL_OK,
+      SLOTMIRROR_TOKEN: " ",
+    });
+    expect(noToken).toMatchObject({
+      code: PROBLEM_EXIT.unauthorized,
+      stderr: expect.stringMatching(/SLOTMIRROR_TOKEN/),
+    });
+    const plainHttp = await cli(["accounts"], fetch, {
+      SLOTMIRROR_URL: "http://sync.example.com",
+      SLOTMIRROR_TOKEN: TOKEN,
+    });
+    expect(plainHttp).toMatchObject({ code: EXIT.usage, stderr: expect.stringMatching(/https/) });
+    expect(requests).toHaveLength(0);
+  });
+
+  it("prints help and the version with exit 0 and without credentials", async () => {
+    const { fetch, requests } = fakeFetch(() => jsonAnswer(ACCOUNTS));
+    const help = await cli(["--help"], fetch, {});
+    expect(help.code).toBe(0);
+    expect(help.stdout).toMatch(/^Usage: slotmirror <command>/);
+    for (const command of ["accounts", "calendars", "rules", "status", "events"]) {
+      expect(help.stdout).toContain(`  ${command} `);
+    }
+    const events = await cli(["events", "-h"], fetch, {});
+    expect(events.stdout).toContain("--calendar NAME");
+    expect((await cli(["--version"], fetch, {})).stdout).toMatch(/^\d+\.\d+\.\d+\n$/);
+    expect(requests).toHaveLength(0);
+  });
+});
