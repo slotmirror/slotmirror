@@ -23,6 +23,7 @@ import {
 } from "./pages/next/public";
 import { render } from "./render";
 import { mcp } from "./mcp";
+import { REST_BASE, restApi } from "./api";
 import { auth } from "./routes/auth";
 import { dev } from "./routes/dev";
 import { mountAppPages, overviewPage } from "./routes/next";
@@ -105,6 +106,7 @@ app.post("/webhooks/google", async (c) => {
 
 // Before the language and session middleware: the bearer token is the only credential here.
 app.route("/mcp", mcp);
+app.route(REST_BASE, restApi);
 // OAuth metadata, registration, token and revocation: server to server, without cookies.
 app.route("/", oauthApi);
 

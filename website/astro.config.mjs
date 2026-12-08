@@ -95,6 +95,7 @@ export default defineConfig({
             { label: "Google OAuth client", slug: "docs/google-setup" },
             { label: "Push notifications", slug: "docs/push-notifications" },
             { label: "MCP server", slug: "docs/mcp" },
+            { label: "REST API", slug: "docs/rest-api" },
             { label: "Updating your deployment", slug: "docs/updating" },
           ],
         },

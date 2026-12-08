@@ -16,14 +16,21 @@ export type RouteNeed = Action | "public";
 
 /**
  * Every route of the app, as "METHOD path" with Hono's path pattern. A route that is missing here
- * answers 404 to everyone; a test fails for it. `/mcp` and `/oauth/token` run before the session,
- * so this table only names their action: `src/mcp.ts` and `src/mcp-oauth.ts` check it.
+ * answers 404 to everyone; a test fails for it. `/mcp`, `/api/v1` and `/oauth/token` run before the
+ * session, so this table only names their action: `src/mcp.ts`, `src/api/rest.ts` and
+ * `src/mcp-oauth.ts` check it.
  */
 export const ROUTE_NEEDS: Readonly<Record<string, RouteNeed>> = {
   "GET /healthz": "public",
   "POST /webhooks/microsoft": "public",
   "POST /webhooks/google": "public",
   "POST /mcp": "mcp:read",
+  "GET /api/v1/openapi.json": "public",
+  "GET /api/v1/accounts": "mcp:read",
+  "GET /api/v1/calendars": "mcp:read",
+  "GET /api/v1/rules": "mcp:read",
+  "GET /api/v1/status": "mcp:read",
+  "GET /api/v1/events": "events:read",
   "GET /.well-known/oauth-protected-resource": "public",
   "GET /.well-known/oauth-protected-resource/mcp": "public",
   "GET /.well-known/oauth-authorization-server": "public",

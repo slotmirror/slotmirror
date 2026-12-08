@@ -242,12 +242,15 @@ export const en = {
       "Read-only view of the user's slotmirror deployment. A rule mirrors one direction, from a source calendar to a target calendar. Block counts come from the last sync run, not from the calendar. `list_events`, if offered, reads the calendars; private events show no title, and blocks that slotmirror wrote are left out unless asked for.",
     titles: {
       list_accounts: "Connected accounts",
+      list_calendars: "Calendars",
       list_rules: "Sync rules",
       get_sync_status: "Sync status",
       list_events: "Calendar events",
     },
     tools: {
       list_accounts: "List the connected calendar accounts and whether one needs reconnecting.",
+      list_calendars:
+        "List the calendars of the connected accounts: which ones `list_events` reads (`source`), and which ones the account can write to.",
       list_rules:
         "List the sync rules. Each rule is one direction from a source calendar to a target calendar, with its detail level and which filters are on.",
       get_sync_status:
@@ -283,6 +286,15 @@ export const en = {
       internal: "The server failed. Try again later.",
       membersOff:
         "An admin of this deployment turned MCP off for members. The token stays and works again once an admin turns it back on.",
+    },
+  },
+  /** Texts of the REST API that MCP does not share. The rest comes from `mcp.errors`. */
+  api: {
+    errors: {
+      noParameters: "This operation takes no query parameters.",
+      notFound: "No such resource.",
+      methodNotAllowed: "Only GET is allowed here.",
+      forbidden: "This credential may not read this resource.",
     },
   },
   tokens: {

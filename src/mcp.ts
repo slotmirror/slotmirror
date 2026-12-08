@@ -1,16 +1,13 @@
 import { Hono, type Context } from "hono";
 import { bodyLimit } from "hono/body-limit";
 import * as z from "zod/mini";
-import { authenticate } from "./api/authenticate";
-import { OPERATIONS, type Operation, type Problem } from "./api/operations";
-import { reserveToolCall, settleToolCall } from "./api-tokens";
+import { apiMessages, authenticate, callErrorText, invokeOperation, OPERATIONS } from "./api";
+import type { Operation } from "./api";
 import type { AppEnv } from "./app-env";
 import { APP_NAME } from "./brand";
 import { mcpEnabled, mcpEventsEnabled, setupStatus } from "./config";
-import { countingRows } from "./d1-rows";
 import { OAUTH_SCOPE, oauthIssuer, resourceMetadataUrl } from "./mcp-oauth";
-import { i18nFor, type Messages } from "./i18n";
-import { MAX_WINDOW_DAYS } from "./mcp-events";
+import type { Messages } from "./i18n";
 import { can } from "./permissions";
 import { log } from "./telemetry";
 import { buildVersionLabel } from "./version";
@@ -33,8 +30,6 @@ const VERSION_META = "io.modelcontextprotocol/protocolVersion";
 const SERVER_INFO_META = "io.modelcontextprotocol/serverInfo";
 
 const MAX_BODY_BYTES = 64 * 1024;
-/** Rows that the token check and the reservation read, about, charged to every call. */
-const CHECK_ROWS = 8;
 const CACHE_TTL_MS = 3_600_000;
 
 const PARSE_ERROR = -32700;
@@ -75,23 +70,8 @@ function mayCall(c: Context<AppEnv>, tool: Operation): boolean {
   return can(user, tool.permission, credential);
 }
 
-function problemText(t: Messages["mcp"], problem: Problem): string {
-  switch (problem) {
-    case "noArguments":
-      return t.errors.unexpectedArguments;
-    case "arguments":
-      return t.errors.eventArguments;
-    case "time":
-      return t.errors.eventTime;
-    case "zone":
-      return t.errors.eventZone;
-    case "window":
-      return t.errors.eventWindow(MAX_WINDOW_DAYS);
-  }
-}
-
 function messages(c: Context<AppEnv>): Messages["mcp"] {
-  return i18nFor(/^\s*de\b/i.test(c.req.header("accept-language") ?? "") ? "de" : "en").t.mcp;
+  return apiMessages(c.req.raw).mcp;
 }
 
 function rpcError(
@@ -388,39 +368,20 @@ async function callTool(
   const tool = OPERATIONS.find((candidate) => candidate.name === message.params?.name);
   if (!tool || !mayCall(c, tool))
     return rpcError(c, 200, message.id, INVALID_PARAMS, t.errors.unknownTool);
-  // Since 2025-11-25, input errors are tool errors: the model reads them and can correct the call.
-  const toolError = (text: string) => respond({ content: [{ type: "text", text }], isError: true });
-  const prepared = tool.prepare(message.params?.arguments ?? {});
-  if ("problem" in prepared) return toolError(problemText(t, prepared.problem));
   const user = c.get("user");
   if (!user) throw new Error("the MCP route requires a user");
-  const reserved = await reserveToolCall(c.env.DB, user.id);
-  if (reserved.outcome !== "ok") {
-    const refusal = {
-      user: t.errors.dailyLimit,
-      userRows: t.errors.userRowLimit,
-      deployment: t.errors.deploymentLimit,
-      day: t.errors.dayChanged,
-    }[reserved.outcome];
-    return toolError(refusal);
-  }
-  const counted = countingRows(c.env.DB);
-  try {
-    const outcome = await prepared.run({ ...c.env, DB: counted.db }, user);
-    if ("problem" in outcome) return toolError(problemText(t, outcome.problem));
-    const { data } = outcome;
+  // Since 2025-11-25, input errors are tool errors: the model reads them and can correct the call.
+  // Limits and failures are tool errors too, so that the agent can tell the user what happened.
+  const outcome = await invokeOperation(c.env, user, tool, message.params?.arguments ?? {});
+  if ("error" in outcome) {
     return respond({
-      content: [{ type: "text", text: JSON.stringify(data) }],
-      structuredContent: data,
-    });
-  } catch (error) {
-    log.error("mcp.tool_failed", { tool: tool.name }, error);
-    return toolError(t.errors.toolFailed);
-  } finally {
-    // A failed count must not cost the user an answer that is ready.
-    const rows = counted.rows() + CHECK_ROWS;
-    await settleToolCall(c.env.DB, user.id, reserved.day, rows).catch((error: unknown) => {
-      log.error("mcp.usage_count_failed", {}, error);
+      content: [{ type: "text", text: callErrorText(t.errors, outcome.error) }],
+      isError: true,
     });
   }
+  const { data } = outcome;
+  return respond({
+    content: [{ type: "text", text: JSON.stringify(data) }],
+    structuredContent: data,
+  });
 }
