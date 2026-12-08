@@ -57,6 +57,7 @@ claude mcp add --transport http slotmirror https://sync.example.com/mcp \
 | Tool              | Answer                                                                  |
 | ----------------- | ----------------------------------------------------------------------- |
 | `list_accounts`   | Connected accounts, and whether one needs reconnecting                  |
+| `list_calendars`  | Calendars of the accounts: default, source, writable                    |
 | `list_rules`      | Rules: source, target, detail level, buffers, which filters are on      |
 | `get_sync_status` | For each rule: state of the last run, its changes, blocks in the target |
 | `list_events`     | Events of all source calendars in a window. Only if allowed, see below  |

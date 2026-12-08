@@ -1,27 +1,26 @@
 import type * as z from "zod/mini";
 import type { Messages } from "../i18n";
-import {
-  LIST_EVENTS_INPUT_SCHEMA,
-  listEvents,
-  parseListEventsInput,
-  type ListEventsProblem,
-} from "../mcp-events";
+import { LIST_EVENTS_INPUT_SCHEMA, listEvents, parseListEventsInput } from "../mcp-events";
 import outputSchemas from "../mcp-output-schemas.json";
 import type { Action } from "../permissions";
 import {
   accountsAnswer,
+  calendarsAnswer,
   eventsAnswer,
   readAccounts,
+  readCalendars,
   readRules,
   readSyncStatus,
   rulesAnswer,
   statusAnswer,
 } from "../read-model";
 import type { CurrentUser } from "../users";
+import type { Problem } from "./errors";
 
 /**
  * The operations of the API, each once. MCP builds `tools/list` and dispatches `tools/call` from
- * this list; REST and the CLI will use the same list. Every operation reads; none writes.
+ * this list, REST its routes below `/api/v1`, and the OpenAPI document its paths. Every operation
+ * reads; none writes.
  *
  * Each handler calls a view function. The field allowlist of each answer stays in
  * `src/read-model.ts`, and no handler holds SQL.
@@ -36,22 +35,31 @@ export type OperationName = keyof Messages["mcp"]["tools"];
  */
 export type DataSource = "d1" | "account-read";
 
-/** Why an operation refused its arguments. Each has a text in the catalog that a model can read. */
-export type Problem = "noArguments" | ListEventsProblem;
-
 export type OperationRun = (
   env: Env,
   user: CurrentUser,
 ) => Promise<{ data: object } | { problem: Problem }>;
 
+/**
+ * The JSON Schema of an operation's arguments. Each argument is a string, a boolean or a list of
+ * strings, so that REST can take it as a query parameter of the same name.
+ */
+export interface InputSchema {
+  type: "object";
+  properties: Readonly<Record<string, { type: "string" | "boolean" | "array" }>>;
+  additionalProperties: false;
+}
+
 export interface Operation {
   /** Also the key of the title and description in `mcp.titles` and `mcp.tools` of `src/i18n/`. */
   name: OperationName;
+  /** The REST resource below `/api/v1`, read with GET. Its query parameters are the arguments. */
+  path: `/${string}`;
   /** The permission that the user and the credential must both have. */
   permission: Action;
   source: DataSource;
   /** JSON Schema of the arguments, as served. Parsing uses the `zod/mini` schema in `prepare`. */
-  inputSchema: object;
+  inputSchema: InputSchema;
   /** The strict answer shape in `src/read-model.ts`. */
   output: z.ZodMiniType;
   /**
@@ -63,7 +71,7 @@ export interface Operation {
   prepare(args: unknown): { problem: Problem } | { run: OperationRun };
 }
 
-const NO_INPUT = { type: "object", properties: {}, additionalProperties: false };
+const NO_INPUT: InputSchema = { type: "object", properties: {}, additionalProperties: false };
 
 /** An operation without arguments. Any argument, also an empty list, is refused. */
 function withoutInput(
@@ -79,6 +87,7 @@ function withoutInput(
 export const OPERATIONS: readonly Operation[] = [
   {
     name: "list_accounts",
+    path: "/accounts",
     permission: "mcp:read",
     source: "d1",
     inputSchema: NO_INPUT,
@@ -87,7 +96,18 @@ export const OPERATIONS: readonly Operation[] = [
     prepare: withoutInput((env, user) => readAccounts(env.DB, user.id)),
   },
   {
+    name: "list_calendars",
+    path: "/calendars",
+    permission: "mcp:read",
+    source: "d1",
+    inputSchema: NO_INPUT,
+    output: calendarsAnswer,
+    outputSchema: outputSchemas.list_calendars,
+    prepare: withoutInput((env, user) => readCalendars(env.DB, user.id)),
+  },
+  {
     name: "list_rules",
+    path: "/rules",
     permission: "mcp:read",
     source: "d1",
     inputSchema: NO_INPUT,
@@ -97,6 +117,7 @@ export const OPERATIONS: readonly Operation[] = [
   },
   {
     name: "get_sync_status",
+    path: "/status",
     permission: "mcp:read",
     source: "d1",
     inputSchema: NO_INPUT,
@@ -106,6 +127,7 @@ export const OPERATIONS: readonly Operation[] = [
   },
   {
     name: "list_events",
+    path: "/events",
     permission: "events:read",
     source: "account-read",
     inputSchema: LIST_EVENTS_INPUT_SCHEMA,

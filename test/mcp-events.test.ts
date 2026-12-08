@@ -188,11 +188,17 @@ describe("who may call list_events", () => {
     const { token, plainToken } = await user();
     expect(await toolNames(token)).toEqual([
       "list_accounts",
+      "list_calendars",
       "list_rules",
       "get_sync_status",
       "list_events",
     ]);
-    expect(await toolNames(plainToken)).toEqual(["list_accounts", "list_rules", "get_sync_status"]);
+    expect(await toolNames(plainToken)).toEqual([
+      "list_accounts",
+      "list_calendars",
+      "list_rules",
+      "get_sync_status",
+    ]);
     const refused = await callRaw(plainToken, {});
     expect(refused.error?.code).toBe(-32602);
     expect(refused.result).toBeUndefined();

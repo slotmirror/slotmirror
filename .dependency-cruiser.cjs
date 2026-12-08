@@ -36,11 +36,12 @@ module.exports = {
     {
       name: "mcp-tool-handlers-query-through-read-model",
       comment:
-        "MCP tool handlers hold no SQL. Each query is a function in src/read-model.ts, " +
+        "MCP tool handlers and the REST API in src/api/ hold no SQL. Each query is a function " +
+        "in src/read-model.ts, " +
         "src/api-tokens.ts, src/audit.ts or src/mcp-oauth.ts, so that a later hosting adapter " +
         "can replace D1.",
       severity: "error",
-      from: { path: "^src/(mcp(-events)?\\.ts|api/operations\\.ts)$" },
+      from: { path: "^src/(mcp(-events)?\\.ts|api/[^/]+\\.ts)$" },
       to: {
         path: sqlModules.map((file) => `^${escape(file)}$`),
         pathNot: ["^src/(read-model|api-tokens|audit|mcp-oauth)\\.ts$"],

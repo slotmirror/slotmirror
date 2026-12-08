@@ -48,11 +48,13 @@ export const securityHeaders: MiddlewareHandler<AppEnv> = async (c, next) => {
 };
 
 /**
- * Endpoints that providers call server to server. They authenticate with their own secret (a
- * client state or a channel token), never with the session cookie. `/mcp` needs no entry: it is
- * mounted before this guard runs and checks its own Origin.
+ * Endpoints that other servers and API clients call. They authenticate with their own secret (a
+ * client state, a channel token or a bearer token), never with the session cookie. `/mcp` needs no
+ * entry: it is mounted before this guard runs and checks its own Origin. The REST API is mounted
+ * before it too; its entry keeps a client's request away from the HTML refusal page if the order
+ * changes.
  */
-const SERVER_TO_SERVER = [/^\/webhooks\//];
+const SERVER_TO_SERVER = [/^\/webhooks\//, /^\/api\/v1\//];
 
 const SAFE_METHODS = new Set(["GET", "HEAD", "OPTIONS"]);
 

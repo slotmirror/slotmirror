@@ -13,7 +13,7 @@ import {
   USER_DAILY_ROWS,
   settleToolCall,
 } from "../src/api-tokens";
-import { accountsAnswer, rulesAnswer, statusAnswer } from "../src/read-model";
+import { accountsAnswer, calendarsAnswer, rulesAnswer, statusAnswer } from "../src/read-model";
 import worker from "../src/index";
 import { addAccount, BASE, signIn } from "./helpers";
 
@@ -507,6 +507,7 @@ describe("protocol", () => {
     }[];
     expect(tools.map((tool) => tool.name)).toEqual([
       "list_accounts",
+      "list_calendars",
       "list_rules",
       "get_sync_status",
     ]);
@@ -531,6 +532,7 @@ describe("protocol", () => {
     const served = Object.fromEntries(tools.map((tool) => [tool.name, tool.outputSchema]));
     expect(served).toEqual({
       list_accounts: portable(zm.toJSONSchema(accountsAnswer, { io: "output" })),
+      list_calendars: portable(zm.toJSONSchema(calendarsAnswer, { io: "output" })),
       list_rules: portable(zm.toJSONSchema(rulesAnswer, { io: "output" })),
       get_sync_status: portable(zm.toJSONSchema(statusAnswer, { io: "output" })),
     });
