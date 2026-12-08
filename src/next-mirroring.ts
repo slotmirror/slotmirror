@@ -274,6 +274,7 @@ export async function saveOtherRule(
   const version = otherRuleVersion(state, ruleId);
   if (!entry || version === null) return refuse(t.next.mirroring.notSaved.gone);
   if (isStale(form, version)) return CONFLICT;
+  if (!form.has("ruleSkipCategoriesShown")) return SAVED;
   const names = categoryNames(ruleSkipCategoriesField(form));
   if (names.join("\n") === entry.rule.options.ruleSkipCategories.join("\n")) return SAVED;
   const details: RuleDetails = { otherRuleSkipCategories: [{ ruleId, names }] };

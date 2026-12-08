@@ -138,6 +138,21 @@ describe("other rules on the mirroring page", () => {
     expect(html).toContain(de.next.mirroring.otherRules.title);
   });
 
+  it("draws no panel for a rule of another user", async () => {
+    const owner = await signIn("orpeek-owner@org.example");
+    await addAccount(owner.user.id, "orpeek-w", "microsoft");
+    await addOtherRule(
+      owner.user.id,
+      "orpeek-rule",
+      "orpeek-w",
+      '{"ruleSkipCategories":["Secret"]}',
+    );
+    const { cookie } = await signIn("orpeek@org.example");
+    const html = await (await get("/mirroring?r=orpeek-rule", cookie)).text();
+    expect(html).not.toContain('name="ruleSkipCategories"');
+    expect(html).not.toContain("Secret");
+  });
+
   it("offers colour boxes for a Google source", async () => {
     const { cookie, googleRule } = await setup("orgoogle");
     const html = await (await get(`/mirroring?r=${googleRule}`, cookie)).text();
@@ -202,6 +217,46 @@ describe("saving the skip list of another rule", () => {
     expect(response.status).toBe(400);
     expect(await response.text()).toContain(en.next.mirroring.fieldErrors.onlyGoogle);
     expect(await storedOptions(googleRule)).toEqual({});
+  });
+
+  it("keeps the other options of a rule that has its own", async () => {
+    const { user, cookie } = await signIn("orkeep@org.example");
+    await addAccount(user.id, "orkeep-w", "microsoft");
+    await addOtherRule(
+      user.id,
+      "orkeep-rule",
+      "orkeep-w",
+      '{"detailLevel":"title","onlyCategories":["Team"],"blockColor":"red"}',
+    );
+    const version = await panelVersion("orkeep-rule", cookie);
+    await postForm(
+      ruleForm("orkeep-rule", version, { ruleSkipCategories: "Work Blocker" }),
+      cookie,
+    );
+    expect(await storedOptions("orkeep-rule")).toMatchObject({
+      ruleSkipCategories: ["Work Blocker"],
+      detailLevel: "title",
+      onlyCategories: ["Team"],
+      blockColor: "red",
+    });
+  });
+
+  it("leaves the list alone if the form does not carry the field", async () => {
+    const { user, cookie } = await signIn("ornofield@org.example");
+    await addAccount(user.id, "ornofield-w", "microsoft");
+    await addOtherRule(
+      user.id,
+      "ornofield-rule",
+      "ornofield-w",
+      '{"ruleSkipCategories":["Work Blocker"]}',
+    );
+    const version = await panelVersion("ornofield-rule", cookie);
+    const { ruleSkipCategoriesShown: _shown, ...form } = ruleForm("ornofield-rule", version, {});
+    const response = await postForm(form, cookie);
+    expect(response.status).toBe(303);
+    expect(await storedOptions("ornofield-rule")).toMatchObject({
+      ruleSkipCategories: ["Work Blocker"],
+    });
   });
 
   it("refuses a rule of another user and leaves it unchanged", async () => {
