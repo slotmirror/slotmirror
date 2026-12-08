@@ -31,7 +31,25 @@ module.exports = {
         "workspace packages are not deployed.",
       severity: "error",
       from: { path: "^src/" },
-      to: { path: "^(test|suite|scripts|website|waitlist)/" },
+      to: { path: "^(test|suite|scripts|website|waitlist|cli)/" },
+    },
+    {
+      name: "cli-not-to-worker",
+      comment:
+        "The CLI in cli/ ships as its own npm package and talks to the Worker over HTTP only. " +
+        "Its types come from the OpenAPI document (cli/src/client/api.gen.ts), not from src/.",
+      severity: "error",
+      from: { path: "^cli/src/" },
+      to: { path: "^(src|test|suite|scripts|website|waitlist)/" },
+    },
+    {
+      name: "cli-client-standalone",
+      comment:
+        "The REST client in cli/src/client/ is the later SDK. It does not depend on the " +
+        "commands, the output or the Node entry of the CLI.",
+      severity: "error",
+      from: { path: "^cli/src/client/" },
+      to: { path: "^cli/src/", pathNot: "^cli/src/client/" },
     },
     {
       name: "mcp-tool-handlers-query-through-read-model",
