@@ -575,7 +575,7 @@
             "name": "calendars",
             "in": "query",
             "required": false,
-            "description": "Only calendars with these names.",
+            "description": "Only these calendars, by name or ID.",
             "schema": {
               "type": "array",
               "maxItems": 25,

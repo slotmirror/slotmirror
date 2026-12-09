@@ -98,7 +98,7 @@ Arguments, all optional:
 | `start`, `end`   | A date (`2026-05-04`, midnight in `timeZone`) or a date and time with an offset            |
 | `timeZone`       | IANA zone for dates and for the times in the answer. Default: your working hours, else UTC |
 | `accounts`       | Only these accounts, by ID or address                                                      |
-| `calendars`      | Only calendars with these names                                                            |
+| `calendars`      | Only these calendars, by name or ID                                                        |
 | `query`          | Only events whose shown title or location contains this text                               |
 | `includeMirrors` | Also list the blocks that slotmirror wrote                                                 |
 
