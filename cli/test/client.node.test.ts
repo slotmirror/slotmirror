@@ -84,6 +84,32 @@ describe("the REST client", () => {
     }
   });
 
+  it("allows plain http to the loopback host itself, not to a name that starts with it", () => {
+    for (const address of [
+      "http://localhost.evil.com",
+      "http://127.0.0.1.nip.io",
+      "http://localhost.",
+    ]) {
+      expect(() => apiBaseUrl(address), address).toThrow(/https:\/\//);
+    }
+    expect(() => apiBaseUrl("http://localhost@evil.com")).toThrow(/user name/);
+    // The URL parser lowercases the host, so this is localhost.
+    expect(apiBaseUrl("http://LOCALHOST:8787").href).toBe("http://localhost:8787/api/v1");
+  });
+
+  it("refuses a token that is not visible ASCII, without naming the token", () => {
+    for (const token of [`${TOKEN}\nx`, `${TOKEN} x`, `${TOKEN}\u00e4`, `${TOKEN}\u0000`]) {
+      let message = "";
+      try {
+        createClient({ baseUrl: "https://sync.example.com", token });
+      } catch (error) {
+        message = (error as Error).message;
+      }
+      expect(message).toMatch(/token/);
+      expect(message).not.toContain(TOKEN);
+    }
+  });
+
   it("returns the answer as data and as the body that the server sent", async () => {
     const body = '{"accounts":[{"id":"a"}],  "truncated":false}';
     const { fetch } = fakeFetch(() => jsonAnswer(body));
@@ -108,13 +134,27 @@ describe("the REST client", () => {
     });
   });
 
+  it("returns a problem with a code that this client does not know yet", async () => {
+    const { fetch } = fakeFetch(() => problemAnswer("future_code", 409, "Something new."));
+    const client = createClient({ baseUrl: "https://sync.example.com", token: TOKEN, fetch });
+    const result = await client.listRules();
+    expect(result.ok ? "ok" : result.error).toMatchObject({
+      kind: "problem",
+      status: 409,
+      problem: { code: "future_code", detail: "Something new." },
+    });
+  });
+
   it("names an answer that is not the API's as unexpected", async () => {
     for (const answer of [
       new Response("<html>Not found</html>", {
         status: 404,
         headers: { "content-type": "text/html" },
       }),
-      problemAnswer("no_such_code", 400, "x"),
+      new Response('{"code":"limit","status":429}', {
+        status: 429,
+        headers: { "content-type": "application/problem+json" },
+      }),
       jsonAnswer("not json"),
       jsonAnswer("null"),
     ]) {

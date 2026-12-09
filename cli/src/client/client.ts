@@ -12,10 +12,16 @@ import {
  * only web APIs, so it runs in Node, a browser or a Worker.
  *
  * A call never throws for an answer of the server or a failed connection: it returns a result
- * that names the error. Only a wrong `baseUrl` throws, in `createClient`.
+ * that names the error. Only a wrong `baseUrl`, token or user agent throws, in `createClient`.
  */
 
 export type ErrorCode = Problem["code"];
+
+/**
+ * An `application/problem+json` answer. `code` is a code of the error catalog, or a newer code
+ * that this client does not know yet; `isErrorCode` tells them apart.
+ */
+export type ApiProblem = Omit<Problem, "code"> & { code: string };
 
 /** The transport. `globalThis.fetch` by default; tests and other runtimes pass their own. */
 export type Fetch = (request: Request) => Promise<Response>;
@@ -38,7 +44,7 @@ export type ApiError =
   | {
       kind: "problem";
       status: number;
-      problem: Problem;
+      problem: ApiProblem;
       body: string;
       /** Seconds from `Retry-After`, sent with the code `limit`. */
       retryAfterSeconds?: number;
@@ -83,6 +89,20 @@ export const API_BASE_PATH = "/api/v1";
 const DEFAULT_TIMEOUT_MS = 30_000;
 const LOOPBACK_HOSTS = new Set(["localhost", "127.0.0.1", "[::1]"]);
 const KNOWN_CODES: ReadonlySet<string> = new Set(ERROR_CODES);
+/** Visible ASCII. Anything else is not a token, and a line break would end the header. */
+const TOKEN_TEXT = /^[\x21-\x7e]+$/;
+/** Visible ASCII and the space. */
+const HEADER_TEXT = /^[\x20-\x7e]+$/;
+
+/** Whether `code` is a code of the error catalog that this client knows. */
+export function isErrorCode(code: string): code is ErrorCode {
+  return KNOWN_CODES.has(code);
+}
+
+/** Whether `token` can be a token: visible ASCII only, no space or line break. */
+export function isTokenText(token: string): boolean {
+  return TOKEN_TEXT.test(token);
+}
 
 /**
  * The URL of the API below a deployment's address. A token goes over HTTPS only; plain HTTP is
@@ -118,15 +138,10 @@ function queryOf(parameters: Readonly<Record<string, unknown>>): URLSearchParams
   return query;
 }
 
-function isProblem(value: unknown): value is Problem {
+function isProblem(value: unknown): value is ApiProblem {
   if (typeof value !== "object" || value === null) return false;
   const { code, status, detail } = value as Record<string, unknown>;
-  return (
-    typeof code === "string" &&
-    KNOWN_CODES.has(code) &&
-    typeof status === "number" &&
-    typeof detail === "string"
-  );
+  return typeof code === "string" && typeof status === "number" && typeof detail === "string";
 }
 
 function parseJson(body: string): unknown {
@@ -153,6 +168,13 @@ function networkMessage(error: unknown): string {
 
 export function createClient(options: ClientOptions): SlotmirrorClient {
   const base = apiBaseUrl(options.baseUrl);
+  // The message never names the token: a caller may print it.
+  if (!isTokenText(options.token)) {
+    throw new TypeError("The token holds a character that a token cannot hold, such as a space.");
+  }
+  if (options.userAgent !== undefined && !HEADER_TEXT.test(options.userAgent)) {
+    throw new TypeError("The user agent must be visible ASCII.");
+  }
   const transport: Fetch = options.fetch ?? ((request) => globalThis.fetch(request));
   const timeoutMs = options.timeoutMs ?? DEFAULT_TIMEOUT_MS;
 
@@ -168,15 +190,16 @@ export function createClient(options: ClientOptions): SlotmirrorClient {
       authorization: `Bearer ${options.token}`,
     };
     if (options.userAgent) headers["user-agent"] = options.userAgent;
+    // Outside the try: only an error of the transport becomes a network error with its message.
+    // "manual", not "error": workerd refuses "error". A redirect ends the call below.
+    const request = new Request(url, {
+      headers,
+      redirect: "manual",
+      signal: AbortSignal.timeout(timeoutMs),
+    });
     let response: Response;
     let body: string;
     try {
-      // "manual", not "error": workerd refuses "error". A redirect ends the call below.
-      const request = new Request(url, {
-        headers,
-        redirect: "manual",
-        signal: AbortSignal.timeout(timeoutMs),
-      });
       response = await transport(request);
       body = await response.text();
     } catch (error) {

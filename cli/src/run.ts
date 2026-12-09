@@ -1,5 +1,12 @@
 import { optionHelp, parseArgs, type OptionSpecs } from "./args.ts";
-import { createClient, type ApiError, type Fetch, type SlotmirrorClient } from "./client/index.ts";
+import {
+  createClient,
+  isErrorCode,
+  isTokenText,
+  type ApiError,
+  type Fetch,
+  type SlotmirrorClient,
+} from "./client/index.ts";
 import { COMMANDS, type Command } from "./commands/index.ts";
 import { TOKEN_VARIABLE, URL_VARIABLE, type CredentialStore } from "./credentials.ts";
 import { EXIT, PROBLEM_EXIT } from "./exit-codes.ts";
@@ -58,7 +65,8 @@ function commandUsage(command: Command): string[] {
   ];
 }
 
-const lines = (text: readonly string[]): string => `${text.join("\n")}\n`;
+/** Lines for the terminal, each without control or invisible characters. */
+const lines = (text: readonly string[]): string => `${text.map(plain).join("\n")}\n`;
 
 const withNewline = (body: string): string => (body.endsWith("\n") ? body : `${body}\n`);
 
@@ -71,7 +79,8 @@ function report(error: ApiError, json: boolean, origin: string, deps: RunDepende
         error.retryAfterSeconds === undefined ? "" : ` Try again in ${error.retryAfterSeconds} s.`;
       const hint = error.problem.code === "unauthorized" ? ` Check ${TOKEN_VARIABLE}.` : "";
       deps.stderr(`slotmirror: ${plain(error.problem.detail)}${wait}${hint}\n`);
-      return PROBLEM_EXIT[error.problem.code];
+      const { code } = error.problem;
+      return isErrorCode(code) ? PROBLEM_EXIT[code] : EXIT.unknownProblem;
     }
     case "network":
       deps.stderr(`slotmirror: no answer from ${origin}: ${plain(error.message)}\n`);
@@ -140,6 +149,14 @@ export async function run(argv: readonly string[], deps: RunDependencies): Promi
     );
     return PROBLEM_EXIT.unauthorized;
   }
+  if (!isTokenText(token)) {
+    // Never print the token: it would land in a terminal log.
+    deps.stderr(
+      `slotmirror: ${TOKEN_VARIABLE} holds a character that a token cannot hold, such as a ` +
+        "space or a line break. Copy the token again.\n",
+    );
+    return PROBLEM_EXIT.unauthorized;
+  }
   let client: SlotmirrorClient;
   try {
     client = createClient({
@@ -162,6 +179,6 @@ export async function run(argv: readonly string[], deps: RunDependencies): Promi
   }
   const output = outcome.output();
   deps.stdout(lines(output.lines));
-  if (output.notes.length > 0) deps.stderr(lines(output.notes.map(plain)));
+  if (output.notes.length > 0) deps.stderr(lines(output.notes));
   return EXIT.ok;
 }
