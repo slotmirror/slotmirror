@@ -111,11 +111,16 @@ describe("the REST client", () => {
   });
 
   it("refuses a timeout that is not a number of milliseconds, before any call", () => {
-    for (const timeoutMs of [-1, Number.NaN, Number.POSITIVE_INFINITY]) {
+    for (const timeoutMs of [-1, 1.5, 2 ** 31, 5e9, Number.NaN, Number.POSITIVE_INFINITY]) {
       expect(
         () => createClient({ baseUrl: "https://sync.example.com", token: TOKEN, timeoutMs }),
         String(timeoutMs),
-      ).toThrow(/timeout/);
+      ).toThrow(/timeout must be a whole number of milliseconds from 0 to 2147483647/);
+    }
+    for (const timeoutMs of [0, 2 ** 31 - 1]) {
+      expect(() =>
+        createClient({ baseUrl: "https://sync.example.com", token: TOKEN, timeoutMs }),
+      ).not.toThrow();
     }
   });
 

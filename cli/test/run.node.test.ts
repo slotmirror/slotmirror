@@ -3,6 +3,7 @@ import { ERROR_CODES, type Fetch } from "../src/client/index.ts";
 import { environmentCredentials } from "../src/credentials.ts";
 import { EXIT, PROBLEM_EXIT } from "../src/exit-codes.ts";
 import { run } from "../src/run.ts";
+import { plain } from "../src/table.ts";
 import { fakeFetch, jsonAnswer, problemAnswer, TOKEN } from "./fake-fetch.ts";
 
 const URL_OK = "https://sync.example.com";
@@ -216,7 +217,8 @@ describe("human output", () => {
     if (event) {
       event.title =
         "A\u202eB\u2066C\u200bD\ufeffE\u2028F" +
-        "\u061c\u00ad\u180e\u115f\u1160\u3164\ufe0f\ufff9\u{e0041}\u{e007f}";
+        "\u061c\u00ad\u180e\u115f\u1160\u3164\ufff9\u{e0041}\u{e007f}" +
+        "\u206a\u034f\u17b4\u{e0100}";
     }
     const ran = await cli(["events"], answering(JSON.stringify(answer)));
     expect(ran.stdout.split("\n")[0]).toBe(
@@ -236,13 +238,28 @@ describe("human output", () => {
       "\u115f",
       "\u1160",
       "\u3164",
-      "\ufe0f",
       "\ufff9",
       "\u{e0041}",
       "\u{e007f}",
+      "\u206a",
+      "\u034f",
+      "\u17b4",
+      "\u{e0100}",
     ]) {
       expect(ran.stdout).not.toContain(hidden);
     }
+  });
+
+  it("keeps accents, joiners and variation selectors, which carry meaning", async () => {
+    // A family of four (joined with U+200D), a red heart (U+FE0F), and a Persian word with U+200C.
+    const kept =
+      "\u00e9t\u00e9 M\u00fcller \u{1f468}\u200d\u{1f469}\u200d\u{1f467}\u200d\u{1f466} \u2764\ufe0f \u0645\u06cc\u200c\u0631\u0648\u0645";
+    expect(plain(kept)).toBe(kept);
+    const answer = JSON.parse(EVENTS) as { events: { title: string | null }[] };
+    const event = answer.events[1];
+    if (event) event.title = kept;
+    const ran = await cli(["events"], answering(JSON.stringify(answer)));
+    expect(ran.stdout).toContain(kept);
   });
 
   it("says so when a list is empty", async () => {
@@ -473,7 +490,7 @@ describe("exit codes", () => {
       expect(help.stdout).toContain(`  ${command} `);
     }
     const events = await cli(["events", "-h"], fetch, {});
-    expect(events.stdout).toContain("--calendar NAME");
+    expect(events.stdout).toContain("--calendar CALENDAR");
     // The API matches a calendar by its name or its ID.
     expect(events.stdout).toContain("Only calendars with this name or ID. Repeat for more");
     expect((await cli(["--version"], fetch, {})).stdout).toMatch(/^\d+\.\d+\.\d+\n$/);
