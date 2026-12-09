@@ -63,7 +63,7 @@ slotmirror events --from 2026-05-04 --to 2026-05-09 --time-zone Europe/Vienna --
 | `--from`            | `start`          | A date (`2026-05-04`) or a date and time with an offset. Default: today |
 | `--to`              | `end`            | End, exclusive, in the same forms. Default: one day after `--from`      |
 | `--time-zone`       | `timeZone`       | IANA zone for dates and for the times in the answer                     |
-| `--calendar`        | `calendars`      | Only calendars with this name or ID. Repeat for more                    |
+| `--calendar`        | `calendars`      | Only calendars with this name. Repeat for more                          |
 | `--account`         | `accounts`       | Only this account, by ID or address. Repeat for more                    |
 | `--query`           | `query`          | Only events whose shown title or location contains this text            |
 | `--include-mirrors` | `includeMirrors` | Also list the blocks that slotmirror wrote                              |
@@ -88,7 +88,7 @@ slotmirror status --json | jq '.rules[] | select(.state != "ok")'
 | 1    | The address answered, but not as the slotmirror REST API, or redirected                |
 | 2    | A wrong command, option or address, or `SLOTMIRROR_URL` is not set                     |
 | 3    | `invalid_arguments`: the API refused an option value, for example a wrong date         |
-| 4    | `unauthorized`: no token, or the deployment does not know the token                    |
+| 4    | `unauthorized`: no token, a token with a space or line break, or an unknown token      |
 | 5    | `forbidden`: an admin turned the API off for members, or the token may not read events |
 | 6    | `not_found`: the API or `/events` is off on this deployment                            |
 | 7    | `method_not_allowed`                                                                   |
@@ -96,9 +96,11 @@ slotmirror status --json | jq '.rules[] | select(.state != "ok")'
 | 9    | `failed`: the server failed. Try again later                                           |
 | 10   | `not_ready`: the deployment has not finished its setup                                 |
 | 11   | No answer: the address did not resolve, refused the connection or timed out            |
+| 12   | An error of the API with a code that this version of the CLI does not know yet         |
 
-Codes 3 to 10 are the codes of the [API's errors](/docs/rest-api/#errors). New codes may come; a code
-never changes its meaning.
+Codes 3 to 10 are the codes of the [API's errors](/docs/rest-api/#errors). If the API adds a code,
+an older CLI exits with 12 and prints the error as it does for the other codes. New exit codes may
+come; an exit code never changes its meaning.
 
 ## Limits
 

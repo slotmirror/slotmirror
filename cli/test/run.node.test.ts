@@ -209,6 +209,21 @@ describe("human output", () => {
     );
   });
 
+  it("removes control, bidi and zero-width characters from every line", async () => {
+    const answer = JSON.parse(EVENTS) as { timeZone: string; events: { title: string | null }[] };
+    answer.timeZone = "Europe/Vienna\u001b[2J";
+    const event = answer.events[1];
+    if (event) event.title = "A\u202eB\u2066C\u200bD\ufeffE\u2028F";
+    const ran = await cli(["events"], answering(JSON.stringify(answer)));
+    expect(ran.stdout.split("\n")[0]).toBe(
+      "Events from 2026-05-04T00:00:00+02:00 to 2026-05-05T00:00:00+02:00 (Europe/Vienna [2J)",
+    );
+    expect(ran.stdout).toContain("  ABCDE F  ");
+    for (const hidden of ["\u001b", "\u202e", "\u2066", "\u200b", "\ufeff", "\u2028"]) {
+      expect(ran.stdout).not.toContain(hidden);
+    }
+  });
+
   it("says so when a list is empty", async () => {
     const ran = await cli(["rules"], answering('{"rules":[],"truncated":false}'));
     expect(ran.stdout).toBe("No rules.\n");
@@ -244,6 +259,20 @@ describe("--json", () => {
       stdout: `${body}\n`,
       stderr: "slotmirror: This token may not read events.\n",
     });
+  });
+
+  it("prints a problem with a code that this version does not know, with exit 12", async () => {
+    for (const code of ["future_code", "constructor"]) {
+      const problem = problemAnswer(code, 409, "Something new.");
+      const body = await problem.clone().text();
+      const ran = await cli(["status", "--json"], fakeFetch(() => problem).fetch);
+      expect(ran).toEqual({
+        code: EXIT.unknownProblem,
+        stdout: `${body}\n`,
+        stderr: "slotmirror: Something new.\n",
+      });
+    }
+    expect(EXIT.unknownProblem).toBe(12);
   });
 });
 
@@ -400,6 +429,20 @@ describe("exit codes", () => {
     expect(requests).toHaveLength(0);
   });
 
+  it("refuses a token with a line break with exit 4, without printing it or calling", async () => {
+    const { fetch, requests } = fakeFetch(() => jsonAnswer(ACCOUNTS));
+    const ran = await cli(["accounts"], fetch, {
+      SLOTMIRROR_URL: URL_OK,
+      SLOTMIRROR_TOKEN: `${TOKEN}\nX-Other: 1`,
+    });
+    expect(ran).toEqual({
+      code: PROBLEM_EXIT.unauthorized,
+      stdout: "",
+      stderr: expect.stringMatching(/^slotmirror: SLOTMIRROR_TOKEN holds a character/),
+    });
+    expect(requests).toHaveLength(0);
+  });
+
   it("prints help and the version with exit 0 and without credentials", async () => {
     const { fetch, requests } = fakeFetch(() => jsonAnswer(ACCOUNTS));
     const help = await cli(["--help"], fetch, {});
@@ -410,6 +453,8 @@ describe("exit codes", () => {
     }
     const events = await cli(["events", "-h"], fetch, {});
     expect(events.stdout).toContain("--calendar NAME");
+    // The API matches calendars by name only.
+    expect(events.stdout).toMatch(/Only calendars with this name\. Repeat for more/);
     expect((await cli(["--version"], fetch, {})).stdout).toMatch(/^\d+\.\d+\.\d+\n$/);
     expect(requests).toHaveLength(0);
   });

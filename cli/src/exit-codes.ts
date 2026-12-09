@@ -13,6 +13,8 @@ export const EXIT = {
   usage: 2,
   /** No answer: the address did not resolve, refused the connection or timed out. */
   network: 11,
+  /** An API error with a code that this version of the CLI does not know yet. */
+  unknownProblem: 12,
 } as const;
 
 export const PROBLEM_EXIT: Readonly<Record<ErrorCode, number>> = {
