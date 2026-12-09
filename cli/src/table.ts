@@ -10,15 +10,19 @@ const CONTROL = /[\u0000-\u001f\u007f-\u009f\u2028\u2029]/g;
  * read as another text.
  * - Bidi marks, embeddings, overrides and isolates: U+061C, U+200E, U+200F, U+202A to U+202E,
  *   U+2066 to U+2069.
- * - Zero-width and invisible characters: U+00AD, U+180E, U+200B to U+200D, U+2060 to U+2065,
- *   U+FEFF, the Hangul fillers U+115F, U+1160, U+3164 and U+FFA0.
- * - Variation selectors U+FE00 to U+FE0F, interlinear annotation U+FFF9 to U+FFFB, and the tag
- *   characters U+E0000 to U+E007F.
+ * - Zero-width and invisible characters: U+00AD, U+034F, U+17B4, U+17B5, U+180E, U+200B,
+ *   U+2060 to U+206F, U+FEFF, the Hangul fillers U+115F, U+1160, U+3164 and U+FFA0.
+ * - Interlinear annotation U+FFF9 to U+FFFB, the tag characters U+E0000 to U+E007F and the
+ *   variation selectors U+E0100 to U+E01EF.
+ *
+ * The joiners U+200C and U+200D and the variation selectors U+FE00 to U+FE0F stay on purpose.
+ * They carry meaning: emoji sequences such as a family or a red heart, and Persian or Hindi text.
+ *
+ * The combining marks have their own class: the lint rule no-misleading-character-class reports a
+ * combining mark that follows another character in one class.
  */
-// U+1160 and the variation selectors stand outside the class: next to another character in one
-// class they would read as one combined character.
 const INVISIBLE =
-  /[\u00ad\u061c\u115f\u180e\u200b-\u200f\u202a-\u202e\u2060-\u2069\u3164\ufeff\uffa0\ufff9-\ufffb\u{e0000}-\u{e007f}]|[\ufe00-\ufe0f]|\u1160/gu;
+  /[\u00ad\u061c\u115f\u1160\u180e\u200b\u200e\u200f\u202a-\u202e\u2060-\u206f\u3164\ufeff\uffa0\ufff9-\ufffb\u{e0000}-\u{e007f}]|[\u034f\u17b4\u17b5\u{e0100}-\u{e01ef}]/gu;
 
 /** A value for the terminal: control characters become spaces, invisible characters go. */
 export function plain(text: string): string {

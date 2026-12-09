@@ -33,7 +33,7 @@ export interface ClientOptions {
   /** A personal API token (`sm_pat_...`) or an OAuth access token (`sm_oat_...`). */
   token: string;
   fetch?: Fetch;
-  /** Milliseconds until a call gives up. Default: 30 000. */
+  /** Milliseconds until a call gives up, a whole number from 0 to 2147483647. Default: 30 000. */
   timeoutMs?: number;
   /** The `User-Agent` header, for example `slotmirror-cli/0.1.0`. */
   userAgent?: string;
@@ -88,6 +88,8 @@ export const CLIENT_FUNCTIONS: { readonly [N in OperationName]: keyof Slotmirror
 export const API_BASE_PATH = "/api/v1";
 
 const DEFAULT_TIMEOUT_MS = 30_000;
+/** The largest delay of a timer: 2^31 - 1 ms, about 24.8 days. */
+const MAX_TIMEOUT_MS = 2_147_483_647;
 const LOOPBACK_HOSTS = new Set(["localhost", "127.0.0.1", "[::1]"]);
 const KNOWN_CODES: ReadonlySet<string> = new Set(ERROR_CODES);
 /** Visible ASCII. Anything else is not a token, and a line break would end the header. */
@@ -176,9 +178,12 @@ export function createClient(options: ClientOptions): SlotmirrorClient {
   }
   const transport: Fetch = options.fetch ?? ((request) => globalThis.fetch(request));
   const timeoutMs = options.timeoutMs ?? DEFAULT_TIMEOUT_MS;
-  // AbortSignal.timeout() throws for these, and it runs in each call.
-  if (!Number.isFinite(timeoutMs) || timeoutMs < 0) {
-    throw new TypeError("The timeout must be a number of milliseconds, 0 or more.");
+  // AbortSignal.timeout() runs in each call. It throws for a fraction or a value above the
+  // maximum, and a timer would turn a larger value into 1 ms.
+  if (!Number.isInteger(timeoutMs) || timeoutMs < 0 || timeoutMs > MAX_TIMEOUT_MS) {
+    throw new TypeError(
+      `The timeout must be a whole number of milliseconds from 0 to ${MAX_TIMEOUT_MS}.`,
+    );
   }
 
   async function call<N extends OperationName>(

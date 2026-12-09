@@ -50,7 +50,7 @@ export const events = defineCommand({
     calendar: {
       type: "string",
       multiple: true,
-      value: "NAME",
+      value: "CALENDAR",
       description: "Only calendars with this name or ID. Repeat for more",
     },
     account: {
