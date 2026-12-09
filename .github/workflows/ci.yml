@@ -38,8 +38,9 @@ jobs:
   # The oldest Node that self-hosters may run (`engines.node` in package.json). The other jobs run
   # the Node CI version. This job runs the Node runtime tests (the `node` Vitest project) on the
   # minimum, so a Node API or syntax that needs a newer major turns it red. Only the root package
-  # is installed: the tests read src/ and test/ only. `node-version` is the exact first release
-  # that `engines.node` allows, not the newest 24.x. Raise both together.
+  # is installed: the tests read src/, test/, cli/src/ and cli/test/. The CLI's build test needs no
+  # install of cli/: its typescript and @types/node resolve from the root. `node-version` is the
+  # exact first release that `engines.node` allows, not the newest 24.x. Raise both together.
   node-floor:
     runs-on: ubuntu-latest
     timeout-minutes: 10

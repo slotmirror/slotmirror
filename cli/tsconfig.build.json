@@ -1,0 +1,12 @@
+{
+  // The published JavaScript and declarations in dist/. Node does not strip types of a package in
+  // node_modules, so the package ships JavaScript.
+  "extends": "./tsconfig.json",
+  "compilerOptions": {
+    "noEmit": false,
+    "declaration": true,
+    "outDir": "dist",
+    "rootDir": "src"
+  },
+  "include": ["src"]
+}

@@ -1,0 +1,251 @@
+import {
+  ERROR_CODES,
+  OPERATION_PATHS,
+  type OperationName,
+  type Operations,
+  type Problem,
+} from "./api.gen.ts";
+
+/**
+ * A typed client of the read-only REST API `/api/v1` of one slotmirror deployment. It has one
+ * function per operation, and its types come from the OpenAPI document (`api.gen.ts`). It uses
+ * only web APIs, so it runs in Node, a browser or a Worker.
+ *
+ * A call never throws for an answer of the server or a failed connection: it returns a result
+ * that names the error. Only `createClient` throws, for a wrong `baseUrl`, token, user agent or
+ * timeout. Its message never names the token.
+ */
+
+export type ErrorCode = Problem["code"];
+
+/**
+ * An `application/problem+json` answer. `code` is a code of the error catalog, or a newer code
+ * that this client does not know yet; `isErrorCode` tells them apart.
+ */
+export type ApiProblem = Omit<Problem, "code"> & { code: string };
+
+/** The transport. `globalThis.fetch` by default; tests and other runtimes pass their own. */
+export type Fetch = (request: Request) => Promise<Response>;
+
+export interface ClientOptions {
+  /** The address of the deployment, for example `https://sync.example.com`. */
+  baseUrl: string;
+  /** A personal API token (`sm_pat_...`) or an OAuth access token (`sm_oat_...`). */
+  token: string;
+  fetch?: Fetch;
+  /** Milliseconds until a call gives up, a whole number from 0 to 2147483647. Default: 30 000. */
+  timeoutMs?: number;
+  /** The `User-Agent` header, for example `slotmirror-cli/0.1.0`. */
+  userAgent?: string;
+}
+
+/** Why a call has no answer. */
+export type ApiError =
+  /** The API refused or failed the call, with a code of its error catalog. */
+  | {
+      kind: "problem";
+      status: number;
+      problem: ApiProblem;
+      body: string;
+      /** Seconds from `Retry-After`, sent with the code `limit`. */
+      retryAfterSeconds?: number;
+    }
+  /** No answer: the address did not resolve, refused the connection or timed out. */
+  | { kind: "network"; message: string }
+  /**
+   * A redirect, which the client does not follow: it would send the token on. `location` is
+   * null where the runtime hides it (a browser).
+   */
+  | { kind: "redirect"; status: number; location: string | null }
+  /** An answer that is not the REST API's, for example the HTML page of a proxy. */
+  | { kind: "unexpected"; status: number; contentType: string; body: string };
+
+/**
+ * The outcome of a call. `body` is the answer as the server sent it, so that a caller can pass it
+ * on unchanged.
+ */
+export type Result<T> = { ok: true; data: T; body: string } | { ok: false; error: ApiError };
+
+export interface SlotmirrorClient {
+  listAccounts(): Promise<Result<Operations["list_accounts"]["answer"]>>;
+  listCalendars(): Promise<Result<Operations["list_calendars"]["answer"]>>;
+  listRules(): Promise<Result<Operations["list_rules"]["answer"]>>;
+  getSyncStatus(): Promise<Result<Operations["get_sync_status"]["answer"]>>;
+  listEvents(
+    parameters?: Operations["list_events"]["parameters"],
+  ): Promise<Result<Operations["list_events"]["answer"]>>;
+}
+
+/** The client function of each operation. A test fails if an operation has none. */
+export const CLIENT_FUNCTIONS: { readonly [N in OperationName]: keyof SlotmirrorClient } = {
+  list_accounts: "listAccounts",
+  list_calendars: "listCalendars",
+  list_rules: "listRules",
+  get_sync_status: "getSyncStatus",
+  list_events: "listEvents",
+};
+
+export const API_BASE_PATH = "/api/v1";
+
+const DEFAULT_TIMEOUT_MS = 30_000;
+/** The largest delay of a timer: 2^31 - 1 ms, about 24.8 days. */
+const MAX_TIMEOUT_MS = 2_147_483_647;
+const LOOPBACK_HOSTS = new Set(["localhost", "127.0.0.1", "[::1]"]);
+const KNOWN_CODES: ReadonlySet<string> = new Set(ERROR_CODES);
+/** Visible ASCII. Anything else is not a token, and a line break would end the header. */
+const TOKEN_TEXT = /^[\x21-\x7e]+$/;
+/** Visible ASCII and the space. */
+const HEADER_TEXT = /^[\x20-\x7e]+$/;
+
+/** Whether `code` is a code of the error catalog that this client knows. */
+export function isErrorCode(code: string): code is ErrorCode {
+  return KNOWN_CODES.has(code);
+}
+
+/** Whether `token` can be a token: visible ASCII only, no space or line break. */
+export function isTokenText(token: string): boolean {
+  return TOKEN_TEXT.test(token);
+}
+
+/**
+ * The URL of the API below a deployment's address. A token goes over HTTPS only; plain HTTP is
+ * allowed for a deployment on this machine (`pnpm dev`).
+ */
+export function apiBaseUrl(baseUrl: string): URL {
+  let url: URL;
+  try {
+    url = new URL(baseUrl);
+  } catch {
+    throw new TypeError(`"${baseUrl}" is not a URL. Use the address of the deployment.`);
+  }
+  if (url.username || url.password) {
+    throw new TypeError("The address must not contain a user name or password.");
+  }
+  const loopback = LOOPBACK_HOSTS.has(url.hostname);
+  if (url.protocol !== "https:" && !(url.protocol === "http:" && loopback)) {
+    throw new TypeError("The address must start with https:// (http:// only for localhost).");
+  }
+  url.search = "";
+  url.hash = "";
+  url.pathname = `${url.pathname.replace(/\/+$/, "")}${API_BASE_PATH}`;
+  return url;
+}
+
+/** The query string of the parameters. A list repeats its name, as the API expects. */
+function queryOf(parameters: Readonly<Record<string, unknown>>): URLSearchParams {
+  const query = new URLSearchParams();
+  for (const [name, value] of Object.entries(parameters)) {
+    if (value === undefined) continue;
+    for (const item of Array.isArray(value) ? value : [value]) query.append(name, String(item));
+  }
+  return query;
+}
+
+function isProblem(value: unknown): value is ApiProblem {
+  if (typeof value !== "object" || value === null) return false;
+  const { code, status, detail } = value as Record<string, unknown>;
+  return typeof code === "string" && typeof status === "number" && typeof detail === "string";
+}
+
+function parseJson(body: string): unknown {
+  try {
+    return JSON.parse(body);
+  } catch {
+    return undefined;
+  }
+}
+
+function networkMessage(error: unknown): string {
+  if (error instanceof DOMException && error.name === "TimeoutError") return "The call timed out.";
+  if (error instanceof Error) {
+    // Node names a refused connection only in the cause's `code`, with an empty message.
+    const cause = error.cause instanceof Error ? error.cause : undefined;
+    const code = (cause as { code?: unknown } | undefined)?.code;
+    const reason = cause?.message || (typeof code === "string" ? code : "");
+    return reason ? `${error.message}: ${reason}` : error.message;
+  }
+  return String(error);
+}
+
+export function createClient(options: ClientOptions): SlotmirrorClient {
+  const base = apiBaseUrl(options.baseUrl);
+  // The message never names the token: a caller may print it.
+  if (!isTokenText(options.token)) {
+    throw new TypeError("The token holds a character that a token cannot hold, such as a space.");
+  }
+  if (options.userAgent !== undefined && !HEADER_TEXT.test(options.userAgent)) {
+    throw new TypeError("The user agent must be visible ASCII.");
+  }
+  const transport: Fetch = options.fetch ?? ((request) => globalThis.fetch(request));
+  const timeoutMs = options.timeoutMs ?? DEFAULT_TIMEOUT_MS;
+  // AbortSignal.timeout() runs in each call. It throws for a fraction or a value above the
+  // maximum, and a timer would turn a larger value into 1 ms.
+  if (!Number.isInteger(timeoutMs) || timeoutMs < 0 || timeoutMs > MAX_TIMEOUT_MS) {
+    throw new TypeError(
+      `The timeout must be a whole number of milliseconds from 0 to ${MAX_TIMEOUT_MS}.`,
+    );
+  }
+
+  async function call<N extends OperationName>(
+    name: N,
+    parameters: Readonly<Record<string, unknown>> = {},
+  ): Promise<Result<Operations[N]["answer"]>> {
+    const url = new URL(base);
+    url.pathname += OPERATION_PATHS[name];
+    url.search = queryOf(parameters).toString();
+    const headers: Record<string, string> = {
+      accept: "application/json, application/problem+json",
+      authorization: `Bearer ${options.token}`,
+    };
+    if (options.userAgent) headers["user-agent"] = options.userAgent;
+    // Outside the try: only an error of the transport becomes a network error with its message.
+    // "manual", not "error": workerd refuses "error". A redirect ends the call below.
+    const request = new Request(url, {
+      headers,
+      redirect: "manual",
+      signal: AbortSignal.timeout(timeoutMs),
+    });
+    let response: Response;
+    let body: string;
+    try {
+      response = await transport(request);
+      body = await response.text();
+    } catch (error) {
+      return { ok: false, error: { kind: "network", message: networkMessage(error) } };
+    }
+    // A browser hides a redirect as type "opaqueredirect"; workerd's types do not know it.
+    const type: string = response.type;
+    if (type === "opaqueredirect" || (response.status >= 300 && response.status < 400)) {
+      const location = response.headers.get("location");
+      return { ok: false, error: { kind: "redirect", status: response.status, location } };
+    }
+    const contentType = response.headers.get("content-type") ?? "";
+    const json = parseJson(body);
+    if (
+      response.ok &&
+      contentType.startsWith("application/json") &&
+      typeof json === "object" &&
+      json !== null
+    ) {
+      return { ok: true, data: json as Operations[N]["answer"], body };
+    }
+    if (!response.ok && contentType.startsWith("application/problem+json") && isProblem(json)) {
+      const retryAfter = Number(response.headers.get("retry-after") ?? Number.NaN);
+      const error: ApiError = { kind: "problem", status: response.status, problem: json, body };
+      if (Number.isFinite(retryAfter)) error.retryAfterSeconds = retryAfter;
+      return { ok: false, error };
+    }
+    return {
+      ok: false,
+      error: { kind: "unexpected", status: response.status, contentType, body },
+    };
+  }
+
+  return {
+    listAccounts: () => call("list_accounts"),
+    listCalendars: () => call("list_calendars"),
+    listRules: () => call("list_rules"),
+    getSyncStatus: () => call("get_sync_status"),
+    listEvents: (parameters = {}) => call("list_events", parameters),
+  };
+}
