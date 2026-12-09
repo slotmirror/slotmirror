@@ -63,7 +63,7 @@ slotmirror events --from 2026-05-04 --to 2026-05-09 --time-zone Europe/Vienna --
 | `--from`            | `start`          | A date (`2026-05-04`) or a date and time with an offset. Default: today |
 | `--to`              | `end`            | End, exclusive, in the same forms. Default: one day after `--from`      |
 | `--time-zone`       | `timeZone`       | IANA zone for dates and for the times in the answer                     |
-| `--calendar`        | `calendars`      | Only calendars with this name. Repeat for more                          |
+| `--calendar`        | `calendars`      | Only calendars with this name or ID. Repeat for more                    |
 | `--account`         | `accounts`       | Only this account, by ID or address. Repeat for more                    |
 | `--query`           | `query`          | Only events whose shown title or location contains this text            |
 | `--include-mirrors` | `includeMirrors` | Also list the blocks that slotmirror wrote                              |

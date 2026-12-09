@@ -12,7 +12,8 @@ import {
  * only web APIs, so it runs in Node, a browser or a Worker.
  *
  * A call never throws for an answer of the server or a failed connection: it returns a result
- * that names the error. Only a wrong `baseUrl`, token or user agent throws, in `createClient`.
+ * that names the error. Only `createClient` throws, for a wrong `baseUrl`, token, user agent or
+ * timeout. Its message never names the token.
  */
 
 export type ErrorCode = Problem["code"];
@@ -156,12 +157,10 @@ function networkMessage(error: unknown): string {
   if (error instanceof DOMException && error.name === "TimeoutError") return "The call timed out.";
   if (error instanceof Error) {
     // Node names a refused connection only in the cause's `code`, with an empty message.
-    const reason =
-      error.cause instanceof Error
-        ? error.cause.message || String((error.cause as { code?: unknown }).code ?? "")
-        : "";
-    const cause = reason ? `: ${reason}` : "";
-    return `${error.message}${cause}`;
+    const cause = error.cause instanceof Error ? error.cause : undefined;
+    const code = (cause as { code?: unknown } | undefined)?.code;
+    const reason = cause?.message || (typeof code === "string" ? code : "");
+    return reason ? `${error.message}: ${reason}` : error.message;
   }
   return String(error);
 }
@@ -177,6 +176,10 @@ export function createClient(options: ClientOptions): SlotmirrorClient {
   }
   const transport: Fetch = options.fetch ?? ((request) => globalThis.fetch(request));
   const timeoutMs = options.timeoutMs ?? DEFAULT_TIMEOUT_MS;
+  // AbortSignal.timeout() throws for these, and it runs in each call.
+  if (!Number.isFinite(timeoutMs) || timeoutMs < 0) {
+    throw new TypeError("The timeout must be a number of milliseconds, 0 or more.");
+  }
 
   async function call<N extends OperationName>(
     name: N,

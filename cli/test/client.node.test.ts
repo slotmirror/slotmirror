@@ -110,6 +110,15 @@ describe("the REST client", () => {
     }
   });
 
+  it("refuses a timeout that is not a number of milliseconds, before any call", () => {
+    for (const timeoutMs of [-1, Number.NaN, Number.POSITIVE_INFINITY]) {
+      expect(
+        () => createClient({ baseUrl: "https://sync.example.com", token: TOKEN, timeoutMs }),
+        String(timeoutMs),
+      ).toThrow(/timeout/);
+    }
+  });
+
   it("returns the answer as data and as the body that the server sent", async () => {
     const body = '{"accounts":[{"id":"a"}],  "truncated":false}';
     const { fetch } = fakeFetch(() => jsonAnswer(body));
