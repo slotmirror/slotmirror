@@ -213,13 +213,34 @@ describe("human output", () => {
     const answer = JSON.parse(EVENTS) as { timeZone: string; events: { title: string | null }[] };
     answer.timeZone = "Europe/Vienna\u001b[2J";
     const event = answer.events[1];
-    if (event) event.title = "A\u202eB\u2066C\u200bD\ufeffE\u2028F";
+    if (event) {
+      event.title =
+        "A\u202eB\u2066C\u200bD\ufeffE\u2028F" +
+        "\u061c\u00ad\u180e\u115f\u1160\u3164\ufe0f\ufff9\u{e0041}\u{e007f}";
+    }
     const ran = await cli(["events"], answering(JSON.stringify(answer)));
     expect(ran.stdout.split("\n")[0]).toBe(
       "Events from 2026-05-04T00:00:00+02:00 to 2026-05-05T00:00:00+02:00 (Europe/Vienna [2J)",
     );
     expect(ran.stdout).toContain("  ABCDE F  ");
-    for (const hidden of ["\u001b", "\u202e", "\u2066", "\u200b", "\ufeff", "\u2028"]) {
+    for (const hidden of [
+      "\u001b",
+      "\u202e",
+      "\u2066",
+      "\u200b",
+      "\ufeff",
+      "\u2028",
+      "\u061c",
+      "\u00ad",
+      "\u180e",
+      "\u115f",
+      "\u1160",
+      "\u3164",
+      "\ufe0f",
+      "\ufff9",
+      "\u{e0041}",
+      "\u{e007f}",
+    ]) {
       expect(ran.stdout).not.toContain(hidden);
     }
   });
@@ -453,8 +474,8 @@ describe("exit codes", () => {
     }
     const events = await cli(["events", "-h"], fetch, {});
     expect(events.stdout).toContain("--calendar NAME");
-    // The API matches calendars by name only.
-    expect(events.stdout).toMatch(/Only calendars with this name\. Repeat for more/);
+    // The API matches a calendar by its name or its ID.
+    expect(events.stdout).toContain("Only calendars with this name or ID. Repeat for more");
     expect((await cli(["--version"], fetch, {})).stdout).toMatch(/^\d+\.\d+\.\d+\n$/);
     expect(requests).toHaveLength(0);
   });

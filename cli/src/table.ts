@@ -6,11 +6,19 @@
 const CONTROL = /[\u0000-\u001f\u007f-\u009f\u2028\u2029]/g;
 
 /**
- * Invisible format characters: zero-width characters and marks (U+200B to U+200F), bidi
- * embeddings and overrides (U+202A to U+202E), the word joiner and bidi isolates (U+2060 to
- * U+2069), and the byte order mark. A bidi override can make a title read as another text.
+ * Characters that show nothing or change how other text shows. A bidi override can make a title
+ * read as another text.
+ * - Bidi marks, embeddings, overrides and isolates: U+061C, U+200E, U+200F, U+202A to U+202E,
+ *   U+2066 to U+2069.
+ * - Zero-width and invisible characters: U+00AD, U+180E, U+200B to U+200D, U+2060 to U+2065,
+ *   U+FEFF, the Hangul fillers U+115F, U+1160, U+3164 and U+FFA0.
+ * - Variation selectors U+FE00 to U+FE0F, interlinear annotation U+FFF9 to U+FFFB, and the tag
+ *   characters U+E0000 to U+E007F.
  */
-const INVISIBLE = /[\u200b-\u200f\u202a-\u202e\u2060-\u2069\ufeff]/g;
+// U+1160 and the variation selectors stand outside the class: next to another character in one
+// class they would read as one combined character.
+const INVISIBLE =
+  /[\u00ad\u061c\u115f\u180e\u200b-\u200f\u202a-\u202e\u2060-\u2069\u3164\ufeff\uffa0\ufff9-\ufffb\u{e0000}-\u{e007f}]|[\ufe00-\ufe0f]|\u1160/gu;
 
 /** A value for the terminal: control characters become spaces, invisible characters go. */
 export function plain(text: string): string {
