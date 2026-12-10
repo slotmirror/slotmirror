@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.7.0](https://github.com/slotmirror/slotmirror/compare/slotmirror-v0.6.1...slotmirror-v0.7.0) (2026-12-10)
+
+
+### Features
+
+* **rules:** skip categories per rule ([#179](https://github.com/slotmirror/slotmirror/issues/179)) ([77d34d2](https://github.com/slotmirror/slotmirror/commit/77d34d2685459ad5f9408b3591895bfeccfadc64))
+
 ## [0.6.1](https://github.com/slotmirror/slotmirror/compare/slotmirror-v0.6.0...slotmirror-v0.6.1) (2026-12-04)
 
 
