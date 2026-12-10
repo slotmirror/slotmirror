@@ -97,8 +97,8 @@ importers:
         specifier: 7.4.13
         version: 7.4.13(@astrojs/markdown-remark@7.3.10(supports-color@10.2.2))(@types/node@26.6.11)(esbuild@0.28.2)(jiti@2.7.0)(yaml@2.9.1)
       posthog-js:
-        specifier: 1.455.4
-        version: 1.455.4
+        specifier: 1.457.0
+        version: 1.457.0
       sharp:
         specifier: 0.35.6
         version: 0.35.6(@types/node@26.6.11)
@@ -1396,14 +1396,14 @@ packages:
   '@poppinss/exception@1.2.3':
     resolution: {integrity: sha512-dCED+QRChTVatE9ibtoaxc+WkdzOSjYTKi/+uacHWIsfodVfpsueo3+DKpgU5Px8qXjgmXkSvhXvSCz3fnP9lw==}
 
-  '@posthog/browser-common@0.14.2':
-    resolution: {integrity: sha512-oqDCqFYG9R4ydOwA8qaC8yGERxXCW7Ar5U1WjGZ+wFbI6pHFVty67h0Jq7+3Svd3XfH8zGQh1Ib8eDcXSYo9mw==}
+  '@posthog/browser-common@0.15.2':
+    resolution: {integrity: sha512-3TSsoODYdTQzdcVtIiUfDaorCu4Z2eoZHcuPNHJz7lHFbqpX9qkMc2vBcs4JxY6xSvBvohQJHAhgDjZMYaoK3w==}
 
-  '@posthog/core@1.69.2':
-    resolution: {integrity: sha512-toMfPKklwLW+a4ZY3/EzM3GNMVXmk2ylGb8NPJXRH4igXMoI8wgNL2jqXOiglWAXqFBLZGYFN1oQx6LVmUTxTg==}
+  '@posthog/core@1.70.0':
+    resolution: {integrity: sha512-WA3e+gq2+HTGkNAZIFVsk377JBUaUYXRbk/im31OJPzftRaiTCAj8LRNCml/pNBCfbssocwJ5+t+pP6HbqSb8Q==}
 
-  '@posthog/types@1.427.2':
-    resolution: {integrity: sha512-86GJtdFt7zkk6tDpCFKfxyTtuXyLpiWPmTn5nlLDGlxGeky4s4l2fiWSRvYi6Lfn5MRrjiHE24RgKR4A75K+xA==}
+  '@posthog/types@1.428.1':
+    resolution: {integrity: sha512-Aq35UVDX/fUIlsfIYtau18Rn10ZCcNy9fEwkED6GfsvCjYn+VGE1EtXj/qZN+3RmBkltBxRAzNw2XTXgxuXD7Q==}
 
   '@rolldown/binding-android-arm-eabi@1.2.19':
     resolution: {integrity: sha512-e+Ebe0WT+9tbXmNKPIiC8YrWAHYwug3m6i4p3rZGGulfZri1jtI4HslT+OZnFf/OIHowWF71DTlHwXBP2SiA7A==}
@@ -3166,8 +3166,8 @@ packages:
     resolution: {integrity: sha512-RVHEU9/Pp1Fnjr/MpAJsZoADukCKhfIi15OunEYiGktIkYLkPVvC1sioWolGDS7XByMTx9m/IGbro0Js13zhnQ==}
     engines: {node: ^10 || ^12 || >=14}
 
-  posthog-js@1.455.4:
-    resolution: {integrity: sha512-CTuF1QH/Xa2hBjrfH7YABVE+vrB5u9WaFR1hicJ5bPJvRZZFSgyyNoQULGY+8cSVNqcDQIE6O31+b1Iwyd9++w==}
+  posthog-js@1.457.0:
+    resolution: {integrity: sha512-oGZhG/qvQf6IlDZqxu+Ogw+JLMF6QdpruwIs/zsGH+YxJJWIsbmV7F4qRzZsEySTu6v3j3DMBsv2xJevAvKcCA==}
     peerDependencies:
       '@types/react': '>=16.8.0'
       react: '>=16.8.0'
@@ -4888,20 +4888,21 @@ snapshots:
 
   '@poppinss/exception@1.2.3': {}
 
-  '@posthog/browser-common@0.14.2':
+  '@posthog/browser-common@0.15.2':
     dependencies:
-      '@posthog/core': 1.69.2
-      '@posthog/types': 1.427.2
+      '@posthog/core': 1.70.0
+      '@posthog/types': 1.428.1
       dompurify: 3.5.0
+      fflate: 0.4.9
       preact: 10.29.8
     transitivePeerDependencies:
       - preact-render-to-string
 
-  '@posthog/core@1.69.2':
+  '@posthog/core@1.70.0':
     dependencies:
-      '@posthog/types': 1.427.2
+      '@posthog/types': 1.428.1
 
-  '@posthog/types@1.427.2': {}
+  '@posthog/types@1.428.1': {}
 
   '@rolldown/binding-android-arm-eabi@1.2.19':
     optional: true
@@ -6930,11 +6931,11 @@ snapshots:
       picocolors: 1.1.1
       source-map-js: 1.2.4
 
-  posthog-js@1.455.4:
+  posthog-js@1.457.0:
     dependencies:
-      '@posthog/browser-common': 0.14.2
-      '@posthog/core': 1.69.2
-      '@posthog/types': 1.427.2
+      '@posthog/browser-common': 0.15.2
+      '@posthog/core': 1.70.0
+      '@posthog/types': 1.428.1
       core-js: 3.51.0
       dompurify: 3.5.0
       fflate: 0.4.9
