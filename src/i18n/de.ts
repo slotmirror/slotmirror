@@ -242,6 +242,7 @@ export const de: Messages = {
       "Lesende Sicht auf die slotmirror-Instanz des Nutzers. Eine Regel spiegelt eine Richtung, von einem Quellkalender in einen Zielkalender. Blockzahlen stammen aus dem letzten Sync-Lauf, nicht aus dem Kalender. `list_events` liest, falls angeboten, die Kalender; private Termine zeigen keinen Titel, und Blöcke, die slotmirror geschrieben hat, fehlen, außer sie werden verlangt.",
     titles: {
       list_accounts: "Verbundene Konten",
+      list_calendars: "Kalender",
       list_rules: "Sync-Regeln",
       get_sync_status: "Sync-Status",
       list_events: "Kalendertermine",
@@ -249,6 +250,8 @@ export const de: Messages = {
     tools: {
       list_accounts:
         "Listet die verbundenen Kalenderkonten und zeigt, ob eines neu verbunden werden muss.",
+      list_calendars:
+        "Listet die Kalender der verbundenen Konten: welche `list_events` liest (`source`) und in welche das Konto schreiben kann.",
       list_rules:
         "Listet die Sync-Regeln. Jede Regel ist eine Richtung von einem Quellkalender in einen Zielkalender, mit Detailstufe und aktiven Filtern.",
       get_sync_status:
@@ -285,6 +288,14 @@ export const de: Messages = {
       internal: "Der Server ist fehlgeschlagen. Bitte später erneut versuchen.",
       membersOff:
         "Ein Admin dieser Instanz hat MCP für Mitglieder ausgeschaltet. Der Token bleibt und funktioniert wieder, sobald ein Admin es wieder einschaltet.",
+    },
+  },
+  api: {
+    errors: {
+      noParameters: "Diese Operation nimmt keine Query-Parameter an.",
+      notFound: "Diese Ressource gibt es nicht.",
+      methodNotAllowed: "Hier ist nur GET erlaubt.",
+      forbidden: "Diese Zugangsdaten dürfen diese Ressource nicht lesen.",
     },
   },
   tokens: {
