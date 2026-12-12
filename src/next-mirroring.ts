@@ -5,6 +5,7 @@ import {
   MAX_PASS_CATEGORIES,
   levelOf,
   loadEditorState,
+  otherRuleEntry,
   passCalendarsFor,
   passCategoriesFor,
   requestSyncs,
@@ -34,7 +35,7 @@ import {
 } from "./form";
 import { hasWorkingHours } from "./sync/working-hours";
 import type { CurrentUser } from "./users";
-import { directionVersion, isStale, settingsVersion } from "./versions";
+import { directionVersion, isStale, otherRuleVersion, settingsVersion } from "./versions";
 
 /**
  * Saves of the mirroring page of the redesign. They call the functions of the old editor, so that
@@ -71,7 +72,7 @@ function detailsRefusal(
   t: Messages,
   problem: RuleDetailsProblem,
   source: EditorAccount | undefined,
-  target: EditorAccount,
+  target: EditorAccount | undefined,
 ): MirroringSave {
   const text = t.next.mirroring.fieldErrors;
   if (problem.kind === "color") {
@@ -248,6 +249,48 @@ export async function saveMirroring(
     }
   } catch (error) {
     // One batch: a conflict stored nothing of this save.
+    if (error instanceof EditorConflict) return CONFLICT;
+    throw error;
+  } finally {
+    await requestSyncs(env, syncs);
+  }
+  return SAVED;
+}
+
+/**
+ * The skipped categories of one rule under "Other rules". The form names the rule (`ruleId`) and
+ * carries the version it was drawn with. A rule that is not the user's, or no longer shows under
+ * "Other rules", is refused like a mirroring that is gone: the state holds the user's rules only.
+ */
+export async function saveOtherRule(
+  env: Env,
+  user: CurrentUser,
+  form: FormData,
+  t: Messages,
+): Promise<MirroringSave> {
+  const ruleId = formText(form, "ruleId");
+  const state = await loadEditorState(env, user.id);
+  const entry = otherRuleEntry(state, ruleId);
+  const version = otherRuleVersion(state, ruleId);
+  if (!entry || version === null) return refuse(t.next.mirroring.notSaved.gone);
+  if (isStale(form, version)) return CONFLICT;
+  if (!form.has("ruleSkipCategoriesShown")) return SAVED;
+  const names = categoryNames(ruleSkipCategoriesField(form));
+  if (names.join("\n") === entry.rule.options.ruleSkipCategories.join("\n")) return SAVED;
+  const details: RuleDetails = { otherRuleSkipCategories: [{ ruleId, names }] };
+  const problem = ruleDetailsProblem(state, details);
+  if (problem) {
+    return detailsRefusal(
+      t,
+      problem,
+      state.accounts.find((a) => a.id === entry.from),
+      undefined,
+    );
+  }
+  const syncs = new Set<string>();
+  try {
+    await setRuleDetails(env, user, details, syncs, state);
+  } catch (error) {
     if (error instanceof EditorConflict) return CONFLICT;
     throw error;
   } finally {
