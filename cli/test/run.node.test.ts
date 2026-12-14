@@ -369,40 +369,6 @@ describe("--json", () => {
     });
   });
 
-  it("names the free/busy grant when the API refuses a token without it", async () => {
-    const problem = problemAnswer("forbidden", 403, "This credential may not read this resource.");
-    for (const command of [["freebusy"], ["free-time", "--duration", "30"]]) {
-      const ran = await cli(command, fakeFetch(() => problem.clone()).fetch);
-      expect(ran).toEqual({
-        code: PROBLEM_EXIT.forbidden,
-        stdout: "",
-        stderr:
-          "slotmirror: This credential may not read this resource. " +
-          "Allow free and busy times for this token under API tokens, if the admin allows it.\n",
-      });
-    }
-  });
-
-  it("names the switch when free and busy times are off on the deployment", async () => {
-    const problem = problemAnswer("not_found", 404, "No such resource.");
-    for (const command of [["freebusy"], ["free-time", "--duration", "30"]]) {
-      const ran = await cli(command, fakeFetch(() => problem.clone()).fetch);
-      expect(ran).toEqual({
-        code: PROBLEM_EXIT.not_found,
-        stdout: "",
-        stderr:
-          "slotmirror: No such resource. " +
-          "Free and busy times are off on this deployment (MCP_FREEBUSY_ENABLED=1 turns them on).\n",
-      });
-    }
-  });
-
-  it("adds no free/busy text to the refusal of another command", async () => {
-    const problem = problemAnswer("not_found", 404, "No such resource.");
-    const ran = await cli(["events"], fakeFetch(() => problem).fetch);
-    expect(ran.stderr).toBe("slotmirror: No such resource.\n");
-  });
-
   it("prints a problem with a code that this version does not know, with exit 12", async () => {
     for (const code of ["future_code", "constructor"]) {
       const problem = problemAnswer(code, 409, "Something new.");
@@ -459,6 +425,54 @@ describe("events options", () => {
     const { fetch, requests } = fakeFetch(() => jsonAnswer(EVENTS));
     await cli(["events"], fetch);
     expect(requests[0]?.url).toBe("https://sync.example.com/api/v1/events");
+  });
+});
+
+describe("free/busy refusals", () => {
+  it("names the possible causes of a 403 for free and busy times", async () => {
+    const problem = problemAnswer("forbidden", 403, "This credential may not read this resource.");
+    for (const command of [["freebusy"], ["free-time", "--duration", "30"]]) {
+      const ran = await cli(command, fakeFetch(() => problem.clone()).fetch);
+      expect(ran).toEqual({
+        code: PROBLEM_EXIT.forbidden,
+        stdout: "",
+        stderr:
+          "slotmirror: This credential may not read this resource. " +
+          "The token may lack the free/busy grant, or an admin turned the API off for members.\n",
+      });
+    }
+  });
+
+  it("names a possible cause of a 404 for free and busy times", async () => {
+    const problem = problemAnswer("not_found", 404, "No such resource.");
+    for (const command of [["freebusy"], ["free-time", "--duration", "30"]]) {
+      const ran = await cli(command, fakeFetch(() => problem.clone()).fetch);
+      expect(ran).toEqual({
+        code: PROBLEM_EXIT.not_found,
+        stdout: "",
+        stderr:
+          "slotmirror: No such resource. " + "Free and busy times may be off on this deployment.\n",
+      });
+    }
+  });
+
+  it("adds no free/busy text to the refusal of another command", async () => {
+    const problem = problemAnswer("not_found", 404, "No such resource.");
+    const ran = await cli(["events"], fakeFetch(() => problem).fetch);
+    expect(ran.stderr).toBe("slotmirror: No such resource.\n");
+  });
+
+  it("adds no free/busy text to a 401 or a 429", async () => {
+    for (const [code, status] of [
+      ["unauthorized", 401],
+      ["limit", 429],
+    ] as const) {
+      const problem = problemAnswer(code, status, "Refused.");
+      for (const command of [["freebusy"], ["free-time", "--duration", "30"]]) {
+        const ran = await cli(command, fakeFetch(() => problem.clone()).fetch);
+        expect(ran.stderr).not.toMatch(/free\/busy|Free and busy/);
+      }
+    }
   });
 });
 
@@ -545,17 +559,21 @@ describe("free/busy options", () => {
     expect(requests[0]?.url).toBe("https://sync.example.com/api/v1/freebusy");
   });
 
-  it("leaves the check of the duration to the API", async () => {
+  it("sends --duration as typed and none when it is missing, for the API to check", async () => {
     const problem = problemAnswer("invalid_arguments", 400, "durationMinutes must be 5 to 480.");
     const { fetch, requests } = fakeFetch(() => problem.clone());
-    for (const argv of [["free-time"], ["free-time", "--duration", "soon"]]) {
+    for (const argv of [
+      ["free-time"],
+      ["free-time", "--duration", "1e2"],
+      ["free-time", "--duration="],
+    ]) {
       const ran = await cli(argv, fetch);
       expect(ran.code).toBe(PROBLEM_EXIT.invalid_arguments);
       expect(ran.stderr).toBe("slotmirror: durationMinutes must be 5 to 480.\n");
     }
     expect(
       requests.map((request) => new URL(request.url).searchParams.get("durationMinutes")),
-    ).toEqual(["0", "NaN"]);
+    ).toEqual([null, "1e2", ""]);
   });
 });
 

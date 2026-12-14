@@ -34,11 +34,14 @@ const WINDOW_OPTIONS = {
   },
 } as const satisfies OptionSpecs;
 
-/** What to add when the API refuses a free/busy call. */
+/**
+ * What to add when the API refuses a free/busy call. Each text holds for every cause of its code:
+ * the API answers 404 also when the whole API is off, and 403 also when an admin turned it off
+ * for members.
+ */
 const REFUSALS = {
-  forbidden: "Allow free and busy times for this token under API tokens, if the admin allows it.",
-  not_found:
-    "Free and busy times are off on this deployment (MCP_FREEBUSY_ENABLED=1 turns them on).",
+  forbidden: "The token may lack the free/busy grant, or an admin turned the API off for members.",
+  not_found: "Free and busy times may be off on this deployment.",
 } as const;
 
 /** The query parameters that both resources take. The API checks every value. */
@@ -58,15 +61,17 @@ function windowParameters(values: OptionValues): GetFreeBusyParameters {
 }
 
 /**
- * The query parameters of `/free-time`. The API requires `durationMinutes`; without `--duration`
- * the CLI sends 0, which the API refuses with its own text. A value that is not a number is sent
- * as `NaN` and refused the same way.
+ * The query parameters of `/free-time`. The client types `durationMinutes` as a number and writes
+ * every value into the query with `String`. The CLI passes `--duration` as typed, so that the API
+ * alone decides what a valid duration is. Without `--duration` the parameter is absent, and the
+ * API refuses the call with its own text.
  */
 export function freeTimeParameters(values: OptionValues): FindFreeTimeParameters {
-  const parameters: FindFreeTimeParameters = {
+  const duration = string(values["duration"]);
+  const parameters = {
     ...windowParameters(values),
-    durationMinutes: Number(string(values["duration"]) ?? 0),
-  };
+    ...(duration === undefined ? {} : { durationMinutes: duration }),
+  } as unknown as FindFreeTimeParameters;
   const workStart = string(values["work-start"]);
   const workEnd = string(values["work-end"]);
   const workDays = list(values["work-day"]);

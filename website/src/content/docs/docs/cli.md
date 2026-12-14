@@ -95,8 +95,9 @@ Both commands take `--from`, `--to`, `--time-zone`, `--calendar` and `--account`
 | `--work-day`   | `workDays`        | Only this weekday, `mon` to `sun`. Repeat for more. Default: every day   |
 
 A window can be at most 31 days long. Only a token that you allowed to read free and busy times, or
-events, gets an answer, and the deployment must set `MCP_FREEBUSY_ENABLED=1`. Without the grant the
-command exits with 5, without the setting with 6, and the message names the cause. A calendar that
+events, gets an answer, and the deployment must set `MCP_FREEBUSY_ENABLED=1`. A refusal exits with 5 or 6,
+and the message lists the possible causes: the token lacks the free/busy grant, an admin turned the
+API off for members, or free and busy times or the whole API are off on the deployment. A calendar that
 could not be read is named on stderr, and its busy time is missing from the answer.
 
 ## JSON
