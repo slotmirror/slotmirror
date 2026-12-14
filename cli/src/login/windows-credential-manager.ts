@@ -1,5 +1,11 @@
 import { checkKey, decode, encode, failure, KEYCHAIN_TIMEOUT_MS, SERVICE } from "./keychains.ts";
-import { StoreFailed, StoreUnavailable, type ProcessRunner, type SecretStore } from "./ports.ts";
+import {
+  StoreBlocked,
+  StoreFailed,
+  StoreUnavailable,
+  type ProcessRunner,
+  type SecretStore,
+} from "./ports.ts";
 
 /**
  * The Windows Credential Manager, through Windows PowerShell 5.1 (`powershell.exe`, part of every
@@ -162,13 +168,13 @@ export function windowsCredentialManager(
     );
     if (result.kind === "missing") throw new StoreUnavailable(`${powershell} is missing.`);
     if (result.kind === "exited" && result.code === NO_PINVOKE) {
-      throw new StoreUnavailable(
+      throw new StoreBlocked(
         `${name} cannot be used here: PowerShell runs in constrained language mode (AppLocker or WDAC), ` +
           "which blocks the call. Use --insecure-storage or set SLOTMIRROR_TOKEN.",
       );
     }
     if (result.kind === "exited" && result.code === NO_CREDENTIAL_SET) {
-      throw new StoreUnavailable(
+      throw new StoreBlocked(
         `${name} has no credential set for this Windows session (a network logon, such as an SSH ` +
           "session with a key). Use --insecure-storage or set SLOTMIRROR_TOKEN.",
       );

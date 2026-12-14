@@ -215,7 +215,7 @@ export async function run(argv: readonly string[], deps: RunDependencies): Promi
   }
   const { url, token } = credentials;
   const unreadable = credentials.keychainSkipped
-    ? " The keychain could not be read in this session, so a sign-in stored there is not used."
+    ? " The keychain could not be read in this session, so it may hold a sign-in that is not used."
     : "";
   if (!url) {
     deps.stderr(

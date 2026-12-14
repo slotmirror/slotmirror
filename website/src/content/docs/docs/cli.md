@@ -116,11 +116,11 @@ A login without `--insecure-storage` fails there with exit 15 and names the caus
 use the credentials file; they skip the Credential Manager, so they do not fail on it.
 
 A keychain that cannot be used in the current session is skipped, not treated as an error, and the CLI
-says so when it matters. `slotmirror logout` deletes the file copy, then warns that a sign-in in the
-keychain was not checked or removed and its grant was not ended; it still exits 0. Run `logout` again in
-a normal session, such as a local desktop session, to remove it. `login --insecure-storage` warns that an
-old keychain copy may remain: a read prefers the keychain, so that copy would shadow the file in a
-normal session. A command that finds no sign-in in the file adds that the keychain could not be read.
+says so when it matters. `slotmirror logout` deletes the file copy, then warns that the
+keychain may still hold a sign-in, which was not checked, removed or ended; it still exits 0. Run `logout` again in
+a normal session, such as a local desktop session, to remove it. `login --insecure-storage` warns that the
+keychain may still hold an old copy: a read prefers the keychain, so that copy would shadow the file in a
+normal session. A command that finds no sign-in in the file adds that the keychain could not be read. Only a keychain that exists but is blocked in the session counts: a missing `secret-tool` gives no warning, because no sign-in can be there.
 
 `--insecure-storage` puts the sign-in in `$XDG_CONFIG_HOME/slotmirror/credentials.json` (by default
 `~/.config/slotmirror/credentials.json`; on Windows `%APPDATA%\slotmirror\credentials.json`). The

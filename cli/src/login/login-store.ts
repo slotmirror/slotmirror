@@ -1,5 +1,11 @@
 import { isTokenText } from "../client/index.ts";
-import { StoreDamaged, StoreFailed, StoreUnavailable, type SecretStore } from "./ports.ts";
+import {
+  StoreBlocked,
+  StoreDamaged,
+  StoreFailed,
+  StoreUnavailable,
+  type SecretStore,
+} from "./ports.ts";
 
 /**
  * The sign-ins of `slotmirror login`: one JSON value per deployment, under the deployment's origin.
@@ -11,11 +17,12 @@ import { StoreDamaged, StoreFailed, StoreUnavailable, type SecretStore } from ".
  * one store only: a write deletes the same key from the other store, so that an old copy cannot
  * hide the new one.
  *
- * A keychain that cannot be used in this session (`StoreUnavailable`: PowerShell in constrained
- * language mode, an SSH session without a Windows credential set, a missing `secret-tool`) is
- * skipped, not failed. The results then say so with `keychainSkipped`, because the keychain may
- * still hold a sign-in that this call could not see or remove. A system without any keychain
- * (`keychainName` undefined) is never "skipped": there is nothing to miss.
+ * A keychain that cannot be used is skipped, not failed (`StoreUnavailable`). Only a
+ * `StoreBlocked` keychain (PowerShell in constrained language mode, an SSH session without a
+ * Windows credential set) is reported with `keychainSkipped`, because it exists and may still hold
+ * a sign-in that this call could not see or remove. A missing program (`secret-tool`) or a system
+ * without any keychain (`keychainName` undefined) is never "skipped": a keychain that never worked
+ * holds no sign-in.
  */
 
 export interface StoredLogin {
@@ -112,7 +119,7 @@ const serialize = (login: StoredLogin): string =>
 
 interface Quiet<T> {
   value: T;
-  /** True if the store threw `StoreUnavailable`; `value` is then the empty answer. */
+  /** True if the store threw `StoreBlocked`; `value` is then the empty answer. */
   skipped: boolean;
 }
 
@@ -121,7 +128,9 @@ async function quiet<T>(call: () => Promise<T>, empty: T): Promise<Quiet<T>> {
   try {
     return { value: await call(), skipped: false };
   } catch (error) {
-    if (error instanceof StoreUnavailable) return { value: empty, skipped: true };
+    if (error instanceof StoreUnavailable) {
+      return { value: empty, skipped: error instanceof StoreBlocked };
+    }
     throw error;
   }
 }

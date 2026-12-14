@@ -346,8 +346,8 @@ async function login(values: OptionValues, ports: SessionPorts, out: SessionOutp
   }
   if (keychainSkipped) {
     out.stderr(
-      `slotmirror: warning: ${ports.store.keychainName ?? "the keychain"} could not be used, so an ` +
-        "old sign-in there was not removed and shadows the file in a normal session. Run " +
+      `slotmirror: warning: ${ports.store.keychainName ?? "the keychain"} could not be used, so it ` +
+        "may still hold a sign-in that shadows the file in a normal session. Run " +
         "`slotmirror logout` there.\n",
     );
   }
@@ -377,7 +377,7 @@ async function logout(values: OptionValues, ports: SessionPorts, out: SessionOut
       if (!skipped) return;
       out.stderr(
         `slotmirror logout: warning: ${ports.store.keychainName ?? "the keychain"} could not be ` +
-          "checked, so a sign-in stored there was not removed and its grant was not ended. Run " +
+          "checked, so it may still hold a sign-in, which this command did not remove or end. Run " +
           "`slotmirror logout` in a normal session (a local desktop session, not SSH or a " +
           "restricted PowerShell) to remove it.\n",
       );

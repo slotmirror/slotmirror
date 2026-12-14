@@ -21,7 +21,7 @@ import {
 
 interface Setup {
   server?: FakeServerOptions;
-  keychain?: "present" | "missing" | "none";
+  keychain?: "present" | "missing" | "blocked" | "none";
   /** What reaches the callback after the browser opens. Default: the user allows. */
   browser?: (address: URL) => Record<string, string> | Record<string, string>[] | undefined;
   timeoutMs?: number;
@@ -29,7 +29,10 @@ interface Setup {
 
 function setUp(setup: Setup = {}) {
   const server = fakeServer(setup.server);
-  const keychain = memoryStore("the test keychain", setup.keychain === "missing");
+  const keychain = memoryStore(
+    "the test keychain",
+    setup.keychain === "missing" || setup.keychain === "blocked" ? setup.keychain : undefined,
+  );
   const file = memoryStore("the test file");
   const store = loginStore(setup.keychain === "none" ? undefined : keychain.store, file.store);
   const { listener, answer, state } = fakeListener();
@@ -358,23 +361,23 @@ describe("slotmirror login", () => {
     expect(JSON.parse(allowed.file.values.get(ORIGIN) ?? "")).toMatchObject({ url: ORIGIN });
   });
 
-  it("warns that an old keychain copy may remain when --insecure-storage meets a keychain it cannot use", async () => {
-    const { file, cli } = setUp({ keychain: "missing" });
+  it("warns that a keychain copy may remain when --insecure-storage meets a blocked keychain", async () => {
+    const { file, cli } = setUp({ keychain: "blocked" });
     const ran = await cli(["login", "--url", ORIGIN, "--insecure-storage"]);
     expect(ran.code).toBe(EXIT.ok);
     expect(ran.stderr).toContain(
-      "warning: the test keychain could not be used, so an old sign-in there was not removed " +
-        "and shadows the file in a normal session. Run `slotmirror logout` there.",
+      "warning: the test keychain could not be used, so it may still hold " +
+        "a sign-in that shadows the file in a normal session. Run `slotmirror logout` there.",
     );
     expect(file.values.has(ORIGIN)).toBe(true);
   });
 
-  it("does not warn about a keychain copy when --insecure-storage clears a working keychain or none", async () => {
-    for (const keychain of ["present", "none"] as const) {
+  it("does not warn about a keychain copy when --insecure-storage meets a working, missing or no keychain", async () => {
+    for (const keychain of ["present", "missing", "none"] as const) {
       const { cli } = setUp({ keychain });
       const ran = await cli(["login", "--url", ORIGIN, "--insecure-storage"]);
       expect(ran.code).toBe(EXIT.ok);
-      expect(ran.stderr).not.toContain("old sign-in there");
+      expect(ran.stderr).not.toContain("may still hold");
     }
   });
 

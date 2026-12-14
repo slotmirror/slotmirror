@@ -18,6 +18,12 @@ export interface SecretStore {
 /** The store does not exist on this machine, for example `secret-tool` is not installed. */
 export class StoreUnavailable extends Error {}
 
+/**
+ * The keychain exists on this machine, but this session cannot use it (constrained PowerShell, an
+ * SSH logon without a credential set). It may hold a sign-in that this session cannot see.
+ */
+export class StoreBlocked extends StoreUnavailable {}
+
 /** A failed call of a store. The message names the store and the cause, never the value. */
 export class StoreFailed extends Error {}
 
