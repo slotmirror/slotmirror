@@ -48,6 +48,8 @@ export interface ApiToken {
   name: string;
   /** The token may call `list_events`. */
   events: boolean;
+  /** The token may call `get_free_busy` and `find_free_time`: its user allowed free/busy or events. */
+  freebusy: boolean;
   /** The token may start syncs and pause or resume rules. */
   sync: boolean;
   lastFour: string;
@@ -63,11 +65,17 @@ async function hashToken(token: string): Promise<string> {
 }
 
 /**
- * The stored scope of a new token: `read`, then `events` and `sync` as its user chose. A token
- * without a choice stores `read` or `read events`, as before sync control existed.
+ * The stored scope of a new token: `read`, then `freebusy`, `events` and `sync` as its user chose.
+ * A token without a choice stores `read` or `read events`, as before free/busy and sync control
+ * existed.
  */
-function tokenScope(input: { events?: boolean; sync?: boolean }): string {
-  return ["read", ...(input.events ? ["events"] : []), ...(input.sync ? ["sync"] : [])].join(" ");
+function tokenScope(input: { events?: boolean; freebusy?: boolean; sync?: boolean }): string {
+  return [
+    "read",
+    ...(input.freebusy ? ["freebusy"] : []),
+    ...(input.events ? ["events"] : []),
+    ...(input.sync ? ["sync"] : []),
+  ].join(" ");
 }
 
 /**
@@ -78,7 +86,7 @@ function tokenScope(input: { events?: boolean; sync?: boolean }): string {
 export async function createApiToken(
   env: Env,
   user: { id: string; orgId: string; sessionVersion: number },
-  input: { name: string; days: number; events?: boolean; sync?: boolean },
+  input: { name: string; days: number; events?: boolean; freebusy?: boolean; sync?: boolean },
   now = Date.now(),
 ): Promise<{ token: string } | null> {
   if (!Number.isInteger(input.days) || input.days < 1 || input.days > MAX_TOKEN_DAYS) {
@@ -103,8 +111,8 @@ export async function createApiToken(
       id,
       input.name,
       token.slice(-4),
-      // A token reads events or controls the sync only if its user chose so when creating it; see
-      // `scopePermissions`.
+      // A token reads events or free/busy, or controls the sync, only if its user chose so when
+      // creating it; see `scopePermissions`.
       tokenScope(input),
       expiresAt,
       user.id,
@@ -120,6 +128,7 @@ export async function createApiToken(
     detail: {
       tokenId: id,
       days: input.days,
+      ...(input.freebusy ? { freebusy: true } : {}),
       ...(input.events ? { events: true } : {}),
       ...(input.sync ? { sync: true } : {}),
     },
@@ -135,12 +144,13 @@ export async function listApiTokens(db: D1Database, userId: string): Promise<Api
        FROM api_tokens WHERE user_id = ? ORDER BY created_at DESC, id`,
     )
     .bind(userId)
-    .all<Omit<ApiToken, "events" | "sync"> & { scope: string }>();
+    .all<Omit<ApiToken, "events" | "freebusy" | "sync"> & { scope: string }>();
   return results.map(({ scope, ...token }) => {
     const permissions = scopePermissions(scope.split(" "));
     return {
       ...token,
       events: permissions.includes("events:read"),
+      freebusy: permissions.includes("freebusy:read"),
       sync: permissions.includes("sync:write"),
     };
   });

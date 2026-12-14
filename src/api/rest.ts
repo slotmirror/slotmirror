@@ -88,8 +88,9 @@ function callProblem(c: Context<AppEnv>, t: Messages, error: CallError): Respons
 
 /**
  * The arguments of an operation from the query string. A parameter of type array takes every
- * value; a boolean takes "true" or "false". Anything else stays as it came, so that the
- * operation's own check refuses it: an unknown name, a repeated single value, or "yes".
+ * value; a boolean takes "true" or "false"; an integer takes decimal digits. Anything else stays as
+ * it came, so that the operation's own check refuses it: an unknown name, a repeated single value,
+ * "yes", or "30.5".
  */
 export function argumentsOf(url: URL, schema: InputSchema): Record<string, unknown> {
   // Object.fromEntries defines own properties, so a name such as "__proto__" stays a key that
@@ -104,6 +105,9 @@ export function argumentsOf(url: URL, schema: InputSchema): Record<string, unkno
       if (type === "array" || values.length !== 1) return [name, values];
       if (type === "boolean" && (value === "true" || value === "false")) {
         return [name, value === "true"];
+      }
+      if (type === "integer" && value !== undefined && /^-?\d{1,9}$/.test(value)) {
+        return [name, Number(value)];
       }
       return [name, value];
     }),

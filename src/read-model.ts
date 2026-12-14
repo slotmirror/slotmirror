@@ -3,13 +3,16 @@ import { SILENT_RULE_MS } from "./alerts";
 import { recentRuleRuns, statusOf, type RecentRun, type SyncRunDetail } from "./audit";
 import { parseRuleOptions } from "./config";
 import { detailLevelResolver } from "./detail-policy";
-import { hasWorkingHours } from "./sync/working-hours";
+import type { AvailabilityEvent } from "./availability";
+import type { EventTimes } from "./sync/types";
+import { hasWorkingHours, localInstant } from "./sync/working-hours";
 
 /**
  * What the read-only API may show. Each field is named here on purpose: the tools never pass on a
  * row, `rules.options` or an audit `detail`. Tenant IDs, remote calendar IDs, category names, block
  * titles and audit texts stay out. All queries read D1 and take the user from the token. Only
- * `list_events` also reads calendars, through each account's Durable Object; see `mcp-events.ts`.
+ * `list_events`, `get_free_busy` and `find_free_time` also read calendars, through each account's
+ * Durable Object; see `mcp-events.ts` and `mcp-availability.ts`.
  */
 
 /**
@@ -542,6 +545,67 @@ export const eventsAnswer = z.strictObject({
   calendarsTruncated: z.boolean(),
 });
 export type EventsAnswer = z.infer<typeof eventsAnswer>;
+
+/**
+ * The fields of an event that `get_free_busy` and `find_free_time` read: its times, whether it is
+ * all-day, and how it shows. Null for an event that the user declined.
+ *
+ * A block that slotmirror wrote counts like any event. Its original may lie in a calendar that the
+ * call does not read: one left out by `calendars` or `accounts`, one that failed, or one past the
+ * limit of calendars. Where both are read, the merge joins their times.
+ *
+ * An all-day event carries dates. Its day runs from midnight to midnight in `zone`, the zone of
+ * the answer: the calendar's own zone is not stored.
+ */
+export function availabilityView(event: EventTimes, zone: string): AvailabilityEvent | null {
+  if (event.declined) return null;
+  const parse = (value: string) =>
+    event.allDay
+      ? localInstant(zone, Date.parse(`${value.slice(0, 10)}T00:00:00Z`), 0)
+      : Date.parse(value);
+  return {
+    start: parse(event.start),
+    end: parse(event.end),
+    showAs: event.showAs,
+  };
+}
+
+/** Busy or free stretches in one answer. The rest is cut, and `truncated` says so. */
+export const MAX_AVAILABILITY_INTERVALS = 500;
+
+/** A stretch of time, in ISO 8601 with the offset of the answer's time zone. `end` is exclusive. */
+const intervalView = z.strictObject({ start: z.string(), end: z.string() });
+
+export const freeBusyAnswer = z.strictObject({
+  start: z.string(),
+  end: z.string(),
+  timeZone: z.string(),
+  /** The busy time of all read calendars together, joined where it overlaps or touches. */
+  busy: z.array(intervalView),
+  /** Calendars that could not be read. Their busy time is missing from `busy`. */
+  errors: z.array(eventReadError),
+  /** More busy stretches than one answer lists. */
+  truncated: z.boolean(),
+  /** The user has more source calendars than one call reads; the rest were not read. */
+  calendarsTruncated: z.boolean(),
+});
+export type FreeBusyAnswer = z.infer<typeof freeBusyAnswer>;
+
+export const freeTimeAnswer = z.strictObject({
+  start: z.string(),
+  end: z.string(),
+  timeZone: z.string(),
+  durationMinutes: z.number(),
+  /** Free stretches of at least `durationMinutes` within the working hours, if any were given. */
+  free: z.array(intervalView),
+  /** Calendars that could not be read. Their busy time is missing, so `free` may hold it. */
+  errors: z.array(eventReadError),
+  /** More free stretches than one answer lists. */
+  truncated: z.boolean(),
+  /** The user has more source calendars than one call reads; the rest were not read. */
+  calendarsTruncated: z.boolean(),
+});
+export type FreeTimeAnswer = z.infer<typeof freeTimeAnswer>;
 
 /**
  * The answers of the tools that change the sync (`src/mcp-sync-control.ts`). They name IDs and

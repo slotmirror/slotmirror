@@ -123,16 +123,24 @@ describe("the resources of /api/v1", () => {
   it("answers each resource with the answer of the MCP tool of the same operation", async () => {
     const { userId, events } = await tokensFor("owner@example.com");
     await seed(userId, "same");
-    const args = { start: "2036-01-05", end: "2036-01-06", timeZone: "UTC" };
+    const window = { start: "2036-01-05", end: "2036-01-06", timeZone: "UTC" };
+    const argumentsOf: Partial<Record<string, { query: string; args: object }>> = {
+      list_events: { query: `?${FUTURE_WINDOW}`, args: window },
+      get_free_busy: { query: `?${FUTURE_WINDOW}`, args: window },
+      find_free_time: {
+        query: `?${FUTURE_WINDOW}&durationMinutes=30`,
+        args: { ...window, durationMinutes: 30 },
+      },
+    };
     // The writes have their own tests in `test/sync-control.test.ts`.
     for (const operation of OPERATIONS.filter((op) => !op.write)) {
-      const query = operation.name === "list_events" ? `?${FUTURE_WINDOW}` : "";
+      const { query, args } = argumentsOf[operation.name] ?? { query: "", args: {} };
       const response = await get(`${operation.path}${query}`, bearer(events));
       expect(response.status, operation.name).toBe(200);
       expect(response.headers.get("content-type")).toMatch(/^application\/json/);
       expect(response.headers.get("cache-control")).toBe("no-store");
       const answer: unknown = await response.json();
-      const tool = await mcpAnswer(events, operation.name, query ? args : {});
+      const tool = await mcpAnswer(events, operation.name, args);
       expect(answer, operation.name).toEqual(tool);
     }
     // Control: the answers hold the seeded data, so equal answers are not two empty ones.

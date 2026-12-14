@@ -1,7 +1,14 @@
 import { recordAudit } from "./audit";
 import { base64url, signPayload, verifyPayload } from "./session";
 import { mcpSyncWriteEnabled } from "./config";
-import { can, EVENTS_SCOPE, READ_SCOPE, scopePermissions, SYNC_SCOPE } from "./permissions";
+import {
+  can,
+  EVENTS_SCOPE,
+  FREEBUSY_SCOPE,
+  READ_SCOPE,
+  scopePermissions,
+  SYNC_SCOPE,
+} from "./permissions";
 import { loadUser, type SignedInUser } from "./users";
 
 /**
@@ -17,20 +24,29 @@ import { loadUser, type SignedInUser } from "./users";
 /** The scope that every grant has, and that a client without a choice asks for. */
 export const OAUTH_SCOPE = READ_SCOPE;
 /**
- * The scope of a grant from the boxes that its user ticked on the consent page: the read scope, then
- * events and sync control. Never from the scope that the client asked for.
+ * The scope of a grant from the boxes that its user ticked on the consent page: the read scope,
+ * then free/busy, events and sync control. Never from the scope that the client asked for.
  */
-export function grantScope(choice: { events: boolean; sync: boolean }): string {
+export function grantScope(choice: { freebusy: boolean; events: boolean; sync: boolean }): string {
   return [
     READ_SCOPE,
+    ...(choice.freebusy ? [FREEBUSY_SCOPE] : []),
     ...(choice.events ? [EVENTS_SCOPE] : []),
     ...(choice.sync ? [SYNC_SCOPE] : []),
   ].join(" ");
 }
 
-/** The scopes that the metadata names. Sync control exists only with MCP_SYNC_WRITE_ENABLED=1. */
+/**
+ * The scopes that the metadata names. The read scopes are always listed; sync control exists only
+ * with MCP_SYNC_WRITE_ENABLED=1.
+ */
 function supportedScopes(env: Env): string[] {
-  return [OAUTH_SCOPE, EVENTS_SCOPE, ...(mcpSyncWriteEnabled(env) ? [SYNC_SCOPE] : [])];
+  return [
+    OAUTH_SCOPE,
+    FREEBUSY_SCOPE,
+    EVENTS_SCOPE,
+    ...(mcpSyncWriteEnabled(env) ? [SYNC_SCOPE] : []),
+  ];
 }
 export const ACCESS_TOKEN_SECONDS = 3600;
 export const MAX_GRANTS_PER_USER = 10;
@@ -1040,6 +1056,8 @@ export interface ConnectedApp {
   refreshedAt: string | null;
   /** The user allowed the app to call `list_events`. */
   events: boolean;
+  /** The app may call `get_free_busy` and `find_free_time`: its user allowed free/busy or events. */
+  freebusy: boolean;
   /** The user allowed the app to start syncs and pause or resume rules. */
   sync: boolean;
 }
@@ -1049,7 +1067,9 @@ export async function listConnectedApps(
   userId: string,
   now = Date.now(),
 ): Promise<ConnectedApp[]> {
-  const [, listed] = await db.batch<Omit<ConnectedApp, "events" | "sync"> & { scope: string }>([
+  const [, listed] = await db.batch<
+    Omit<ConnectedApp, "events" | "freebusy" | "sync"> & { scope: string }
+  >([
     deadGrants(db, userId, now),
     db
       .prepare(
@@ -1064,6 +1084,7 @@ export async function listConnectedApps(
     return {
       ...app,
       events: permissions.includes("events:read"),
+      freebusy: permissions.includes("freebusy:read"),
       sync: permissions.includes("sync:write"),
     };
   });

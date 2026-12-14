@@ -1,6 +1,6 @@
 ---
 title: REST API
-description: Read your accounts, calendars, rules, sync status and, if you allow it, your events over HTTP, or control the sync, with an OpenAPI document.
+description: Read your accounts, calendars, rules, sync status and, if you allow it, your free and busy times and your events over HTTP, or control the sync, with an OpenAPI document.
 ---
 
 slotmirror has an optional REST API below `/api/v1`. It answers the same questions as the
@@ -10,6 +10,7 @@ the MCP tool of the same name: the same fields, the same permissions and the sam
 
 The API is on when the MCP server is on (`MCP_ENABLED=1`). While it is off, every path below
 `/api/v1` answers 404. `/api/v1/events` exists only with `MCP_EVENTS_ENABLED=1`, as `list_events` does.
+`/api/v1/freebusy` and `/api/v1/free-time` exist only with `MCP_FREEBUSY_ENABLED=1`, as their tools do.
 The sync control routes exist only with `MCP_SYNC_WRITE_ENABLED=1`.
 
 ## Authenticate
@@ -33,6 +34,8 @@ the user who created it, also for an admin.
 | `GET /api/v1/rules`     | `list_rules`      | Rules: source, target, detail level, buffers, filters that are on |
 | `GET /api/v1/status`    | `get_sync_status` | For each rule: state of the last run, its changes, its blocks     |
 | `GET /api/v1/events`    | `list_events`     | Events of all source calendars in a window. Only if allowed       |
+| `GET /api/v1/freebusy`  | `get_free_busy`   | Busy times of all source calendars in a window. Only if allowed   |
+| `GET /api/v1/free-time` | `find_free_time`  | Free stretches of a given length in a window. Only if allowed     |
 
 The [MCP page](/docs/mcp/#tools) explains the fields, the states of a rule and what an event answer
 leaves out. A calendar's `source` is true if `/events` reads it; its `id` works in the `calendars`
@@ -61,6 +64,21 @@ curl -H "Authorization: Bearer sm_pat_..." \
 Only a token or app that you allowed to read events gets an answer; others get 403. A calendar that
 cannot be read stands in `errors` of the answer with `reconnect`, `throttled`, `gone` or `failed`. The
 answer is still a success: the events of the other calendars are complete.
+
+### Free and busy times
+
+`/freebusy` and `/free-time` take the parameters `start`, `end`, `timeZone`, `accounts` and
+`calendars` as `/events` does. `/free-time` also needs `durationMinutes`, a whole number from 5 to
+480, and takes `workStart`, `workEnd` and `workDays` (repeat it for more days):
+
+```sh
+curl -H "Authorization: Bearer sm_pat_..." \
+  "https://sync.example.com/api/v1/free-time?start=2026-05-04&end=2026-05-09&timeZone=Europe/Vienna&durationMinutes=60&workStart=09:00&workEnd=17:00&workDays=mon&workDays=tue&workDays=wed&workDays=thu&workDays=fri"
+```
+
+Only a token or app that you allowed to read free and busy times, or events, gets an answer; others
+get 403. These resources need `MCP_FREEBUSY_ENABLED=1`, not `MCP_EVENTS_ENABLED`. The
+[MCP page](/docs/mcp/#free-and-busy-times) explains what counts as busy.
 
 The other resources take no parameters. A parameter that a resource does not know is refused with 400,
 so that a typo does not go unnoticed.
@@ -104,16 +122,16 @@ Act on `code`; `detail` is text for people, in English or, with `Accept-Language
 }
 ```
 
-| Status | `code`               | Meaning                                                                         |
-| ------ | -------------------- | ------------------------------------------------------------------------------- |
-| 400    | `invalid_arguments`  | A query parameter is unknown or invalid. `detail` says what is allowed          |
-| 401    | `unauthorized`       | No valid token                                                                  |
-| 403    | `forbidden`          | The API is off for members, or the token may not read events or change the sync |
-| 404    | `not_found`          | No such resource or rule, or the API, `/events` or sync control is off          |
-| 405    | `method_not_allowed` | A read takes only GET, a sync control route only POST                           |
-| 429    | `limit`              | A limit is reached. `Retry-After` gives the seconds until it resets             |
-| 500    | `failed`             | The server failed. Try again later                                              |
-| 503    | `not_ready`          | The deployment has not finished its setup                                       |
+| Status | `code`               | Meaning                                                                       |
+| ------ | -------------------- | ----------------------------------------------------------------------------- |
+| 400    | `invalid_arguments`  | A query parameter is unknown or invalid. `detail` says what is allowed        |
+| 401    | `unauthorized`       | No valid token                                                                |
+| 403    | `forbidden`          | The API is off for members, or the token may not read this or change the sync |
+| 404    | `not_found`          | No such resource or rule, or the API, this resource or sync control is off    |
+| 405    | `method_not_allowed` | A read takes only GET, a sync control route only POST                         |
+| 429    | `limit`              | A limit is reached. `Retry-After` gives the seconds until it resets           |
+| 500    | `failed`             | The server failed. Try again later                                            |
+| 503    | `not_ready`          | The deployment has not finished its setup                                     |
 
 MCP uses the same codes and texts: a tool error there carries the `detail` text.
 
@@ -121,8 +139,8 @@ MCP uses the same codes and texts: a tool error there carries the `detail` text.
 
 A REST call counts as one tool call. REST and MCP share the daily limits of a user and of the
 deployment, and the budget of database rows, as the [MCP page](/docs/mcp/#limits) describes. A
-refused call does not count, with one exception: `/events` checks the length of its window after the
-call started, so a window longer than 31 days counts.
+refused call does not count, with one exception: `/events`, `/freebusy` and `/free-time` check the
+length of their window after the call started, so a window longer than 31 days counts.
 
 ## OpenAPI
 

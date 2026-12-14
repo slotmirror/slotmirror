@@ -3,7 +3,13 @@ import { bodyLimit } from "hono/body-limit";
 import { setCookie } from "hono/cookie";
 import { cors } from "hono/cors";
 import type { AppEnv } from "../app-env";
-import { mcpEnabled, mcpEventsEnabled, mcpSyncWriteEnabled, setupStatus } from "../config";
+import {
+  mcpEnabled,
+  mcpEventsEnabled,
+  mcpFreeBusyEnabled,
+  mcpSyncWriteEnabled,
+  setupStatus,
+} from "../config";
 import { i18nFromContext } from "../i18n";
 import {
   addressKey,
@@ -160,6 +166,11 @@ function offersEvents(c: Context<AppEnv>, user: SignedInUser): boolean {
   return mcpEventsEnabled(c.env) && can(user, "events:read");
 }
 
+/** Whether the consent page offers to let the app read busy and free times. */
+function offersFreeBusy(c: Context<AppEnv>, user: SignedInUser): boolean {
+  return mcpFreeBusyEnabled(c.env) && can(user, "freebusy:read");
+}
+
 /** Whether the consent page offers to let the app start syncs and pause or resume rules. */
 function offersSync(c: Context<AppEnv>, user: SignedInUser): boolean {
   return mcpSyncWriteEnabled(c.env) && can(user, "sync:write");
@@ -220,6 +231,7 @@ oauthPages.get("/authorize", async (c) => {
       resume={path}
       ticket={await signConsentTicket(c.env, user.id, request)}
       offerEvents={offersEvents(c, user)}
+      offerFreeBusy={offersFreeBusy(c, user)}
       offerSync={offersSync(c, user)}
     />,
   );
@@ -244,11 +256,12 @@ oauthPages.post("/authorize", async (c) => {
       clientRedirect(ticket.redirect, issuer, { error: "access_denied", state: ticket.state }),
     );
   }
-  // Events and sync control only on the user's own choice, never because the client asked for the
-  // scope: the boxes start unticked, and the deployment must offer them now, not only when the page
-  // was shown.
+  // Free/busy, events and sync control only on the user's own choice, never because the client
+  // asked for the scope: the boxes start unticked, and the deployment must offer them now, not only
+  // when the page was shown.
   const events = form.events === "1" && offersEvents(c, user);
+  const freebusy = form.freebusy === "1" && offersFreeBusy(c, user);
   const sync = form.sync === "1" && offersSync(c, user);
-  const code = await issueCode(c.env.DB, user, ticket, grantScope({ events, sync }));
+  const code = await issueCode(c.env.DB, user, ticket, grantScope({ freebusy, events, sync }));
   return c.redirect(clientRedirect(ticket.redirect, issuer, { code, state: ticket.state }));
 });

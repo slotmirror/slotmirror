@@ -57,7 +57,8 @@ const SERVER_INFO = () => ({ name: APP_NAME, version: buildVersionLabel() ?? "de
  * The tools the request may see and call. A tool the user may not call does not exist. Both the
  * user's role and the credential decide: a token or app that the user did not allow to read events
  * does not see `list_events`, and neither does any credential without MCP_EVENTS_ENABLED=1. The
- * same holds for the sync control tools, `sync:write` and MCP_SYNC_WRITE_ENABLED=1.
+ * same holds for the free/busy tools, `freebusy:read` and MCP_FREEBUSY_ENABLED=1, and for the sync
+ * control tools, `sync:write` and MCP_SYNC_WRITE_ENABLED=1.
  */
 function toolsOf(c: Context<AppEnv>): Operation[] {
   return OPERATIONS.filter((tool) => mayCall(c, tool));

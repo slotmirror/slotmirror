@@ -40,6 +40,8 @@ Local secrets live in `.dev.vars` (copy `.dev.vars.example`). Never commit `.dev
 | `src/mcp.ts`, `src/read-model.ts` | MCP endpoint: protocol, and the fields that tools may show                        |
 | `src/rule-control.ts`             | Pause, resume and sync requests, for the rules page and the sync control tools    |
 | `src/permissions.ts`              | Actions, roles and credentials as a permitkit policy; `can` decides through it    |
+| `src/availability.ts`             | Free/busy and free time from event times: pure, no I/O                            |
+| `src/mcp-availability.ts`         | MCP tools `get_free_busy` and `find_free_time`: arguments, reads, answers         |
 | `src/api-tokens.ts`               | Personal API tokens: hashes, expiry, the daily limit of tool calls                |
 | `src/mcp-oauth.ts`                | OAuth for MCP: metadata, client registration, codes, grants, signed access tokens |
 | `src/account-sync.ts`             | `AccountSync` Durable Object, one per connected account: tokens, mappings, alarms |
@@ -78,13 +80,16 @@ Local secrets live in `.dev.vars` (copy `.dev.vars.example`). Never commit `.dev
   run before the code and do not run backward. See `website/src/content/docs/docs/updating.md`.
 - **MCP and the REST API read by default. A write needs its own scope (`sync:write` today). Writes
   never touch blocks that slotmirror wrote, except a pause that removes the copies of its own
-  rule.** The read tools read D1 only, except `list_events` (`src/mcp-events.ts`): it reads
-  calendars through each account's `AccountSync` instance (`readCompareEvents`), never with a token
-  or provider call of its own, and only for a credential whose user allowed events while
-  `MCP_EVENTS_ENABLED=1`. The sync control tools (`src/mcp-sync-control.ts`) exist only with
-  `MCP_SYNC_WRITE_ENABLED=1`. They write D1 through the functions that the rules page calls, and ask
-  the target account's `AccountSync` instance for a sync or a removal; no provider call runs in the
-  request. The endpoint takes the user from the bearer token,
+  rule.** The read tools read D1 only, except `list_events` (`src/mcp-events.ts`) and
+  `get_free_busy` and `find_free_time` (`src/mcp-availability.ts`): they read calendars through each
+  account's `AccountSync` instance (`readCompareEvents`, `readEventTimes`), never with a token or
+  provider call of their own. `list_events` reads only for a credential whose user allowed events
+  while `MCP_EVENTS_ENABLED=1`. The free/busy tools read only for a credential whose user allowed
+  free/busy or events while `MCP_FREEBUSY_ENABLED=1`, and answer with times only. The sync control
+  tools (`src/mcp-sync-control.ts`) exist only with `MCP_SYNC_WRITE_ENABLED=1`. They write D1
+  through the functions that the rules page calls, and ask the target account's `AccountSync`
+  instance for a sync or a removal; no provider call runs in the request. The endpoint takes the
+  user from the bearer token,
   never from a cookie or an argument. Name each field in `src/read-model.ts`; never pass on a row, `rules.options`
   or an audit `detail`. Every query has an upper bound: D1 refuses all queries of a deployment at its
   daily limit, also those of the sync. Tool calls are charged with the rows they read

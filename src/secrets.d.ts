@@ -24,6 +24,11 @@ interface WorkerSettings {
    */
   MCP_EVENTS_ENABLED?: string;
   /**
+   * "1" offers the MCP tools `get_free_busy` and `find_free_time`, which read when a user is busy,
+   * to credentials whose user allowed it. Anything else: the tools do not exist. Needs MCP_ENABLED=1.
+   */
+  MCP_FREEBUSY_ENABLED?: string;
+  /**
    * "1" offers the MCP tools `trigger_sync`, `pause_rule` and `resume_rule` and their REST routes,
    * which change the sync, to credentials whose user allowed it. Anything else: they do not exist.
    * Needs MCP_ENABLED=1.

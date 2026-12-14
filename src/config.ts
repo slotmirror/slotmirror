@@ -190,6 +190,17 @@ export function mcpEventsEnabled(
 }
 
 /**
+ * The MCP tools `get_free_busy` and `find_free_time` and the choice to allow them exist only with
+ * MCP_FREEBUSY_ENABLED=1 and MCP_ENABLED=1. Without it, no credential reads free/busy times, also
+ * one that a user allowed while it was on, or one with event access.
+ */
+export function mcpFreeBusyEnabled(
+  env: { MCP_ENABLED?: string; MCP_FREEBUSY_ENABLED?: string } | undefined,
+): boolean {
+  return mcpEnabled(env) && env?.MCP_FREEBUSY_ENABLED === "1";
+}
+
+/**
  * The writing MCP tools and REST routes (`trigger_sync`, `pause_rule`, `resume_rule`) and the choice
  * to allow them exist only with MCP_SYNC_WRITE_ENABLED=1 and MCP_ENABLED=1. Without it, no credential
  * writes, also one that a user allowed while it was on.
@@ -201,14 +212,20 @@ export function mcpSyncWriteEnabled(
 }
 
 /**
- * Whether the deployment offers the tools that need `permission`. Event reads and sync writes have
- * their own flag; every other tool exists whenever MCP does.
+ * Whether the deployment offers the tools that need `permission`. Event reads, free/busy reads and
+ * sync writes each have their own flag; every other tool exists whenever MCP does.
  */
 export function permissionOffered(
-  env: { MCP_ENABLED?: string; MCP_EVENTS_ENABLED?: string; MCP_SYNC_WRITE_ENABLED?: string },
+  env: {
+    MCP_ENABLED?: string;
+    MCP_EVENTS_ENABLED?: string;
+    MCP_FREEBUSY_ENABLED?: string;
+    MCP_SYNC_WRITE_ENABLED?: string;
+  },
   permission: string,
 ): boolean {
   if (permission === "events:read") return mcpEventsEnabled(env);
+  if (permission === "freebusy:read") return mcpFreeBusyEnabled(env);
   if (permission === "sync:write") return mcpSyncWriteEnabled(env);
   return true;
 }

@@ -20,7 +20,7 @@ const ERROR_DESCRIPTIONS: Readonly<Record<ErrorCode, string>> = {
   invalid_arguments: "A query parameter is unknown or invalid. `detail` names the allowed ones.",
   unauthorized: "No valid bearer token. A personal API token or an OAuth access token is required.",
   forbidden:
-    "The user or the credential may not read this resource: an admin turned the API off for members, or the credential was not allowed to read events.",
+    "The user or the credential may not read this resource: an admin turned the API off for members, or the credential was not allowed to read events or free/busy times.",
   not_found: "The API, or this resource, is not turned on for this deployment.",
   method_not_allowed: "Every resource is read-only.",
   limit:
@@ -87,12 +87,13 @@ function errorResponse(code: ErrorCode, writes: boolean) {
 
 /** The query parameters of an operation: its arguments, each with its own schema. */
 function parametersOf(operation: Operation) {
+  const required = new Set(operation.inputSchema.required);
   return Object.entries(operation.inputSchema.properties).map(([name, property]) => {
     const { description, ...schema } = property as { description?: string };
     return {
       name,
       in: "query",
-      required: false,
+      required: required.has(name),
       ...(description ? { description } : {}),
       schema,
     };
@@ -147,9 +148,9 @@ function errorRefs(codes: readonly ErrorCode[]) {
 }
 
 const READ_DESCRIPTION =
-  "Read-only access to the data of one user of a slotmirror deployment: accounts, calendars, sync rules, sync status and, if allowed, calendar events. Each resource answers as the MCP tool named by its `operationId`, with the same fields and limits.";
+  "Read-only access to the data of one user of a slotmirror deployment: accounts, calendars, sync rules, sync status and, if allowed, free/busy times and calendar events. Each resource answers as the MCP tool named by its `operationId`, with the same fields and limits.";
 const WRITE_DESCRIPTION =
-  "Access to the data of one user of a slotmirror deployment: accounts, calendars, sync rules, sync status and, if allowed, calendar events. A credential that the user allowed to change the sync can also start syncs and pause or resume rules, with POST. Each resource answers as the MCP tool named by its `operationId`, with the same fields and limits.";
+  "Access to the data of one user of a slotmirror deployment: accounts, calendars, sync rules, sync status and, if allowed, free/busy times and calendar events. A credential that the user allowed to change the sync can also start syncs and pause or resume rules, with POST. Each resource answers as the MCP tool named by its `operationId`, with the same fields and limits.";
 
 /**
  * The document. Without `writes`, it lists the reads only, as before writes existed; with it, it

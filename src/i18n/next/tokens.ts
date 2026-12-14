@@ -49,7 +49,9 @@ export const tokensEn = {
   access: "Access",
   readOnly: "Read only",
   readOnlyEvents: "Read only, also calendar events",
+  readOnlyFreeBusy: "Read only, also free/busy times",
   readAndSync: "Read, and start syncs, pause and resume rules",
+  readFreeBusyAndSync: "Read, also free/busy times, and start syncs, pause and resume rules",
   readEventsAndSync: "Read, also calendar events, and start syncs, pause and resume rules",
   endpoint: "Endpoint",
   sectionRevoke: "Revoke",
@@ -141,7 +143,10 @@ export const tokensDe: TokensMessages = {
   access: "Zugriff",
   readOnly: "Nur lesen",
   readOnlyEvents: "Nur lesen, auch Kalendertermine",
+  readOnlyFreeBusy: "Nur lesen, auch Frei/Belegt-Zeiten",
   readAndSync: "Lesen, dazu Syncs starten, Regeln pausieren und fortsetzen",
+  readFreeBusyAndSync:
+    "Lesen, auch Frei/Belegt-Zeiten, dazu Syncs starten, Regeln pausieren und fortsetzen",
   readEventsAndSync:
     "Lesen, auch Kalendertermine, dazu Syncs starten, Regeln pausieren und fortsetzen",
   endpoint: "Endpunkt",

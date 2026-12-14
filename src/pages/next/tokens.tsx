@@ -60,6 +60,8 @@ export interface TokensProps {
   problem?: string;
   /** Offer a box that lets a new token read calendar events. It starts unticked. */
   offerEvents?: boolean;
+  /** Offer a box that lets a new token read busy and free times. It starts unticked. */
+  offerFreeBusy?: boolean;
   /** Offer a box that lets a new token start syncs and pause or resume rules. It starts unticked. */
   offerSync?: boolean;
   /** What the user typed into the form after a refusal. */
@@ -67,14 +69,16 @@ export interface TokensProps {
 }
 
 /**
- * The mark of a token or app that reads events. It stands in the meta, not in the tags: a narrow
- * list hides its tags, and the list of this page is narrow whenever a panel is open.
+ * The mark of a token or app that reads events, or only free/busy times. It stands in the meta,
+ * not in the tags: a narrow list hides its tags, and the list of this page is narrow whenever a
+ * panel is open.
  */
-function ReadsEvents() {
+function ReadsMark(props: { access: { events: boolean; freebusy: boolean } }) {
   const { t } = useI18n();
+  if (!props.access.events && !props.access.freebusy) return null;
   return (
     <span class="adm-scope">
-      <Tag>{t.tokens.readsEvents}</Tag>
+      <Tag>{props.access.events ? t.tokens.readsEvents : t.tokens.readsFreeBusy}</Tag>
     </span>
   );
 }
@@ -89,10 +93,20 @@ function ControlsSync() {
   );
 }
 
-/** What a token or app may do, in the words of its panel. */
-function accessText(text: Messages["next"]["tokens"], access: { events: boolean; sync: boolean }) {
-  if (access.sync) return access.events ? text.readEventsAndSync : text.readAndSync;
-  return access.events ? text.readOnlyEvents : text.readOnly;
+/**
+ * What a token or app may do, in the words of its panel. Event access includes free/busy; a
+ * credential may hold both reads and the sync control, which no read implies.
+ */
+function accessText(
+  text: Messages["next"]["tokens"],
+  access: { events: boolean; freebusy: boolean; sync: boolean },
+): string {
+  if (access.sync) {
+    if (access.events) return text.readEventsAndSync;
+    return access.freebusy ? text.readFreeBusyAndSync : text.readAndSync;
+  }
+  if (access.events) return text.readOnlyEvents;
+  return access.freebusy ? text.readOnlyFreeBusy : text.readOnly;
 }
 
 function Plus() {
@@ -193,7 +207,7 @@ export function TokensPage(props: TokensProps) {
                     }
                     meta={
                       <>
-                        {token.events ? <ReadsEvents /> : null}
+                        <ReadsMark access={token} />
                         {token.sync ? <ControlsSync /> : null}
                         <code>{`…${token.lastFour}`}</code>
                       </>
@@ -242,7 +256,7 @@ export function TokensPage(props: TokensProps) {
                   }
                   meta={
                     <>
-                      {app.events ? <ReadsEvents /> : null}
+                      <ReadsMark access={app} />
                       {app.sync ? <ControlsSync /> : null}
                       {text.connectedAt(formatDate(app.createdAt))}
                     </>
@@ -332,8 +346,14 @@ function NewPanel(props: TokensProps) {
             }))}
           />
         </PropertyRow>
-        {props.offerEvents || props.offerSync ? (
+        {props.offerFreeBusy || props.offerEvents || props.offerSync ? (
           <PropertyRow label={text.access} stacked>
+            {props.offerFreeBusy ? (
+              <label class="adm-opt-in">
+                <input type="checkbox" name="freebusy" value="1" />
+                <span>{t.tokens.freebusy}</span>
+              </label>
+            ) : null}
             {props.offerEvents ? (
               <label class="adm-opt-in">
                 <input type="checkbox" name="events" value="1" />

@@ -205,7 +205,7 @@ describe("discovery", () => {
       expect(await response.json()).toMatchObject({
         resource,
         authorization_servers: [BASE],
-        scopes_supported: ["mcp:read", "mcp:events"],
+        scopes_supported: ["mcp:read", "mcp:freebusy", "mcp:events"],
         bearer_methods_supported: ["header"],
       });
     }
@@ -249,7 +249,7 @@ describe("discovery", () => {
       response_types_supported: ["code"],
       grant_types_supported: ["authorization_code", "refresh_token"],
       code_challenge_methods_supported: ["S256"],
-      scopes_supported: ["mcp:read", "mcp:events"],
+      scopes_supported: ["mcp:read", "mcp:freebusy", "mcp:events"],
       authorization_response_iss_parameter_supported: true,
     });
   });
@@ -1527,6 +1527,59 @@ describe("event access", () => {
     expect(await toolsOf(tokens.access_token)).not.toContain("list_events");
   });
 
+  it("offers an unticked free/busy box, also while the deployment does not offer events", async () => {
+    const { cookie } = await signIn("owner@example.com");
+    const client = await registeredClient();
+    const flow: Flow = {
+      clientId: client.client_id,
+      verifier: newVerifier(),
+      redirectUri: LOOPBACK,
+    };
+    const { html } = await consent(cookie, flow);
+    expect(html.match(/type="checkbox" name="freebusy" value="1"/g)?.length).toBe(2);
+    expect(html).not.toMatch(/name="freebusy"[^>]*checked/);
+    const query = authorizeQuery(flow, await challengeOf(flow.verifier));
+    const off = await fetchWith({ MCP_EVENTS_ENABLED: "" }, `/oauth/authorize?${query}`, {
+      headers: { cookie },
+    });
+    expect(await off.text()).toContain('name="freebusy"');
+  });
+
+  it("offers no free/busy box and grants none without MCP_FREEBUSY_ENABLED=1", async () => {
+    const { cookie } = await signIn("owner@example.com");
+    const client = await registeredClient();
+    const flow: Flow = {
+      clientId: client.client_id,
+      verifier: newVerifier(),
+      redirectUri: LOOPBACK,
+    };
+    const query = authorizeQuery(flow, await challengeOf(flow.verifier));
+    const off = await fetchWith({ MCP_FREEBUSY_ENABLED: "" }, `/oauth/authorize?${query}`, {
+      headers: { cookie },
+    });
+    const html = await off.text();
+    expect(html).not.toContain('name="freebusy"');
+    expect(html).toContain('name="events"');
+    const forced = await allow({ freebusy: "1" }, { MCP_FREEBUSY_ENABLED: "" });
+    expect(forced.tokens.scope).toBe("mcp:read");
+  });
+
+  it("grants free/busy only if the user ticks its box, without the events flag", async () => {
+    const times = await allow({ freebusy: "1" }, { MCP_EVENTS_ENABLED: "" });
+    expect(times.tokens.scope).toBe("mcp:read mcp:freebusy");
+    const tools = await toolsOf(times.tokens.access_token);
+    expect(tools).toContain("get_free_busy");
+    expect(tools).toContain("find_free_time");
+    expect(tools).not.toContain("list_events");
+    const odd = await allow({ freebusy: "on" });
+    expect(odd.tokens.scope).toBe("mcp:read");
+    expect(await toolsOf(odd.tokens.access_token)).not.toContain("get_free_busy");
+    const both = await allow({ freebusy: "1", events: "1" });
+    expect(both.tokens.scope).toBe("mcp:read mcp:freebusy mcp:events");
+    const renewed = (await (await refresh(both.flow, both.tokens.refresh_token)).json()) as Tokens;
+    expect(renewed.scope).toBe("mcp:read mcp:freebusy mcp:events");
+  });
+
   it("ignores the scope a client asks for: only the box grants events", async () => {
     const { cookie } = await signIn("owner@example.com");
     const client = await registeredClient();
@@ -1535,7 +1588,9 @@ describe("event access", () => {
       verifier: newVerifier(),
       redirectUri: LOOPBACK,
     };
-    const { ticket } = await consent(cookie, flow, { scope: "mcp:read mcp:events" });
+    const { ticket } = await consent(cookie, flow, {
+      scope: "mcp:read mcp:freebusy mcp:events",
+    });
     if (!ticket) throw new Error("no ticket");
     const decided = await postForm(
       "/oauth/authorize",
@@ -1604,15 +1659,33 @@ describe("sync control access", () => {
     expect(ignored.tokens.scope).toBe("mcp:read");
   });
 
+  it("keeps free/busy and sync control apart: each box grants its own scope only", async () => {
+    const both = await allow({ freebusy: "1", sync: "1" }, { ...ON, MCP_FREEBUSY_ENABLED: "1" });
+    expect(both.html).toContain('name="freebusy"');
+    expect(both.html).toContain('name="sync"');
+    expect(both.tokens.scope).toBe("mcp:read mcp:freebusy mcp:sync");
+    const freebusy = await allow({ freebusy: "1" }, { ...ON, MCP_FREEBUSY_ENABLED: "1" });
+    expect(freebusy.tokens.scope).toBe("mcp:read mcp:freebusy");
+    const sync = await allow({ sync: "1" }, { ...ON, MCP_FREEBUSY_ENABLED: "1" });
+    expect(sync.tokens.scope).toBe("mcp:read mcp:sync");
+    // Each flag gates only its own box.
+    const syncOnly = await allow({ freebusy: "1", sync: "1" }, { ...ON, MCP_FREEBUSY_ENABLED: "" });
+    expect(syncOnly.html).not.toContain('name="freebusy"');
+    expect(syncOnly.tokens.scope).toBe("mcp:read mcp:sync");
+    const freebusyOnly = await allow({ freebusy: "1", sync: "1" }, { MCP_FREEBUSY_ENABLED: "1" });
+    expect(freebusyOnly.html).not.toContain('name="sync"');
+    expect(freebusyOnly.tokens.scope).toBe("mcp:read mcp:freebusy");
+  });
+
   it("names the sync scope in the metadata only while the deployment offers it", async () => {
     for (const path of [
       "/.well-known/oauth-protected-resource/mcp",
       "/.well-known/oauth-authorization-server",
     ]) {
       const on = (await (await fetchWith(ON, path)).json()) as { scopes_supported: string[] };
-      expect(on.scopes_supported).toEqual(["mcp:read", "mcp:events", "mcp:sync"]);
+      expect(on.scopes_supported).toEqual(["mcp:read", "mcp:freebusy", "mcp:events", "mcp:sync"]);
       const off = (await (await fetchApp(path)).json()) as { scopes_supported: string[] };
-      expect(off.scopes_supported).toEqual(["mcp:read", "mcp:events"]);
+      expect(off.scopes_supported).toEqual(["mcp:read", "mcp:freebusy", "mcp:events"]);
     }
   });
 });
