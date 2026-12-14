@@ -282,8 +282,8 @@ Two dates make an all-day event; two times with an offset a timed one. An event 
 days and starts within a year back and two years ahead. `update_event` takes the `eventId` and only
 the fields to change; `start` and `end` change together.
 
-With event writes on, `list_calendars` also names `eventsWrite` for each calendar: `true` if its
-owner opened it for writes, `false` if not. An agent can pick an open calendar before it calls
+With event writes on, `list_calendars` also names `eventsWrite` for each calendar: `true` if the
+calendar accepts event writes: its owner opened it and slotmirror may edit it. Otherwise `false`. An agent can pick an open calendar before it calls
 `create_event`. Without event writes, the field is absent.
 
 With event writes on, `list_events` names an `eventId` for each event that is no block. An

@@ -132,9 +132,24 @@ export async function readCalendars(
       default: row.isDefault === 1,
       source: row.isSource === 1,
       writable: row.canEdit === 1,
-      ...(withEventsWrite ? { eventsWrite: row.eventsWrite === 1 } : {}),
+      ...(withEventsWrite
+        ? {
+            eventsWrite: acceptsEventWrites({
+              canEdit: row.canEdit === 1,
+              eventsWrite: row.eventsWrite === 1,
+            }),
+          }
+        : {}),
     })),
   };
+}
+
+/**
+ * Whether a calendar accepts event writes: its owner opened it, and the account may edit it. The
+ * calendar sync updates `can_edit` and leaves `events_write` alone, so both must hold.
+ */
+export function acceptsEventWrites(calendar: { canEdit: boolean; eventsWrite: boolean }): boolean {
+  return calendar.canEdit && calendar.eventsWrite;
 }
 
 /** A calendar of the user's accounts, as an event write needs it. Never shown in an answer. */

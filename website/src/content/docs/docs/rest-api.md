@@ -123,7 +123,8 @@ events. They are the MCP tools
 
 Only a token or app that you allowed to write events gets an answer; others get 403. A calendar
 that you did not open for writes on **Calendars** gets 403 too. `GET /api/v1/calendars` names
-`eventsWrite` for each calendar while event writes are on, so a client can pick an open one first.
+`eventsWrite` for each calendar while event writes are on: `true` if the calendar accepts event
+writes, because its owner opened it and slotmirror may edit it. A client can pick one first.
 The body is a JSON object of at most 32 KB; the path names the event, and the body must not name it
 again. `GET /api/v1/events` names the `eventId` of each event while event writes are on:
 

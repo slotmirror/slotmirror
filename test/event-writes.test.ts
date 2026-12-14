@@ -352,6 +352,19 @@ describe("list_calendars and the event write switch", () => {
     ]);
   });
 
+  it("shows false for an opened calendar that slotmirror may no longer edit", async () => {
+    const { writer } = await setUp();
+    await env.DB.prepare("UPDATE calendars SET can_edit = 0 WHERE id = ?").bind(OPEN).run();
+    const rows = await calendarsOf(writer, ON);
+    expect(rows.map((row) => [row.id, row.eventsWrite])).toEqual([
+      [CLOSED, false],
+      [OPEN, false],
+    ]);
+    graphMailbox();
+    const write = await rest(writer, "POST", "/events", created());
+    expect(write.status).toBe(403);
+  });
+
   it("shows no eventsWrite while a flag is off, also for an opened calendar", async () => {
     const { writer } = await setUp();
     for (const flags of [
