@@ -1,6 +1,6 @@
 name: PR scans
 
-# Warn mode: both jobs report findings and errors as warnings and never fail the pull request.
+# Warn mode: all jobs report findings and errors as warnings and never fail the pull request.
 # Only a broken checkout, a lost runner or a `timeout-minutes` hit turns a job red. Measure first,
 # then make a scan blocking after two weeks with under 10 % false positives.
 
@@ -85,7 +85,7 @@ jobs:
           test -f "$RUNNER_TEMP/gitleaks.json"
           found=$(jq length "$RUNNER_TEMP/gitleaks.json")
           {
-            echo "### Secret scan (warn mode)"
+            echo "### Secret scan, gitleaks (warn mode, betterleaks runs in its own job)"
             echo "Commits in range: ${count}. Findings: ${found}."
           } >> "$GITHUB_STEP_SUMMARY"
           if [ "$found" -gt 0 ]; then
@@ -107,6 +107,91 @@ jobs:
         if: ${{ steps.install.outcome == 'failure' || steps.scan.outcome == 'failure' }}
         run: echo "::warning title=Secret scan::The scan did not finish. Nothing was checked. See the step logs."
 
+  # The successor of gitleaks, by the same authors, next to it until its findings match. Same
+  # pattern as the gitleaks job. Warn mode, so a rule difference between the two never blocks. The
+  # signal: the "Secret scan (betterleaks)" warnings per pull request, compared with gitleaks.
+  secrets-betterleaks:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    env:
+      BETTERLEAKS_VERSION: 1.10.1
+      # SHA-256 of betterleaks_1.10.1_linux_x64.tar.gz, from the release's checksums.txt.
+      BETTERLEAKS_SHA256: c174b42d7aa60caf58c0c3e555c0e4bed01fe6b0d99a412bce777b5af4ce913e
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - name: Install betterleaks
+        id: install
+        continue-on-error: true
+        run: |
+          archive="betterleaks_${BETTERLEAKS_VERSION}_linux_x64.tar.gz"
+          curl -fsSL -o "$RUNNER_TEMP/$archive" \
+            "https://github.com/betterleaks/betterleaks/releases/download/v${BETTERLEAKS_VERSION}/${archive}"
+          echo "${BETTERLEAKS_SHA256}  $RUNNER_TEMP/$archive" | sha256sum --check --strict
+          tar -xzf "$RUNNER_TEMP/$archive" -C "$RUNNER_TEMP" betterleaks
+      # The commit range is the same as in the gitleaks job: HEAD^1 is the base and HEAD^2 the head
+      # of the merge commit that actions/checkout makes. The scan uses the built-in default rules:
+      # betterleaks reads a config from the checkout only with `--unsafe-auto-load-config`, which
+      # this step does not pass. The step deletes the ignore files of the checkout, points the
+      # ignore path at an empty folder and ignores `betterleaks:allow` and `gitleaks:allow`
+      # comments. Unlike gitleaks, betterleaks prints no commit count, so the step reads the byte
+      # count line and the result line instead. It fails if either is missing or if the log has an
+      # error line. An error in this step is reported by the next step as a warning.
+      - name: Scan the pull request commits
+        id: scan
+        continue-on-error: true
+        run: |
+          count=$(git rev-list --count HEAD^1..HEAD^2)
+          if [ "$count" -le 0 ]; then
+            echo "No commits in HEAD^1..HEAD^2. The scan would check nothing."
+            exit 1
+          fi
+          rm -f -- .betterleaksignore .gitleaksignore
+          mkdir "$RUNNER_TEMP/no-ignore"
+          "$RUNNER_TEMP/betterleaks" git --redact --no-banner --no-color --exit-code 0 \
+            --gitleaks-ignore-path "$RUNNER_TEMP/no-ignore" --ignore-gitleaks-allow \
+            --report-format json --report-path "$RUNNER_TEMP/betterleaks.json" \
+            --log-opts "--diff-merges=remerge HEAD^1..HEAD^2" . \
+            > "$RUNNER_TEMP/betterleaks.log" 2>&1 || { cat "$RUNNER_TEMP/betterleaks.log"; exit 1; }
+          cat "$RUNNER_TEMP/betterleaks.log"
+          if grep -qE ' (ERR|FTL) |\[git\]|partial scan' "$RUNNER_TEMP/betterleaks.log"; then
+            echo "betterleaks reported an error or a partial scan."
+            exit 1
+          fi
+          if ! grep -q ' scanned ' "$RUNNER_TEMP/betterleaks.log" \
+            || ! grep -qE 'no leaks found|leaks found' "$RUNNER_TEMP/betterleaks.log"; then
+            echo "betterleaks did not print its scan result."
+            exit 1
+          fi
+          test -f "$RUNNER_TEMP/betterleaks.json"
+          found=$(jq length "$RUNNER_TEMP/betterleaks.json")
+          {
+            echo "### Secret scan, betterleaks (warn mode, gitleaks runs in its own job)"
+            echo "Commits in range: ${count}. Findings: ${found}."
+          } >> "$GITHUB_STEP_SUMMARY"
+          if [ "$found" -gt 0 ]; then
+            # Like gitleaks, the path has a `b/` prefix only for findings in a merge commit (remerge).
+            git rev-list --merges HEAD^1..HEAD^2 > "$RUNNER_TEMP/merges.txt"
+            jq -r --rawfile merges "$RUNNER_TEMP/merges.txt" '
+              ($merges | split("\n")) as $merge_commits
+              | .[]
+              | (if (.Commit | IN($merge_commits[])) then (.File | sub("^b/"; "")) else .File end) as $file
+              | "- \(.RuleID) in \($file | @json):\(.StartLine) (commit \(.Commit[0:7]))"' \
+              "$RUNNER_TEMP/betterleaks.json" >> "$GITHUB_STEP_SUMMARY"
+            echo "::warning title=Secret scan (betterleaks)::${found} possible secret(s) in this pull request. See the job summary."
+          fi
+          # A pull request that changes the ignore or config files is not trusted to configure the scan.
+          if git diff --name-only HEAD^1...HEAD^2 | grep -qE '^\.(better|git)leaks'; then
+            echo "::warning title=Secret scan (betterleaks)::This pull request changes a .betterleaks or .gitleaks file. The scan ignores it."
+          fi
+      - name: Warn if the scan did not run
+        if: ${{ steps.install.outcome == 'failure' || steps.scan.outcome == 'failure' }}
+        run: echo "::warning title=Secret scan (betterleaks)::The scan did not finish. Nothing was checked. See the step logs."
+
   dependencies:
     runs-on: ubuntu-latest
     timeout-minutes: 5
@@ -122,3 +207,45 @@ jobs:
       - name: Warn if the review did not run
         if: ${{ steps.review.outcome == 'failure' }}
         run: echo "::warning title=Dependency review::The review did not finish. Nothing was checked."
+
+  # Known vulnerabilities in the locked dependencies, from the OSV database. Warn mode: the step
+  # never fails the job, and the scan is a report, not a gate. The scan reads pnpm-lock.yaml of the
+  # merge commit of the pull request, so it sees what the pull request adds. The action runs the
+  # scanner as a container and its version is the version of the scanner. The signal: the
+  # "Vulnerable dependencies" warnings per pull request, compared with dependency review above.
+  vulnerabilities:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      # osv-scanner exits 1 for findings and 127 or higher for a failure. The report goes to a
+      # file, so that the next step can show it. The flag `--lockfile` reads one file only, so the
+      # scan does not follow the workspace folders.
+      - id: osv
+        uses: google/osv-scanner-action@32d3cd482bdadfb38b186c0ad1b031902d55d932 # v2.7.1
+        continue-on-error: true
+        with:
+          scan-args: |-
+            --lockfile=pnpm-lock.yaml
+            --format=markdown
+            --output-file=osv-report.md
+      - name: Report the result
+        env:
+          OSV_OUTCOME: ${{ steps.osv.outcome }}
+        run: |
+          if [ "$OSV_OUTCOME" = "success" ]; then
+            echo "### Vulnerable dependencies (warn mode)" >> "$GITHUB_STEP_SUMMARY"
+            echo "No known vulnerabilities in pnpm-lock.yaml." >> "$GITHUB_STEP_SUMMARY"
+          elif [ -s osv-report.md ]; then
+            {
+              echo "### Vulnerable dependencies (warn mode)"
+              cat osv-report.md
+            } >> "$GITHUB_STEP_SUMMARY"
+            echo "::warning title=Vulnerable dependencies::osv-scanner found known vulnerabilities in pnpm-lock.yaml. See the job summary."
+          else
+            echo "::warning title=Vulnerable dependencies::The scan did not finish. Nothing was checked. See the step logs."
+          fi
