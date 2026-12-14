@@ -165,7 +165,8 @@ They exist only if both are true:
 What the choices of `pause_rule` do:
 
 - `keepCopies` false, the default: slotmirror removes the blocks that this rule wrote into its
-  target calendar, in the background. Resuming the rule writes them again.
+  target calendar, in the background. A resume before the removal starts keeps them; a resume
+  later writes them again.
 - `keepCopies` true: the blocks stay in the target calendar and keep showing as busy, but no longer
   follow changes in the source. This is what **Pause** on the **Rules** page does.
 
@@ -178,8 +179,10 @@ requested, and the sync or removal runs a moment later. `get_sync_status` shows 
 
 `trigger_sync` asks at most 25 accounts and sets `truncated` if more rules exist. A user can request
 a sync once a minute; an earlier request gets a tool error with the seconds to wait. A request for an
-unknown rule, or of a user without a rule that is on, does not count toward that minute. Each call
-counts as one tool call toward the [limits](#limits).
+unknown rule, or of a user without a rule that is on, does not count toward that minute. A resume
+that turns a rule on uses the same minute: within a minute of the last request, the rule still turns
+on, but `syncRequested` is false and the next scheduled sync writes its blocks. Each call counts as
+one tool call toward the [limits](#limits).
 
 ## What a client can see
 

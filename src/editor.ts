@@ -1884,7 +1884,7 @@ export async function queueRemoval(
   env: Env,
   ruleId: string,
   target: { accountId: string; remoteCalendarId: string },
-  options: { trim?: boolean } = {},
+  options: { trim?: boolean; ruleStored?: boolean } = {},
 ): Promise<boolean> {
   try {
     await accountSync(env, target.accountId).queueRemoval(

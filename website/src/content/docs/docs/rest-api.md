@@ -86,6 +86,7 @@ curl -X POST -H "Authorization: Bearer sm_pat_..." -H "Content-Type: application
 ```
 
 A user can request a sync once a minute. An earlier `POST /api/v1/sync` gets 429 with `Retry-After`.
+A resume within that minute turns the rule on with `syncRequested` false.
 The [MCP page](/docs/mcp/#sync-control) says what each choice does with the blocks.
 
 ## Errors

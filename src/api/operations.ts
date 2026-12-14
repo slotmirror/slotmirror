@@ -187,6 +187,7 @@ export const OPERATIONS: readonly Operation[] = [
     name: "trigger_sync",
     path: "/sync",
     permission: "sync:write",
+    roleAlsoNeeds: "rules:write",
     source: "account-write",
     write: { destructive: false, idempotent: false },
     inputSchema: TRIGGER_SYNC_INPUT_SCHEMA,

@@ -255,7 +255,8 @@ describe("permissions", () => {
     const byName = new Map<string, Operation>(OPERATIONS.map((op) => [op.name, op]));
     expect(byName.get("pause_rule")?.roleAlsoNeeds).toBe("rules:write");
     expect(byName.get("resume_rule")?.roleAlsoNeeds).toBe("rules:write");
-    expect(byName.get("trigger_sync")?.roleAlsoNeeds).toBeUndefined();
+    // The run button of the rules page needs it too.
+    expect(byName.get("trigger_sync")?.roleAlsoNeeds).toBe("rules:write");
     for (const name of WRITE_TOOLS) expect(byName.get(name)?.permission).toBe("sync:write");
     // Every other operation reads.
     expect(OPERATIONS.filter((op) => op.write).map((op) => op.name)).toEqual(WRITE_TOOLS);
@@ -275,8 +276,9 @@ describe("pause_rule", () => {
       copies: "removal_queued",
     });
     expect(await enabledOf(ruleId)).toBe(0);
+    // The rule is off before the job exists, so a resume before the first attempt keeps the copies.
     expect(await removalsOf(target)).toEqual([
-      expect.objectContaining({ ruleId, remoteCalendarId: "remote-b" }),
+      expect.objectContaining({ ruleId, remoteCalendarId: "remote-b", ruleStored: true }),
     ]);
     expect(await auditOf(ruleId)).toEqual([
       {
@@ -389,6 +391,8 @@ describe("resume_rule", () => {
     });
     expect(await enabledOf(ruleId)).toBe(1);
     expect(await syncRequestedOf(target)).toBe(true);
+    // The resume took the user's sync request of this minute.
+    expect((await post(ON, "/sync", sync)).status).toBe(429);
     expect(await auditOf(ruleId)).toEqual([
       {
         kind: "rule_enabled",
@@ -401,6 +405,36 @@ describe("resume_rule", () => {
         },
       },
     ]);
+  });
+
+  it("turns a rule on within a minute of a sync request, and leaves its sync to the cron", async () => {
+    const { sync, user, cookie } = await userWithTokens("owner@example.com");
+    await seed(user.id, "first");
+    const { ruleId, target } = await seed(user.id, "late");
+    const { ruleId: clicked, target: clickedTarget } = await seed(user.id, "click");
+    await env.DB.prepare("UPDATE rules SET enabled = 0 WHERE id IN (?, ?)")
+      .bind(ruleId, clicked)
+      .run();
+    expect((await post(ON, "/sync", sync)).status).toBe(200);
+
+    const response = await post(ON, `/rules/${ruleId}/resume`, sync);
+    expect(response.status).toBe(200);
+    expect(await response.json()).toEqual({
+      ruleId,
+      enabled: true,
+      changed: true,
+      syncRequested: false,
+    });
+    expect(await enabledOf(ruleId)).toBe(1);
+    expect(await syncRequestedOf(target)).toBeUndefined();
+
+    // A click on the rules page has no such minute.
+    const web = await fetchWith({}, `/rules/${clicked}/enable`, {
+      method: "POST",
+      headers: { cookie, origin: BASE },
+    });
+    expect(web.status).toBe(302);
+    expect(await syncRequestedOf(clickedTarget)).toBe(true);
   });
 
   it("leaves a running rule as it is", async () => {

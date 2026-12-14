@@ -1,3 +1,4 @@
+import { claimSyncRequest } from "./api-tokens";
 import { recordAudit } from "./audit";
 import { parseRuleOptions, type RuleOptions } from "./config";
 import { detailLevelFor } from "./detail-policy";
@@ -68,7 +69,10 @@ export type RuleControlResult =
       changed: boolean;
       /** Only for a pause. */
       copies?: CopiesOutcome;
-      /** Only for a resume that changed the rule: whether the target account took the request. */
+      /**
+       * Only for a resume that changed the rule: whether the target account took the request. With
+       * `throttleSync`, false also if the user asked for a sync less than a minute ago.
+       */
       syncRequested?: boolean;
     };
 
@@ -77,11 +81,15 @@ export type RuleControlResult =
  *
  * A pause stops the rule. Without `removeCopies`, its copies stay in the target calendar, as a
  * pause on the rules page leaves them. With `removeCopies`, the target account removes them
- * through the queue that a deleted rule uses; a rule that runs again before the removal keeps
- * them. A rule that was paused already only gets the removal, with a `rule_updated` row, as a
- * parked rule does in `src/editor.ts`.
+ * through the queue that a deleted rule uses. The rule is off in D1 before the job is queued, so
+ * the job reads the rule at its first attempt too: a resume before the removal keeps them. A rule
+ * that was paused already only gets the removal, with a `rule_updated` row, as a parked rule does
+ * in `src/editor.ts`.
  *
- * A resume turns the rule on and asks the target account for a sync.
+ * A resume turns the rule on and asks the target account for a sync. With `throttleSync`, the sync
+ * request takes the user's one request of the minute (`claimSyncRequest`); if another request took
+ * it, the resume still turns the rule on, and the cron syncs it. A resume ends the holds of an
+ * offboarding on the rule, as every enable does (trigger `rule_holds_end`, migration 0019).
  *
  * Audit rows hold IDs and levels only. A change writes `rule_enabled` or `rule_paused` with the
  * level before and after; `cleanup` says whether a removal was queued (`"queued"`) or not
@@ -92,7 +100,10 @@ export async function setRuleEnabled(
   user: Pick<CurrentUser, "id" | "orgId">,
   ruleId: string,
   enabled: boolean,
-  { removeCopies = false }: { removeCopies?: boolean } = {},
+  {
+    removeCopies = false,
+    throttleSync = false,
+  }: { removeCopies?: boolean; throttleSync?: boolean } = {},
 ): Promise<RuleControlResult> {
   // The level before and after, so that Activity sees a turn on that lets others see more.
   const rule = await env.DB.prepare(
@@ -119,8 +130,10 @@ export async function setRuleEnabled(
     .run();
   const changed = updated.meta.changes > 0;
   const pauseRemoves = !enabled && removeCopies;
-  // The rule is off when the job is stored, so the job does not wait for a run that keeps them.
-  const queued = pauseRemoves ? await queueRemoval(env, ruleId, toTarget(rule)) : false;
+  // The rule is off in D1 before the job is stored, so the job reads it at its first attempt.
+  const queued = pauseRemoves
+    ? await queueRemoval(env, ruleId, toTarget(rule), { ruleStored: true })
+    : false;
   const copies: CopiesOutcome | undefined = enabled
     ? undefined
     : !pauseRemoves
@@ -178,7 +191,8 @@ export async function setRuleEnabled(
   });
   if (!enabled) return { found: true, ruleId, enabled, changed, ...(copies ? { copies } : {}) };
   // Start the first run now instead of waiting for the next cron.
-  const syncRequested = await requestAccountSync(env, rule.toAccount);
+  const mayRequest = !throttleSync || (await claimSyncRequest(env.DB, user.id)).claimed;
+  const syncRequested = mayRequest && (await requestAccountSync(env, rule.toAccount));
   return { found: true, ruleId, enabled, changed, syncRequested };
 }
 

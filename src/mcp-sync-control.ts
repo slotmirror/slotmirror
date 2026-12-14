@@ -155,7 +155,7 @@ export async function resumeRule(
   user: CurrentUser,
   input: z.infer<typeof resumeRuleInput>,
 ): Promise<Outcome<ResumeRuleAnswer>> {
-  const result = await setRuleEnabled(env, user, input.ruleId, true);
+  const result = await setRuleEnabled(env, user, input.ruleId, true, { throttleSync: true });
   if (!result.found) return { error: { code: "not_found" } };
   return {
     data: {
