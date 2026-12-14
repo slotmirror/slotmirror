@@ -286,6 +286,8 @@ async function renderTokens(
       offerEvents={offersEvents(c, user)}
       offerFreeBusy={offersFreeBusy(c, user)}
       offerSync={offersSync(c, user)}
+      eventsReadEnabled={offersEvents(c, user)}
+      freeBusyReadEnabled={offersFreeBusy(c, user)}
       syncEnabled={offersSync(c, user)}
       offerEventsWrite={offersEventsWrite(c, user)}
       eventsWriteEnabled={offersEventsWrite(c, user)}
