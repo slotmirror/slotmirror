@@ -275,6 +275,7 @@ async function renderTokens(
       offerEvents={offersEvents(c, user)}
       offerFreeBusy={offersFreeBusy(c, user)}
       offerSync={offersSync(c, user)}
+      syncEnabled={offersSync(c, user)}
       selectedToken={selectedToken}
       selectedApp={selectedApp}
       confirm={confirm}

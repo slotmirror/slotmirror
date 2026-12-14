@@ -346,6 +346,7 @@ export const de: Messages = {
     readsFreeBusy: "Liest Frei/Belegt",
     sync: "Auch Syncs starten und meine Regeln pausieren oder fortsetzen. Eine Pause kann die Blöcke entfernen, die eine Regel geschrieben hat.",
     controlsSync: "Steuert Sync",
+    controlsSyncOff: "Sync-Steuerung aus",
     name: "Name",
     lifetime: "Gültig für",
     days: (count) => `${count} Tage`,
@@ -378,6 +379,7 @@ export const de: Messages = {
     readsLabel: "Darf lesen",
     notYou: "Nicht du?",
     asks: (name: string) => `„${name}“ möchte deine slotmirror-Daten lesen.`,
+    asksWithSync: (name: string) => `„${name}“ möchte sich mit deinen slotmirror-Daten verbinden.`,
     can: [
       "Deine verbundenen Konten und ob eines neu verbunden werden muss.",
       "Deine Regeln, mit Detailstufe und aktiven Filtern.",

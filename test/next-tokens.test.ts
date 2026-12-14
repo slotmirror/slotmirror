@@ -518,3 +518,79 @@ describe("tokens and apps that read free/busy times", () => {
     expect(timesHtml).not.toContain(text.readOnlyEvents);
   });
 });
+
+describe("a credential that holds the sync control", () => {
+  async function pageOf(overrides: Partial<Env>, path: string, cookie: string, language = "en") {
+    const response = await fetchWith(overrides, path, {
+      headers: { cookie, "accept-language": language },
+    });
+    return response.text();
+  }
+
+  async function withSyncToken() {
+    const { cookie, user } = await signIn(MEMBER);
+    await createApiToken(env, user, { name: "syncer", days: 7, sync: true });
+    const [row] = await listApiTokens(env.DB, user.id);
+    return { cookie, id: row?.id ?? "" };
+  }
+
+  it("shows the control as active while MCP_SYNC_WRITE_ENABLED is on", async () => {
+    const { cookie, id } = await withSyncToken();
+    const on = { MCP_SYNC_WRITE_ENABLED: "1" };
+    for (const [language, messages] of [
+      ["en", en],
+      ["de", de],
+    ] as const) {
+      const list = await pageOf(on, "/tokens", cookie, language);
+      expect(list, language).toContain(messages.tokens.controlsSync);
+      expect(list, language).not.toContain(messages.tokens.controlsSyncOff);
+      const panel = await pageOf(on, `/tokens?k=${id}`, cookie, language);
+      expect(panel, language).toContain(messages.next.tokens.readAndSync);
+      expect(panel, language).not.toContain(messages.next.tokens.syncOff);
+    }
+  });
+
+  it("says so while the flag is off, and does not claim that the token controls sync", async () => {
+    const { cookie, id } = await withSyncToken();
+    for (const [language, messages] of [
+      ["en", en],
+      ["de", de],
+    ] as const) {
+      const list = await pageOf({}, "/tokens", cookie, language);
+      expect(list, language).toContain(messages.tokens.controlsSyncOff);
+      expect(list, language).not.toContain(`>${messages.tokens.controlsSync}<`);
+      const panel = await pageOf({}, `/tokens?k=${id}`, cookie, language);
+      expect(panel, language).toContain(messages.next.tokens.syncOff);
+      expect(panel, language).not.toContain(messages.next.tokens.readAndSync);
+    }
+  });
+  it("says so while the flag is on but the role has no sync control", async () => {
+    const { cookie, id } = await withSyncToken();
+    await env.DB.prepare("UPDATE orgs SET mcp_for_members = 'off' WHERE id = ?")
+      .bind(DEFAULT_ORG_ID)
+      .run();
+    const on = { MCP_SYNC_WRITE_ENABLED: "1" };
+    const list = await pageOf(on, "/tokens", cookie);
+    expect(list).toContain(en.tokens.controlsSyncOff);
+    expect(list).not.toContain(`>${en.tokens.controlsSync}<`);
+    const panel = await pageOf(on, `/tokens?k=${id}`, cookie);
+    expect(panel).toContain(text.syncOff);
+    expect(panel).not.toContain(text.readAndSync);
+  });
+
+  it("shows a connected app that holds the sync scope as off while the flag is off", async () => {
+    const { cookie, user } = await signIn(MEMBER);
+    const app = await connectApp(user.id, "Syncer");
+    await env.DB.prepare("UPDATE oauth_grants SET scope = 'mcp:read mcp:sync' WHERE id = ?")
+      .bind(app)
+      .run();
+    const list = await pageOf({}, "/tokens", cookie);
+    expect(list).toContain(en.tokens.controlsSyncOff);
+    const panel = await pageOf({}, `/tokens?a=${app}`, cookie);
+    expect(panel).toContain(text.syncOff);
+    expect(panel).not.toContain(text.readAndSync);
+    const on = await pageOf({ MCP_SYNC_WRITE_ENABLED: "1" }, `/tokens?a=${app}`, cookie);
+    expect(on).toContain(text.readAndSync);
+    expect(on).not.toContain(text.syncOff);
+  });
+});

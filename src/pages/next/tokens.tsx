@@ -64,6 +64,8 @@ export interface TokensProps {
   offerFreeBusy?: boolean;
   /** Offer a box that lets a new token start syncs and pause or resume rules. It starts unticked. */
   offerSync?: boolean;
+  /** Whether this user's credentials can control the sync now: the deployment flag and the role. */
+  syncEnabled?: boolean;
   /** What the user typed into the form after a refusal. */
   draft?: { name: string; days: number };
 }
@@ -84,11 +86,11 @@ function ReadsMark(props: { access: { events: boolean; freebusy: boolean } }) {
 }
 
 /** The mark of a token or app that may start syncs and pause or resume rules. */
-function ControlsSync() {
+function ControlsSync(props: { enabled: boolean }) {
   const { t } = useI18n();
   return (
     <span class="adm-scope">
-      <Tag>{t.tokens.controlsSync}</Tag>
+      <Tag>{props.enabled ? t.tokens.controlsSync : t.tokens.controlsSyncOff}</Tag>
     </span>
   );
 }
@@ -100,7 +102,11 @@ function ControlsSync() {
 function accessText(
   text: Messages["next"]["tokens"],
   access: { events: boolean; freebusy: boolean; sync: boolean },
+  syncEnabled: boolean,
 ): string {
+  if (access.sync && !syncEnabled) {
+    return `${accessText(text, { ...access, sync: false }, false)}. ${text.syncOff}`;
+  }
   if (access.sync) {
     if (access.events) return text.readEventsAndSync;
     return access.freebusy ? text.readFreeBusyAndSync : text.readAndSync;
@@ -208,7 +214,7 @@ export function TokensPage(props: TokensProps) {
                     meta={
                       <>
                         <ReadsMark access={token} />
-                        {token.sync ? <ControlsSync /> : null}
+                        {token.sync ? <ControlsSync enabled={props.syncEnabled === true} /> : null}
                         <code>{`…${token.lastFour}`}</code>
                       </>
                     }
@@ -257,7 +263,7 @@ export function TokensPage(props: TokensProps) {
                   meta={
                     <>
                       <ReadsMark access={app} />
-                      {app.sync ? <ControlsSync /> : null}
+                      {app.sync ? <ControlsSync enabled={props.syncEnabled === true} /> : null}
                       {text.connectedAt(formatDate(app.createdAt))}
                     </>
                   }
@@ -441,7 +447,9 @@ function TokenPanel(props: TokensProps & { token: ApiToken }) {
         <PropertyRow label={text.endsInLabel}>
           <code>{`…${token.lastFour}`}</code>
         </PropertyRow>
-        <PropertyRow label={text.access}>{accessText(text, token)}</PropertyRow>
+        <PropertyRow label={text.access}>
+          {accessText(text, token, props.syncEnabled === true)}
+        </PropertyRow>
         <PropertyRow label={text.created}>
           <span class="num">{formatDate(token.createdAt)}</span>
         </PropertyRow>
@@ -493,7 +501,9 @@ function AppPanel(props: TokensProps & { app: ConnectedApp }) {
     <Panel title={name} closeHref={tokensHref()}>
       <Section title={text.sectionApp}>
         <PropertyRow label={text.app}>{name}</PropertyRow>
-        <PropertyRow label={text.access}>{accessText(text, app)}</PropertyRow>
+        <PropertyRow label={text.access}>
+          {accessText(text, app, props.syncEnabled === true)}
+        </PropertyRow>
         <PropertyRow label={text.connected}>
           <span class="num">{formatTimestamp(app.createdAt)}</span>
         </PropertyRow>

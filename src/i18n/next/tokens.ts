@@ -53,6 +53,8 @@ export const tokensEn = {
   readAndSync: "Read, and start syncs, pause and resume rules",
   readFreeBusyAndSync: "Read, also free/busy times, and start syncs, pause and resume rules",
   readEventsAndSync: "Read, also calendar events, and start syncs, pause and resume rules",
+  /** Added to the access of a token or app that holds the sync control while the user cannot use it. */
+  syncOff: "Sync control is not active.",
   endpoint: "Endpoint",
   sectionRevoke: "Revoke",
   revoke: "Revoke token",
@@ -149,6 +151,7 @@ export const tokensDe: TokensMessages = {
     "Lesen, auch Frei/Belegt-Zeiten, dazu Syncs starten, Regeln pausieren und fortsetzen",
   readEventsAndSync:
     "Lesen, auch Kalendertermine, dazu Syncs starten, Regeln pausieren und fortsetzen",
+  syncOff: "Die Sync-Steuerung ist nicht aktiv.",
   endpoint: "Endpunkt",
   sectionRevoke: "Widerrufen",
   revoke: "Token widerrufen",
