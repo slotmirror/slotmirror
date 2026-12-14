@@ -107,7 +107,7 @@ async function quietDelete(store: SecretStore | undefined, key: string): Promise
   }
 }
 
-/** `keychain` is undefined on a system without a supported keychain (Windows today). */
+/** `keychain` is undefined on a system without a supported keychain. */
 export function loginStore(keychain: SecretStore | undefined, file: SecretStore): LoginStore {
   return {
     keychainName: keychain?.name,

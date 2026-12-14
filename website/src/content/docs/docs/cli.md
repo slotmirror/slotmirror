@@ -87,12 +87,33 @@ answer of their own account to the waiting command.
 | ------- | ----------------------------------------------------------------------------------------------------- |
 | macOS   | The login keychain, service `slotmirror`, through `/usr/bin/security`                                 |
 | Linux   | The Secret Service (GNOME Keyring, KWallet) through `secret-tool`, from the package `libsecret-tools` |
-| Windows | No keychain yet. Use `--insecure-storage` or `SLOTMIRROR_TOKEN`                                       |
+| Windows | The Credential Manager (generic credential, target `slotmirror:<address>`) through `powershell.exe`   |
 
 Each deployment has one entry, named by its address. Programs that run as your user can read it, as
 with every keychain entry of a command-line tool. The token never stands in the argument list of a
-process: it goes to `security` and `secret-tool` on standard input. A keychain that does not answer
+process: it goes to `security`, `secret-tool` and `powershell.exe` on standard input. A keychain that does not answer
 within 20 seconds, such as a locked keyring without a desktop session, fails the command.
+
+On Windows, the CLI starts Windows PowerShell 5.1 (`powershell.exe` in the Windows folder, part of every
+Windows; PowerShell 7 is not needed). It calls the Credential Manager functions of Windows (`CredWriteW`,
+`CredReadW`, `CredDeleteW`) from a short script, which PowerShell compiles at each call. Each call takes
+about 0.5 to 1 second on a GitHub Actions Windows runner (6 calls took 3.2 s and 6.0 s in two runs); a
+command makes one or two calls, so a keychain command is that much slower than on the other systems. The
+Credential Manager holds at most 2560 bytes per entry. A sign-in over that limit is refused with exit 15,
+and never cut.
+
+Two Windows setups cannot use the Credential Manager, and the CLI says so instead of failing with a
+code:
+
+- PowerShell runs in constrained language mode, which AppLocker or Windows Defender Application Control
+  (WDAC) turn on. In that mode `Add-Type` cannot compile the call to Windows. The script checks
+  `$ExecutionContext.SessionState.LanguageMode` first.
+- The session is a network logon, such as an SSH session that signed in with a key. Windows gives such a
+  session no credential set, and the call fails with error 1312 (`ERROR_NO_SUCH_LOGON_SESSION`).
+
+A login without `--insecure-storage` fails there with exit 15 and names the cause. Use
+`--insecure-storage` or `SLOTMIRROR_TOKEN`. With `--insecure-storage`, the login and every later command
+use the credentials file; they skip the Credential Manager, so they do not fail on it.
 
 `--insecure-storage` puts the sign-in in `$XDG_CONFIG_HOME/slotmirror/credentials.json` (by default
 `~/.config/slotmirror/credentials.json`; on Windows `%APPDATA%\slotmirror\credentials.json`). The

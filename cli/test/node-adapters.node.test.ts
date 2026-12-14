@@ -151,6 +151,12 @@ describe("the config folder", () => {
       "/Users/u/.config/slotmirror",
     );
     expect(configDir({}, "linux", "/home/u")).toBe("/home/u/.config/slotmirror");
+    expect(configDir({ APPDATA: "C:\\Users\\u\\AppData\\Roaming" }, "win32", "C:\\Users\\u")).toBe(
+      "C:\\Users\\u\\AppData\\Roaming\\slotmirror",
+    );
+    expect(configDir({ APPDATA: "rel" }, "win32", "C:\\Users\\u")).toBe(
+      "C:\\Users\\u\\AppData\\Roaming\\slotmirror",
+    );
   });
 });
 

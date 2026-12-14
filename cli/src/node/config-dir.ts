@@ -1,4 +1,4 @@
-import { isAbsolute, join } from "node:path";
+import { posix, win32 } from "node:path";
 
 /**
  * The folder of the CLI's own files: the credentials file of `login --insecure-storage` and the
@@ -10,6 +10,7 @@ export function configDir(
   platform: string,
   home: string,
 ): string {
+  const { isAbsolute, join } = platform === "win32" ? win32 : posix;
   if (platform === "win32") {
     const appData = env["APPDATA"];
     return join(

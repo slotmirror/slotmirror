@@ -1,10 +1,13 @@
 import { homedir } from "node:os";
+import { win32 } from "node:path";
 import type { Credentials } from "../credentials.ts";
 import {
   loginStore,
   macosKeychain,
+  type ProcessRunner,
   secretTool,
   storedLoginCredentials,
+  windowsCredentialManager,
   type SecretStore,
   type SessionPorts,
 } from "../login/index.ts";
@@ -20,11 +23,24 @@ import { runProcess } from "./process-runner.ts";
  * on web APIs, also in the Workers test runtime.
  */
 
-/** The keychain of the platform, or undefined: Windows has none that takes a secret on stdin. */
-export function systemKeychain(platform: string): SecretStore | undefined {
-  if (platform === "darwin") return macosKeychain(runProcess);
+/** The keychain of the platform, or undefined if the CLI has none for it. */
+export function systemKeychain(
+  platform: string,
+  env: Readonly<Record<string, string | undefined>> = {},
+  run: ProcessRunner = runProcess,
+): SecretStore | undefined {
+  if (platform === "darwin") return macosKeychain(run);
+  if (platform === "win32") {
+    // A relative `SystemRoot` could start a program of the current folder.
+    const configured = env["SystemRoot"] ?? "";
+    const root = win32.isAbsolute(configured) ? configured : "C:\\Windows";
+    return windowsCredentialManager(
+      run,
+      win32.join(root, "System32", "WindowsPowerShell", "v1.0", "powershell.exe"),
+    );
+  }
   if (platform === "linux" || platform === "freebsd" || platform === "openbsd") {
-    return secretTool(runProcess);
+    return secretTool(run);
   }
   return undefined;
 }
@@ -41,7 +57,7 @@ export function nodeSession(
 ): NodeSession {
   const dir = configDir(env, platform, homedir());
   const lock = fileLock(dir);
-  const store = loginStore(systemKeychain(platform), fileStore(dir, lock));
+  const store = loginStore(systemKeychain(platform, env), fileStore(dir, lock));
   return {
     session: {
       store,
