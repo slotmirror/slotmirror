@@ -66,7 +66,9 @@ export const events = defineCommand({
   call: (client, values) => client.listEvents(eventParameters(values)),
   render: (answer) => {
     const header = `Events from ${answer.start} to ${answer.end} (${answer.timeZone})`;
+    const withIds = answer.events.some((event) => event.eventId !== undefined);
     const rows = answer.events.map((event) => [
+      ...(withIds ? [orDash(event.eventId)] : []),
       shortTime(event.start),
       shortTime(event.end),
       event.account,
@@ -94,7 +96,19 @@ export const events = defineCommand({
         header,
         ...(rows.length === 0
           ? ["No events."]
-          : table(["START", "END", "ACCOUNT", "CALENDAR", "TITLE", "SHOW AS", "NOTES"], rows)),
+          : table(
+              [
+                ...(withIds ? ["EVENT ID"] : []),
+                "START",
+                "END",
+                "ACCOUNT",
+                "CALENDAR",
+                "TITLE",
+                "SHOW AS",
+                "NOTES",
+              ],
+              rows,
+            )),
       ],
       notes,
     };

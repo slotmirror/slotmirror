@@ -23,6 +23,7 @@ export const PROBLEM_EXIT: Readonly<Record<ErrorCode, number>> = {
   forbidden: 5,
   not_found: 6,
   method_not_allowed: 7,
+  conflict: 13,
   limit: 8,
   failed: 9,
   not_ready: 10,

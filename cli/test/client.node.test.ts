@@ -3,8 +3,8 @@ import {
   apiBaseUrl,
   CLIENT_FUNCTIONS,
   createClient,
+  OPERATION_METHODS,
   OPERATION_PATHS,
-  type SlotmirrorClient,
 } from "../src/client/index.ts";
 import { fakeFetch, jsonAnswer, problemAnswer, TOKEN } from "./fake-fetch.ts";
 
@@ -18,11 +18,32 @@ describe("the REST client", () => {
       Object.keys(OPERATION_PATHS).toSorted(),
     );
     for (const [operation, name] of Object.entries(CLIENT_FUNCTIONS)) {
-      const call = client[name] as SlotmirrorClient["listAccounts"];
-      await call();
-      const path = OPERATION_PATHS[operation as keyof typeof OPERATION_PATHS];
-      expect(new URL(requests.at(-1)?.url ?? "").pathname).toBe(`/api/v1${path}`);
+      // A read takes no argument here. A write takes an ID first; a create takes its body.
+      const method = OPERATION_METHODS[operation as keyof typeof OPERATION_METHODS];
+      const call = client[name] as (...args: unknown[]) => Promise<unknown>;
+      await call(...(method === "GET" ? [] : [name === "createEvent" ? {} : "ID"]));
+      const path = OPERATION_PATHS[operation as keyof typeof OPERATION_PATHS]
+        .replace("{ruleId}", "ID")
+        .replace("{eventId}", "ID");
+      const request = requests.at(-1);
+      expect(new URL(request?.url ?? "").pathname).toBe(`/api/v1${path}`);
+      expect(request?.method).toBe(method);
     }
+  });
+
+  it("sends a write as JSON with its method, and encodes an ID in the path", async () => {
+    const { fetch, requests } = fakeFetch(() => jsonAnswer("{}"));
+    const client = createClient({ baseUrl: "https://sync.example.com", token: TOKEN, fetch });
+    await client.updateEvent("AAMk/x=?", { title: "New" });
+    await client.resumeRule("rule-1");
+    const [update, resume] = requests;
+    expect(update?.method).toBe("PATCH");
+    expect(update?.url).toBe("https://sync.example.com/api/v1/events/AAMk%2Fx%3D%3F");
+    expect(update?.headers.get("content-type")).toBe("application/json");
+    expect(await update?.text()).toBe('{"title":"New"}');
+    expect(resume?.method).toBe("POST");
+    expect(resume?.headers.get("content-type")).toBeNull();
+    expect(await resume?.text()).toBe("");
   });
 
   it("sends the token as a bearer token and follows no redirect", async () => {

@@ -2,7 +2,7 @@
   "name": "slotmirror-cli",
   "version": "0.1.0",
   "private": true,
-  "description": "Command line client for the read-only REST API of a slotmirror deployment.",
+  "description": "Command line client for the REST API of a slotmirror deployment.",
   "license": "AGPL-3.0-only",
   "bin": {
     "slotmirror": "./dist/bin.js"

@@ -20,7 +20,7 @@ pnpm test              # Vitest inside the Workers runtime
 pnpm suite             # scenario suite against the simulated calendars, see suite/README.md
 pnpm cf-typegen        # regenerate worker-configuration.d.ts after changing wrangler.jsonc
 pnpm openapi:generate  # rewrite src/api/openapi.json after changing the operation catalog
-pnpm cli:types         # rewrite cli/src/client/api.gen.ts after changing src/api/openapi.json
+pnpm cli:types         # rewrite cli/src/client/api.gen.ts after changing src/api/openapi-all-writes.json
 ```
 
 Local secrets live in `.dev.vars` (copy `.dev.vars.example`). Never commit `.dev.vars`.
