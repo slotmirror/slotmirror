@@ -240,6 +240,9 @@ export const en = {
   mcp: {
     instructions:
       "Read-only view of the user's slotmirror deployment. A rule mirrors one direction, from a source calendar to a target calendar. Block counts come from the last sync run, not from the calendar. `list_events`, if offered, reads the calendars; private events show no title, and blocks that slotmirror wrote are left out unless asked for.",
+    /** The instructions while the deployment offers the sync control tools. */
+    instructionsWithSync:
+      "Read-only view of the user's slotmirror deployment, plus sync control where offered. A rule mirrors one direction, from a source calendar to a target calendar. Block counts come from the last sync run, not from the calendar. `list_events`, if offered, reads the calendars; private events show no title, and blocks that slotmirror wrote are left out unless asked for. `trigger_sync`, `pause_rule` and `resume_rule`, if offered, change the sync. Ask the user before you pause a rule: a pause removes the blocks that the rule wrote, unless `keepCopies` is true.",
     titles: {
       list_accounts: "Connected accounts",
       list_calendars: "Calendars",
@@ -248,6 +251,9 @@ export const en = {
       list_events: "Calendar events",
       get_free_busy: "Busy times",
       find_free_time: "Free time",
+      trigger_sync: "Start a sync",
+      pause_rule: "Pause a rule",
+      resume_rule: "Resume a rule",
     },
     tools: {
       list_accounts: "List the connected calendar accounts and whether one needs reconnecting.",
@@ -263,6 +269,12 @@ export const en = {
         "Show when the user is busy across all source calendars of all connected accounts, for a window of up to 31 days (default: today). `busy` joins the events of all calendars where they overlap or touch; times carry the offset of `timeZone`, and each `end` is exclusive. Events shown as free and declined events do not count. Every other event counts as busy, also a tentative, out-of-office or working-elsewhere one. An all-day event counts by how it shows, from midnight to midnight in `timeZone`. Blocks that slotmirror wrote count too. The answer holds times only, no titles. A calendar that cannot be read is named in `errors`, and its busy time is missing.",
       find_free_time:
         "Find free time of at least `durationMinutes` (5 to 480) across all source calendars of all connected accounts, for a window of up to 31 days (default: today). Give `workStart` and `workEnd` (HH:MM in `timeZone`) and `workDays` to search only within working hours. Each entry in `free` is a whole free stretch, sorted by start: a meeting fits anywhere inside it. Busy time counts as for `get_free_busy`. A calendar that cannot be read is named in `errors`; its busy time is missing, so `free` may hold it.",
+      trigger_sync:
+        "Ask slotmirror to sync soon: the target account of one rule (`ruleId`), or the target accounts of all enabled rules. The syncs run in the background; get_sync_status shows their result later. At most one request per minute: an earlier one is refused with the seconds to wait. It changes no rule and reads no calendar.",
+      pause_rule:
+        "Pause one rule, so that it stops copying events into its target calendar. With `keepCopies` false (the default), slotmirror also removes the blocks that this rule wrote, in the background; resuming the rule writes them again. With `keepCopies` true, the blocks stay in the target calendar and keep showing as busy, but no longer follow changes in the source. A rule that is paused already stays paused; with `keepCopies` false, its blocks are removed as well.",
+      resume_rule:
+        "Resume one paused rule, so that it copies events into its target calendar again, and ask its target account for a sync. A rule that runs already stays as it is.",
     },
     errors: {
       unauthorized: "A valid API token is required as a bearer token.",
@@ -273,6 +285,14 @@ export const en = {
       invalidRequest: "The request is not a single JSON-RPC message.",
       unknownMethod: "Method not found.",
       unknownTool: "Unknown tool.",
+      unknownRule: "No rule with this ID. list_rules names the user's rules.",
+      syncThrottled: (seconds: number) =>
+        `A sync was requested less than a minute ago. Try again in ${seconds} seconds.`,
+      syncArguments:
+        "Unknown or invalid argument. Allowed: ruleId, a rule ID from list_rules. Without it, all enabled rules sync.",
+      pauseArguments:
+        "Unknown or invalid argument. Required: ruleId, a rule ID from list_rules. Optional: keepCopies, true or false.",
+      resumeArguments: "Unknown or invalid argument. Required: ruleId, a rule ID from list_rules.",
       unexpectedArguments: "This tool takes no arguments.",
       eventArguments:
         "Unknown or invalid argument. Allowed: start, end, timeZone, accounts, calendars, query, includeMirrors.",
@@ -308,7 +328,10 @@ export const en = {
       noParameters: "This operation takes no query parameters.",
       notFound: "No such resource.",
       methodNotAllowed: "Only GET is allowed here.",
+      postOnly: "Only POST is allowed here.",
       forbidden: "This credential may not read this resource.",
+      forbiddenWrite: "This credential may not change this resource.",
+      body: "The body must be empty or a JSON object of the arguments, at most 4 KB. It must not repeat an argument of the path.",
     },
   },
   tokens: {
@@ -320,6 +343,8 @@ export const en = {
     readsEvents: "Reads events",
     freebusy: "Also read when I am busy or free (times only, no titles)",
     readsFreeBusy: "Reads free/busy",
+    sync: "Also start syncs, and pause or resume my rules. A pause can remove the blocks that a rule wrote.",
+    controlsSync: "Controls sync",
     name: "Name",
     lifetime: "Valid for",
     days: (count: number) => `${count} days`,
@@ -365,6 +390,10 @@ export const en = {
       "Also let the app read my calendar events: titles, times and locations from my source calendars. Private events show only their time.",
     freebusy:
       "Also let the app read when I am busy or free: times from my source calendars, without titles, places or people.",
+    /** The notice while the page offers a box that lets the app change something. */
+    uncheckedWithChoices:
+      "The app chose this name itself; slotmirror did not check it. Allow only if you started this connection. The app can read. It can do more only if you tick a box below.",
+    sync: "Also let the app change my sync: start syncs, and pause or resume my rules. A pause can remove the blocks that a rule wrote into my calendars.",
     returnsTo: (host: string) => `Your answer goes back to ${host}.`,
     allow: "Allow",
     deny: "Deny",

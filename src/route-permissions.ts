@@ -33,6 +33,11 @@ export const ROUTE_NEEDS: Readonly<Record<string, RouteNeed>> = {
   "GET /api/v1/events": "events:read",
   "GET /api/v1/freebusy": "freebusy:read",
   "GET /api/v1/free-time": "freebusy:read",
+  // The writes exist only with MCP_SYNC_WRITE_ENABLED=1. Pause and resume also need `rules:write`
+  // of the role, as the web routes do; `src/api/rest.ts` checks both.
+  "POST /api/v1/sync": "sync:write",
+  "POST /api/v1/rules/:ruleId/pause": "sync:write",
+  "POST /api/v1/rules/:ruleId/resume": "sync:write",
   "GET /.well-known/oauth-protected-resource": "public",
   "GET /.well-known/oauth-protected-resource/mcp": "public",
   "GET /.well-known/oauth-authorization-server": "public",

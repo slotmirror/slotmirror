@@ -1,6 +1,14 @@
 import { recordAudit } from "./audit";
 import { base64url, signPayload, verifyPayload } from "./session";
-import { can, EVENTS_SCOPE, FREEBUSY_SCOPE, READ_SCOPE, scopePermissions } from "./permissions";
+import { mcpSyncWriteEnabled } from "./config";
+import {
+  can,
+  EVENTS_SCOPE,
+  FREEBUSY_SCOPE,
+  READ_SCOPE,
+  scopePermissions,
+  SYNC_SCOPE,
+} from "./permissions";
 import { loadUser, type SignedInUser } from "./users";
 
 /**
@@ -17,14 +25,28 @@ import { loadUser, type SignedInUser } from "./users";
 export const OAUTH_SCOPE = READ_SCOPE;
 /**
  * The scope of a grant from the boxes that its user ticked on the consent page: the read scope,
- * then free/busy and events. Never from the scope that the client asked for.
+ * then free/busy, events and sync control. Never from the scope that the client asked for.
  */
-export function grantScope(choice: { freebusy: boolean; events: boolean }): string {
+export function grantScope(choice: { freebusy: boolean; events: boolean; sync: boolean }): string {
   return [
     READ_SCOPE,
     ...(choice.freebusy ? [FREEBUSY_SCOPE] : []),
     ...(choice.events ? [EVENTS_SCOPE] : []),
+    ...(choice.sync ? [SYNC_SCOPE] : []),
   ].join(" ");
+}
+
+/**
+ * The scopes that the metadata names. The read scopes are always listed; sync control exists only
+ * with MCP_SYNC_WRITE_ENABLED=1.
+ */
+function supportedScopes(env: Env): string[] {
+  return [
+    OAUTH_SCOPE,
+    FREEBUSY_SCOPE,
+    EVENTS_SCOPE,
+    ...(mcpSyncWriteEnabled(env) ? [SYNC_SCOPE] : []),
+  ];
 }
 export const ACCESS_TOKEN_SECONDS = 3600;
 export const MAX_GRANTS_PER_USER = 10;
@@ -97,17 +119,17 @@ export const resourcesOf = (issuer: string) => [resourceOf(issuer), issuer];
 export const resourceMetadataUrl = (issuer: string) =>
   `${issuer}/.well-known/oauth-protected-resource/mcp`;
 
-export function protectedResourceMetadata(issuer: string, resource: string) {
+export function protectedResourceMetadata(env: Env, issuer: string, resource: string) {
   return {
     resource,
     authorization_servers: [issuer],
-    scopes_supported: [OAUTH_SCOPE, FREEBUSY_SCOPE, EVENTS_SCOPE],
+    scopes_supported: supportedScopes(env),
     bearer_methods_supported: ["header"],
     resource_name: "slotmirror",
   };
 }
 
-export function authorizationServerMetadata(issuer: string) {
+export function authorizationServerMetadata(env: Env, issuer: string) {
   return {
     issuer,
     authorization_endpoint: `${issuer}/oauth/authorize`,
@@ -120,7 +142,7 @@ export function authorizationServerMetadata(issuer: string) {
     code_challenge_methods_supported: ["S256"],
     token_endpoint_auth_methods_supported: [...AUTH_METHODS],
     revocation_endpoint_auth_methods_supported: [...AUTH_METHODS],
-    scopes_supported: [OAUTH_SCOPE, FREEBUSY_SCOPE, EVENTS_SCOPE],
+    scopes_supported: supportedScopes(env),
     authorization_response_iss_parameter_supported: true,
   };
 }
@@ -1036,6 +1058,8 @@ export interface ConnectedApp {
   events: boolean;
   /** The app may call `get_free_busy` and `find_free_time`: its user allowed free/busy or events. */
   freebusy: boolean;
+  /** The user allowed the app to start syncs and pause or resume rules. */
+  sync: boolean;
 }
 
 export async function listConnectedApps(
@@ -1043,7 +1067,9 @@ export async function listConnectedApps(
   userId: string,
   now = Date.now(),
 ): Promise<ConnectedApp[]> {
-  const [, listed] = await db.batch<Omit<ConnectedApp, "events" | "freebusy"> & { scope: string }>([
+  const [, listed] = await db.batch<
+    Omit<ConnectedApp, "events" | "freebusy" | "sync"> & { scope: string }
+  >([
     deadGrants(db, userId, now),
     db
       .prepare(
@@ -1059,6 +1085,7 @@ export async function listConnectedApps(
       ...app,
       events: permissions.includes("events:read"),
       freebusy: permissions.includes("freebusy:read"),
+      sync: permissions.includes("sync:write"),
     };
   });
 }

@@ -27,8 +27,12 @@ import { BASE, signIn } from "./helpers";
  *   `tools/list` and the refused calls for every credential with the flag on, and for credentials
  *   with free/busy access only with the flag off; a refused `find_free_time` call for every
  *   credential and flag; one successful call of each free/busy tool.
+ * - after these, the answers with MCP_SYNC_WRITE_ENABLED=1: `tools/list`, `initialize` and refused
+ *   calls per role and credential (with or without the sync scope), and one pause, resume and sync
+ *   request of admin and member.
  * The fixture was captured on the code from before the operation catalog and permitkit, with
- * MCP_FREEBUSY_ENABLED off. The free/busy answers came later.
+ * MCP_FREEBUSY_ENABLED and MCP_SYNC_WRITE_ENABLED off, as a deployment has them by default. The
+ * free/busy answers came later, and the sync control answers after them.
  */
 
 const servedSchemas = servedSchemasRaw as string;
@@ -150,6 +154,26 @@ const EMAILS: Record<Role, string> = {
   "admin-mcp-off": "admin@example.com",
 };
 
+/** Calls of the sync control tools whose answers change no data. */
+const SYNC_REFUSED_CALLS: readonly Call[] = [
+  { key: "tools/list", method: "tools/list" },
+  {
+    key: "call:pause_rule:args",
+    method: "tools/call",
+    params: { name: "pause_rule", arguments: { keepCopies: "yes" } },
+  },
+  {
+    key: "call:resume_rule:unknown",
+    method: "tools/call",
+    params: { name: "resume_rule", arguments: { ruleId: "no-such-rule" } },
+  },
+  {
+    key: "call:trigger_sync:unknown",
+    method: "tools/call",
+    params: { name: "trigger_sync", arguments: { ruleId: "no-such-rule" } },
+  },
+];
+
 /** Two accounts with a calendar each and one rule between them, with fixed IDs. */
 async function seedData(userId: string, prefix: string) {
   await env.DB.batch([
@@ -212,6 +236,17 @@ async function credentialsFor(role: Role): Promise<Record<(typeof CREDENTIALS)[n
     "pat-events": await pat(true),
     "oauth-read": await oauthToken(user.id, user.sessionVersion, "mcp:read"),
     "oauth-events": await oauthToken(user.id, user.sessionVersion, "mcp:read mcp:events"),
+  };
+}
+
+/** A personal token and an OAuth grant of the role's user that may control the sync. */
+async function syncCredentialsFor(role: "admin" | "member") {
+  const { user } = await signIn(EMAILS[role]);
+  const created = await createApiToken(env, user, { name: "golden-sync", days: 30, sync: true });
+  if (!created) throw new Error("no token");
+  return {
+    "pat-sync": created.token,
+    "oauth-sync": await oauthToken(user.id, user.sessionVersion, "mcp:read mcp:sync"),
   };
 }
 
@@ -357,6 +392,7 @@ async function capture(): Promise<Record<string, { status: number; body: string 
     MCP_ENABLED: "",
   });
   await captureAvailability(answers, tokens);
+  await captureSyncControl(answers, tokens);
   return answers;
 }
 
@@ -440,6 +476,112 @@ async function captureAvailability(
       }
     }
   }
+  // A user holds at most five personal tokens; the sync control answers after these need a slot.
+  for (const user of ["admin", "member"] as const) {
+    const token = freebusy[user]?.["pat-freebusy"];
+    if (!token) throw new Error(`no free/busy token for ${user}`);
+    await retireToken(token);
+  }
+}
+
+/** Delete one personal token, as a revoke does. Throws unless exactly that token was deleted. */
+async function retireToken(token: string) {
+  const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(token));
+  const hash = [...new Uint8Array(digest)].map((byte) => byte.toString(16).padStart(2, "0"));
+  const deleted = await env.DB.prepare("DELETE FROM api_tokens WHERE token_hash = ?")
+    .bind(hash.join(""))
+    .run();
+  if (deleted.meta.changes !== 1) throw new Error("token not retired");
+}
+
+/**
+ * The answers with MCP_SYNC_WRITE_ENABLED=1. Appended after the answers without it, so that the
+ * fixture keeps their bodies at the same index.
+ */
+async function captureSyncControl(
+  answers: Record<string, { status: number; body: string }>,
+  tokens: Record<"admin" | "member", Record<(typeof CREDENTIALS)[number], string>>,
+) {
+  const on = { MCP_SYNC_WRITE_ENABLED: "1" };
+  const sync: Record<"admin" | "member", Record<"pat-sync" | "oauth-sync", string>> = {
+    admin: await syncCredentialsFor("admin"),
+    member: await syncCredentialsFor("member"),
+  };
+  for (const role of ["admin", "member", "member-mcp-off"] as const) {
+    await setMembers(role === "member-mcp-off" ? "off" : "all");
+    const owner = role === "admin" ? "admin" : "member";
+    const credentials = {
+      "pat-read": tokens[owner]["pat-read"],
+      "pat-sync": sync[owner]["pat-sync"],
+      "oauth-sync": sync[owner]["oauth-sync"],
+    };
+    for (const [credential, token] of Object.entries(credentials)) {
+      for (const era of ERAS) {
+        for (const language of LANGUAGES) {
+          for (const call of SYNC_REFUSED_CALLS) {
+            const key = [role, credential, "sync=1", era, language, call.key];
+            answers[key.join(" ")] = await send(token, era, language, "1", call, on);
+          }
+        }
+      }
+    }
+  }
+  await setMembers("all");
+  const initialize: Call = {
+    key: "initialize",
+    method: "initialize",
+    params: {
+      protocolVersion: "2025-11-25",
+      capabilities: {},
+      clientInfo: { name: "golden", version: "1" },
+    },
+  };
+  for (const language of LANGUAGES) {
+    answers[`admin pat-sync sync=1 legacy ${language} initialize`] = await send(
+      sync.admin["pat-sync"],
+      "legacy",
+      language,
+      "1",
+      initialize,
+      on,
+    );
+  }
+  // Each era pauses and resumes the rule once: modern keeps the copies, legacy removes them. One
+  // sync request per user; a second within the minute would answer with the seconds left.
+  for (const role of ["admin", "member"] as const) {
+    const ruleId = role === "admin" ? "golden-admin-rule" : "golden-member-rule";
+    for (const era of ERAS) {
+      const calls: Call[] = [
+        {
+          key: "call:pause_rule",
+          method: "tools/call",
+          params: { name: "pause_rule", arguments: { ruleId, keepCopies: era === "modern" } },
+        },
+        {
+          key: "call:resume_rule",
+          method: "tools/call",
+          params: { name: "resume_rule", arguments: { ruleId } },
+        },
+      ];
+      for (const call of calls) {
+        const key = [role, "pat-sync", "sync=1", era, "en", call.key];
+        answers[key.join(" ")] = await send(sync[role]["pat-sync"], era, "en", "1", call, on);
+      }
+    }
+    const trigger: Call = {
+      key: "call:trigger_sync",
+      method: "tools/call",
+      params: { name: "trigger_sync" },
+    };
+    answers[`${role} oauth-sync sync=1 modern en call:trigger_sync`] = await send(
+      sync[role]["oauth-sync"],
+      "modern",
+      "en",
+      "1",
+      trigger,
+      on,
+    );
+  }
 }
 
 /** The server's version changes with each release; the fixture names it as `<version>`. */
@@ -470,7 +612,8 @@ function pinnable(answers: Record<string, { status: number; body: string }>): st
 describe("MCP golden answers", () => {
   let answers: Record<string, { status: number; body: string }>;
 
-  // About 1,000 requests: more than the default hook timeout of 10 s on a loaded machine.
+  // About 2,000 requests without sync control and 156 with it: more than the default hook timeout
+  // of 10 s on a loaded machine.
   beforeAll(async () => {
     answers = await capture();
   }, 240_000);
@@ -504,5 +647,19 @@ describe("MCP golden answers", () => {
       expect(list(role, "pat-events", "1", "1")).not.toBe(list(role, "pat-events", "1"));
     }
     expect(pinnable(answers)).toBe(pinnedAnswers);
+  });
+
+  it("lists the sync control tools only for a credential with the sync scope", () => {
+    const list = (role: string, credential: string) => {
+      const answer = answers[`${role} ${credential} sync=1 modern en tools/list`];
+      if (!answer) throw new Error(`no answer for ${role} ${credential}`);
+      return answer.body;
+    };
+    for (const role of ["admin", "member"]) {
+      expect(list(role, "pat-sync")).toContain('"name":"pause_rule"');
+      expect(list(role, "oauth-sync")).toContain('"name":"pause_rule"');
+      expect(list(role, "pat-read")).not.toContain('"name":"pause_rule"');
+    }
+    expect(list("member-mcp-off", "pat-sync")).not.toContain('"name":"pause_rule"');
   });
 });

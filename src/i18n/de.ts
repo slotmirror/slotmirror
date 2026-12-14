@@ -240,6 +240,8 @@ export const de: Messages = {
   mcp: {
     instructions:
       "Lesende Sicht auf die slotmirror-Instanz des Nutzers. Eine Regel spiegelt eine Richtung, von einem Quellkalender in einen Zielkalender. Blockzahlen stammen aus dem letzten Sync-Lauf, nicht aus dem Kalender. `list_events` liest, falls angeboten, die Kalender; private Termine zeigen keinen Titel, und Blöcke, die slotmirror geschrieben hat, fehlen, außer sie werden verlangt.",
+    instructionsWithSync:
+      "Lesende Sicht auf die slotmirror-Instanz des Nutzers, dazu Sync-Steuerung, falls angeboten. Eine Regel spiegelt eine Richtung, von einem Quellkalender in einen Zielkalender. Blockzahlen stammen aus dem letzten Sync-Lauf, nicht aus dem Kalender. `list_events` liest, falls angeboten, die Kalender; private Termine zeigen keinen Titel, und Blöcke, die slotmirror geschrieben hat, fehlen, außer sie werden verlangt. `trigger_sync`, `pause_rule` und `resume_rule` ändern, falls angeboten, den Sync. Frag den Nutzer, bevor du eine Regel pausierst: Eine Pause entfernt die Blöcke, die die Regel geschrieben hat, außer `keepCopies` ist true.",
     titles: {
       list_accounts: "Verbundene Konten",
       list_calendars: "Kalender",
@@ -248,6 +250,9 @@ export const de: Messages = {
       list_events: "Kalendertermine",
       get_free_busy: "Belegte Zeiten",
       find_free_time: "Freie Zeit",
+      trigger_sync: "Sync starten",
+      pause_rule: "Regel pausieren",
+      resume_rule: "Regel fortsetzen",
     },
     tools: {
       list_accounts:
@@ -264,6 +269,12 @@ export const de: Messages = {
         "Zeigt, wann der Nutzer belegt ist, über alle Quellkalender aller verbundenen Konten, für ein Fenster von bis zu 31 Tagen (Standard: heute). `busy` fasst die Termine aller Kalender zusammen, wo sie sich überschneiden oder berühren; Zeiten tragen den Offset von `timeZone`, und jedes `end` ist exklusiv. Termine mit Status frei und abgelehnte Termine zählen nicht. Jeder andere Termin zählt als belegt, auch ein vorläufiger, abwesender oder anderswo arbeitender. Ein ganztägiger Termin zählt nach seinem Status, von Mitternacht bis Mitternacht in `timeZone`. Blöcke, die slotmirror geschrieben hat, zählen auch. Die Antwort enthält nur Zeiten, keine Titel. Ein Kalender, der nicht gelesen werden kann, steht in `errors`, und seine belegte Zeit fehlt.",
       find_free_time:
         "Findet freie Zeit von mindestens `durationMinutes` (5 bis 480) über alle Quellkalender aller verbundenen Konten, für ein Fenster von bis zu 31 Tagen (Standard: heute). Mit `workStart` und `workEnd` (HH:MM in `timeZone`) und `workDays` sucht das Tool nur in der Arbeitszeit. Jeder Eintrag in `free` ist eine ganze freie Strecke, nach Beginn sortiert: ein Termin passt irgendwo hinein. Belegte Zeit zählt wie bei `get_free_busy`. Ein Kalender, der nicht gelesen werden kann, steht in `errors`; seine belegte Zeit fehlt, also kann `free` sie enthalten.",
+      trigger_sync:
+        "Bittet slotmirror, bald zu syncen: das Zielkonto einer Regel (`ruleId`) oder die Zielkonten aller aktiven Regeln. Die Syncs laufen im Hintergrund; get_sync_status zeigt ihr Ergebnis später. Höchstens eine Anfrage pro Minute: Eine frühere wird mit den Sekunden bis zur nächsten abgelehnt. Es ändert keine Regel und liest keinen Kalender.",
+      pause_rule:
+        "Pausiert eine Regel, sodass sie keine Termine mehr in ihren Zielkalender kopiert. Mit `keepCopies` false (Standard) entfernt slotmirror auch die Blöcke, die diese Regel geschrieben hat, im Hintergrund; wird die Regel fortgesetzt, schreibt sie sie wieder. Mit `keepCopies` true bleiben die Blöcke im Zielkalender und zeigen weiter belegt, folgen aber keinen Änderungen in der Quelle mehr. Eine schon pausierte Regel bleibt pausiert; mit `keepCopies` false werden ihre Blöcke ebenfalls entfernt.",
+      resume_rule:
+        "Setzt eine pausierte Regel fort, sodass sie wieder Termine in ihren Zielkalender kopiert, und bittet ihr Zielkonto um einen Sync. Eine Regel, die schon läuft, bleibt, wie sie ist.",
     },
     errors: {
       unauthorized: "Ein gültiger API-Token als Bearer-Token ist nötig.",
@@ -274,6 +285,15 @@ export const de: Messages = {
       invalidRequest: "Die Anfrage ist keine einzelne JSON-RPC-Nachricht.",
       unknownMethod: "Methode nicht gefunden.",
       unknownTool: "Unbekanntes Tool.",
+      unknownRule: "Keine Regel mit dieser ID. list_rules nennt die Regeln des Nutzers.",
+      syncThrottled: (seconds: number) =>
+        `Vor weniger als einer Minute wurde schon ein Sync angefordert. Versuch es in ${seconds} Sekunden erneut.`,
+      syncArguments:
+        "Unbekanntes oder ungültiges Argument. Erlaubt: ruleId, eine Regel-ID aus list_rules. Ohne sie syncen alle aktiven Regeln.",
+      pauseArguments:
+        "Unbekanntes oder ungültiges Argument. Nötig: ruleId, eine Regel-ID aus list_rules. Optional: keepCopies, true oder false.",
+      resumeArguments:
+        "Unbekanntes oder ungültiges Argument. Nötig: ruleId, eine Regel-ID aus list_rules.",
       unexpectedArguments: "Dieses Tool nimmt keine Argumente an.",
       eventArguments:
         "Unbekanntes oder ungültiges Argument. Erlaubt: start, end, timeZone, accounts, calendars, query, includeMirrors.",
@@ -309,7 +329,10 @@ export const de: Messages = {
       noParameters: "Diese Operation nimmt keine Query-Parameter an.",
       notFound: "Diese Ressource gibt es nicht.",
       methodNotAllowed: "Hier ist nur GET erlaubt.",
+      postOnly: "Hier ist nur POST erlaubt.",
       forbidden: "Diese Zugangsdaten dürfen diese Ressource nicht lesen.",
+      forbiddenWrite: "Diese Zugangsdaten dürfen diese Ressource nicht ändern.",
+      body: "Der Body muss leer sein oder ein JSON-Objekt der Argumente, höchstens 4 KB. Er darf kein Argument des Pfads wiederholen.",
     },
   },
   tokens: {
@@ -321,6 +344,8 @@ export const de: Messages = {
     readsEvents: "Liest Termine",
     freebusy: "Auch lesen, wann ich belegt oder frei bin (nur Zeiten, keine Titel)",
     readsFreeBusy: "Liest Frei/Belegt",
+    sync: "Auch Syncs starten und meine Regeln pausieren oder fortsetzen. Eine Pause kann die Blöcke entfernen, die eine Regel geschrieben hat.",
+    controlsSync: "Steuert Sync",
     name: "Name",
     lifetime: "Gültig für",
     days: (count) => `${count} Tage`,
@@ -366,6 +391,9 @@ export const de: Messages = {
       "Die App darf auch meine Kalendertermine lesen: Titel, Zeiten und Orte aus meinen Quellkalendern. Private Termine zeigen nur ihre Zeit.",
     freebusy:
       "Die App darf auch lesen, wann ich belegt oder frei bin: Zeiten aus meinen Quellkalendern, ohne Titel, Orte oder Personen.",
+    uncheckedWithChoices:
+      "Die App hat diesen Namen selbst gewählt; slotmirror hat ihn nicht geprüft. Erlaube nur, wenn du diese Verbindung selbst gestartet hast. Die App kann lesen. Mehr kann sie nur, wenn du unten ein Feld anhakst.",
+    sync: "Die App darf auch meinen Sync ändern: Syncs starten und meine Regeln pausieren oder fortsetzen. Eine Pause kann die Blöcke entfernen, die eine Regel in meine Kalender geschrieben hat.",
     returnsTo: (host: string) => `Deine Antwort geht zurück an ${host}.`,
     allow: "Erlauben",
     deny: "Ablehnen",

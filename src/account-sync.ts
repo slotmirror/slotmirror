@@ -520,6 +520,12 @@ interface Removal {
   /** Set if an offboarding queued the job. The job then ends with an entry in the audit log. */
   offboarding?: OffboardingProgress;
   /**
+   * The request that queued the job stopped the rule in D1 before, so even the first attempt reads
+   * the rule. A request that queues the job again without this clears it: it may still be changing
+   * the rule.
+   */
+  ruleStored?: true;
+  /**
    * How often a request queued this job again. A step that read the rule from D1 compares this,
    * so that it does not act on a read older than the request. The next step starts from 0. A trim
    * never reads this, so it never counts.
@@ -2209,11 +2215,11 @@ export class AccountSync extends DurableObject<Env> {
   async queueRemoval(
     ruleId: string,
     remoteCalendarId: string,
-    { trim = false }: { trim?: boolean } = {},
+    { trim = false, ruleStored = false }: { trim?: boolean; ruleStored?: boolean } = {},
     from?: Carrier,
   ): Promise<void> {
     return this.inRequest(from, async () => {
-      await this.queueRemovals([{ ruleId, remoteCalendarId }], { trim });
+      await this.queueRemovals([{ ruleId, remoteCalendarId }], { trim, ruleStored });
     });
   }
 
@@ -2223,11 +2229,16 @@ export class AccountSync extends DurableObject<Env> {
    * that is queued already, or repeated in `rules`, is not added twice. With `offboarding`, a job
    * reports its result to that owner, also a job that was queued already. A job that was queued
    * already counts this call, see `Removal.requeued`. The tombstone learns of the job last, so that
-   * a failed D1 step leaves a job with its alarm, and the request fails.
+   * a failed D1 step leaves a job with its alarm, and the request fails. With `ruleStored`, the
+   * caller stopped the rules in D1 before this call, see `Removal.ruleStored`.
    */
   async queueRemovals(
     rules: { ruleId: string; remoteCalendarId: string }[],
-    { trim = false, offboarding }: { trim?: boolean; offboarding?: OffboardingOwner } = {},
+    {
+      trim = false,
+      offboarding,
+      ruleStored = false,
+    }: { trim?: boolean; offboarding?: OffboardingOwner; ruleStored?: boolean } = {},
     from?: Carrier,
   ): Promise<void> {
     return this.inRequest(from, async () => {
@@ -2240,18 +2251,21 @@ export class AccountSync extends DurableObject<Env> {
         remoteCalendarId,
         attempts: 0,
         ...(trim ? { trim: true as const } : {}),
+        ...(ruleStored && !trim ? { ruleStored: true as const } : {}),
         ...progress,
       }));
       await this.updateQueue<Removal>(REMOVAL_QUEUE_KEY, (queue) => {
-        const next = queue.map((queued) =>
-          jobs.some((job) => sameRemoval(queued, job))
-            ? {
-                ...queued,
-                ...(queued.offboarding ? {} : progress),
-                ...(queued.trim ? {} : { requeued: (queued.requeued ?? 0) + 1 }),
-              }
-            : queued,
-        );
+        const next = queue.map((queued) => {
+          if (!jobs.some((job) => sameRemoval(queued, job))) return queued;
+          const { ruleStored: stored, ...rest } = queued;
+          return {
+            ...rest,
+            // Both requests stored their change first, or the job waits for its second attempt.
+            ...(stored && ruleStored ? { ruleStored: true as const } : {}),
+            ...(queued.offboarding ? {} : progress),
+            ...(queued.trim ? {} : { requeued: (queued.requeued ?? 0) + 1 }),
+          };
+        });
         for (const job of jobs) {
           if (!next.some((queued) => sameRemoval(queued, job))) next.push(job);
         }
@@ -2537,7 +2551,9 @@ export class AccountSync extends DurableObject<Env> {
     // A later attempt can come hours later. If the rule runs again by then, for example after a
     // group direction went back to busy with the same rule ID, its blocks are wanted again. Only
     // the first attempt skips this check: it runs right after the request that queued it, which
-    // may still be changing the rule. A job of an offboarding never ends here. Its rule can run
+    // may still be changing the rule. A job whose request stopped the rule before it queued the
+    // job checks at its first attempt too, so that a resume before the alarm keeps the blocks
+    // (`ruleStored`). A job of an offboarding never ends here. Its rule can run
     // because of another request, and that job ends only with its result. Blocks of a rule that
     // runs after all come back with the next full cycle. A retiring account skips the check too:
     // its rules may still be enabled until the request deletes them, and its blocks must go. A
@@ -2545,7 +2561,7 @@ export class AccountSync extends DurableObject<Env> {
     if (
       !job.trim &&
       job.offboarding === undefined &&
-      (job.started === true || job.attempts > 0) &&
+      (job.started === true || job.attempts > 0 || job.ruleStored === true) &&
       !(await this.retiring()) &&
       (await this.ruleWritesAgain(job))
     ) {

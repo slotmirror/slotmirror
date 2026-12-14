@@ -34,6 +34,8 @@ const EXPECTED: Record<Action, [boolean, boolean, boolean]> = {
   "events:read": [false, true, true],
   // The role allows it; the credential decides too. No deployment flag: answers hold times only.
   "freebusy:read": [false, true, true],
+  // The role allows it; the credential and MCP_SYNC_WRITE_ENABLED decide too.
+  "sync:write": [false, true, true],
   "users:read": [false, false, true],
   "users:manage": [false, false, true],
   "org:audit": [false, false, true],
@@ -89,6 +91,16 @@ describe("can", () => {
     // A credential carries only MCP actions, also for an admin.
     expect(allows("admin", "all", "read events", "users:read")).toBe(false);
     expect(allows("admin", "all", "read events", "mcp:write")).toBe(false);
+    // A read never grants a write: only the sync scope does.
+    expect(allows("admin", "all", "read", "sync:write")).toBe(false);
+    expect(allows("admin", "all", "read events", "sync:write")).toBe(false);
+    expect(allows("admin", "all", "read sync", "sync:write")).toBe(true);
+    expect(allows("admin", "all", "mcp:read mcp:sync", "sync:write")).toBe(true);
+    expect(allows("member", "off", "read sync", "sync:write")).toBe(false);
+    // The sync scope grants no read beyond its own: events stay a choice of their own.
+    expect(allows("admin", "all", "read sync", "events:read")).toBe(false);
+    // A credential with the sync scope still carries no web action, such as rules:write.
+    expect(allows("admin", "all", "read sync", "rules:write")).toBe(false);
   });
 
   it("reads the permissions of a stored scope", () => {
@@ -110,7 +122,28 @@ describe("can", () => {
       "events:read",
       "freebusy:read",
     ]);
+    expect(scopePermissions(["read", "sync"])).toEqual(["mcp:read", "sync:write"]);
+    expect(scopePermissions(["mcp:read", "mcp:sync"])).toEqual(["mcp:read", "sync:write"]);
+    expect(scopePermissions(["read", "events", "sync"])).toEqual([
+      "mcp:read",
+      "events:read",
+      "freebusy:read",
+      "sync:write",
+    ]);
+    // Free/busy and sync control are independent: neither implies the other.
+    expect(scopePermissions(["read", "freebusy", "sync"])).toEqual([
+      "mcp:read",
+      "freebusy:read",
+      "sync:write",
+    ]);
+    expect(scopePermissions(["mcp:read", "mcp:freebusy", "mcp:sync"])).toEqual([
+      "mcp:read",
+      "freebusy:read",
+      "sync:write",
+    ]);
+    expect(scopePermissions(["sync"])).toEqual(["sync:write"]);
     expect(scopePermissions(["write"])).toEqual([]);
+    expect(scopePermissions(["mcp:write"])).toEqual([]);
   });
 
   it("reads an unknown stored setting as off", () => {
@@ -187,6 +220,9 @@ describe("route needs", () => {
         "GET /api/v1/openapi.json",
         "GET /api/v1/rules",
         "GET /api/v1/status",
+        "POST /api/v1/rules/:ruleId/pause",
+        "POST /api/v1/rules/:ruleId/resume",
+        "POST /api/v1/sync",
         "GET /.well-known/oauth-authorization-server",
         "GET /.well-known/oauth-protected-resource",
         "GET /.well-known/oauth-protected-resource/mcp",
@@ -210,6 +246,9 @@ describe("route needs", () => {
         "GET /api/v1/freebusy",
         "GET /api/v1/rules",
         "GET /api/v1/status",
+        "POST /api/v1/rules/:ruleId/pause",
+        "POST /api/v1/rules/:ruleId/resume",
+        "POST /api/v1/sync",
         "POST /mcp",
         "POST /oauth/token",
       ].sort(),

@@ -1,15 +1,16 @@
 ---
 title: MCP server
-description: Let an AI agent read your accounts, rules, sync status and, if you allow it, your free and busy times and your events over the Model Context Protocol.
+description: Let an AI agent read your accounts, rules, sync status and, if you allow it, your free and busy times and your events, or control the sync, over the Model Context Protocol.
 ---
 
-slotmirror has an optional, read-only MCP server. An agent such as Claude Code can then answer
-"Is my sync running, and if not, why?". It cannot change anything. By default it reads no calendars
-and sees no event content. An operator can also offer
+slotmirror has an optional MCP server. An agent such as Claude Code can then answer
+"Is my sync running, and if not, why?". By default it reads and cannot change anything. It reads no
+calendars and sees no event content. An operator can also offer
 [`get_free_busy` and `find_free_time`](#free-and-busy-times), which answer "When am I free for an
-hour this week?" across all your accounts from times only, and [`list_events`](#calendar-events),
-which answers "What is on my calendar today?". Each of them reads only for the tokens and apps that
-you allow.
+hour this week?" across all your accounts from times only, [`list_events`](#calendar-events),
+which answers "What is on my calendar today?", and [sync control](#sync-control), which lets an
+agent start a sync and pause or resume a rule. Each works only for the tokens and apps that you
+allow, and no one implies another, except that event access includes free/busy.
 
 The server is off by default. While it is off, `/mcp`, `/tokens` and the OAuth endpoints answer 404.
 
@@ -20,6 +21,8 @@ The server is off by default. While it is off, `/mcp`, `/tokens` and the OAuth e
 3. Optional: set `MCP_FREEBUSY_ENABLED` to `1` to offer
    [`get_free_busy` and `find_free_time`](#free-and-busy-times).
 4. Optional: set `MCP_EVENTS_ENABLED` to `1` to offer [`list_events`](#calendar-events).
+5. Optional: set `MCP_SYNC_WRITE_ENABLED` to `1` to offer [sync control](#sync-control). It is off
+   by default.
 
 ## Connect a client
 
@@ -200,6 +203,47 @@ provider throttles an account, the tool makes no call for it and reports `thrott
 agent never extends the wait of the sync. A call counts as one tool call toward the
 [limits](#limits).
 
+## Sync control
+
+Sync control is off by default. With `MCP_SYNC_WRITE_ENABLED=1`, three tools can change the sync:
+
+| Tool           | What it does                                                                           |
+| -------------- | -------------------------------------------------------------------------------------- |
+| `trigger_sync` | Asks for a sync soon: of one rule (`ruleId`), or of all rules that are on              |
+| `pause_rule`   | Turns one rule off (`ruleId`). Removes the blocks it wrote unless `keepCopies` is true |
+| `resume_rule`  | Turns one paused rule on again (`ruleId`) and asks for a sync                          |
+
+They exist only if both are true:
+
+- The operator set `MCP_SYNC_WRITE_ENABLED=1`. Without it, no token or app sees the tools, also one
+  that you allowed earlier.
+- You allowed it for this credential: the box **Also start syncs, and pause or resume my rules**
+  when you create a token, or the box on the consent page when you connect an app. Both start
+  unticked. A token or app that may only read never gets this, also one that reads events. The token
+  page marks those that may.
+
+What the choices of `pause_rule` do:
+
+- `keepCopies` false, the default: slotmirror removes the blocks that this rule wrote into its
+  target calendar, in the background. A resume before the removal starts keeps them; a resume
+  later writes them again.
+- `keepCopies` true: the blocks stay in the target calendar and keep showing as busy, but no longer
+  follow changes in the source. This is what **Pause** on the **Rules** page does.
+
+A pause on a rule that is paused already changes nothing, except that `keepCopies` false still
+removes its blocks. A resume of a rule that runs changes nothing.
+
+A pause and a resume are the same change as on the **Rules** page: the same permission, the same
+entries on **Activity**. None of the tools waits for Microsoft or Google: the answer says what was
+requested, and the sync or removal runs a moment later. `get_sync_status` shows the result.
+
+`trigger_sync` asks at most 25 accounts and sets `truncated` if more rules exist. A user can request
+a sync once a minute; an earlier request gets a tool error with the seconds to wait. A request for an
+unknown rule, or of a user without a rule that is on, does not count toward that minute. A resume
+that turns a rule on uses the same minute: within a minute of the last request, the rule still turns
+on, but `syncRequested` is false and the next scheduled sync writes its blocks. Each call counts as
+one tool call toward the [limits](#limits).
+
 ## What a client can see
 
 A token shows only the data of the user who created it, also for an admin. The answers contain email
@@ -271,4 +315,5 @@ within about an hour.
 
 The server speaks MCP over Streamable HTTP, revisions 2026-07-28, 2025-11-25 and 2025-06-18. Each
 request gets one JSON answer, without a session. Every tool publishes an `outputSchema`, and its
-answer matches it.
+answer matches it. The read tools carry `readOnlyHint: true`; the sync control tools carry
+`readOnlyHint: false`, and `pause_rule` also `destructiveHint: true`.

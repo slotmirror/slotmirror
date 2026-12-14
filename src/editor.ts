@@ -1880,11 +1880,11 @@ export async function deleteRuleWithBlocks(
  * Hand the removal of a rule's blocks to the target account's Durable Object, which runs it in an
  * alarm. The blocks carry the rule's tag, so the rule can change or go right away.
  */
-async function queueRemoval(
+export async function queueRemoval(
   env: Env,
   ruleId: string,
   target: { accountId: string; remoteCalendarId: string },
-  options: { trim?: boolean } = {},
+  options: { trim?: boolean; ruleStored?: boolean } = {},
 ): Promise<boolean> {
   try {
     await accountSync(env, target.accountId).queueRemoval(

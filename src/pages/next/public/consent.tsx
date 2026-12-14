@@ -59,6 +59,8 @@ export function ConsentPage(props: {
   offerEvents?: boolean;
   /** Offer a box that also lets the app read busy and free times. It starts unticked. */
   offerFreeBusy?: boolean;
+  /** Offer a box that also lets the app start syncs and pause or resume rules. It starts unticked. */
+  offerSync?: boolean;
 }) {
   const { t } = useI18n();
   const text = t.next.auth.consent;
@@ -68,6 +70,7 @@ export function ConsentPage(props: {
       <input type="hidden" name="ticket" value={props.ticket} />
       {props.offerFreeBusy ? <FreeBusyChoice /> : null}
       {props.offerEvents ? <EventsChoice /> : null}
+      {props.offerSync ? <SyncChoice /> : null}
       <button type="submit" name="decision" value="allow" class="btn btn-primary" disabled={held}>
         {t.consent.allow}
       </button>
@@ -105,7 +108,11 @@ export function ConsentPage(props: {
       </ul>
       <p class="pub-text">{text.lasts(GRANT_DAYS)}</p>
       <Notice kind="warn">
-        {props.offerEvents ? t.consent.uncheckedWithEvents : t.consent.unchecked}
+        {props.offerSync
+          ? t.consent.uncheckedWithChoices
+          : props.offerEvents
+            ? t.consent.uncheckedWithEvents
+            : t.consent.unchecked}
       </Notice>
       <form method="post" action="/auth/logout" class="pub-account">
         <input type="hidden" name="resume" value={props.resume} />
@@ -150,6 +157,20 @@ function EventsChoice() {
     <label class="pub-opt-in">
       <input type="checkbox" name="events" value="1" />
       <span>{t.consent.events}</span>
+    </label>
+  );
+}
+
+/**
+ * The box that also lets the app change the sync. Its text names the write and that a pause can
+ * remove blocks. Each of the two forms carries its own.
+ */
+function SyncChoice() {
+  const { t } = useI18n();
+  return (
+    <label class="pub-opt-in">
+      <input type="checkbox" name="sync" value="1" />
+      <span>{t.consent.sync}</span>
     </label>
   );
 }

@@ -606,3 +606,36 @@ export const freeTimeAnswer = z.strictObject({
   calendarsTruncated: z.boolean(),
 });
 export type FreeTimeAnswer = z.infer<typeof freeTimeAnswer>;
+
+/**
+ * The answers of the tools that change the sync (`src/mcp-sync-control.ts`). They name IDs and
+ * states only, as the audit log does.
+ */
+export const syncRequestAnswer = z.strictObject({
+  /** The accounts that took the request. Their syncs run later, in their own alarms. */
+  requested: z.array(z.string()),
+  /** The accounts that refused the request. The hourly full cycle of the cron syncs them. */
+  failed: z.array(z.string()),
+  /** More accounts have enabled rules than one request starts. */
+  truncated: z.boolean(),
+});
+export type SyncRequestAnswer = z.infer<typeof syncRequestAnswer>;
+
+export const pauseRuleAnswer = z.strictObject({
+  ruleId: z.string(),
+  enabled: z.literal(false),
+  /** False if the rule was paused already. */
+  changed: z.boolean(),
+  copies: z.enum(["kept", "removal_queued", "removal_failed"]),
+});
+export type PauseRuleAnswer = z.infer<typeof pauseRuleAnswer>;
+
+export const resumeRuleAnswer = z.strictObject({
+  ruleId: z.string(),
+  enabled: z.literal(true),
+  /** False if the rule ran already. */
+  changed: z.boolean(),
+  /** The target account took the request for a sync. False if the rule ran already. */
+  syncRequested: z.boolean(),
+});
+export type ResumeRuleAnswer = z.infer<typeof resumeRuleAnswer>;

@@ -34,6 +34,7 @@ export const ACTIONS = [
   "mcp:write",
   "events:read",
   "freebusy:read",
+  "sync:write",
   "users:read",
   "users:manage",
   "org:audit",
@@ -78,7 +79,8 @@ const SELF_SERVICE: readonly Action[] = [
 /**
  * The actions that the org's MCP setting gives members. `events:read` also needs a credential that
  * the user allowed to read events, and MCP_EVENTS_ENABLED=1. `freebusy:read` needs a credential
- * that the user allowed to read free/busy times or events, and MCP_FREEBUSY_ENABLED=1.
+ * that the user allowed to read free/busy times or events, and MCP_FREEBUSY_ENABLED=1. `sync:write`
+ * needs a credential that the user allowed to control the sync, and MCP_SYNC_WRITE_ENABLED=1.
  */
 const MEMBER_MCP: readonly Action[] = [
   "tokens:create",
@@ -86,6 +88,7 @@ const MEMBER_MCP: readonly Action[] = [
   "mcp:read",
   "events:read",
   "freebusy:read",
+  "sync:write",
 ];
 
 const ADMIN_ONLY: readonly Action[] = [
@@ -109,6 +112,11 @@ export const EVENTS_SCOPE = "mcp:events";
  * the user allowed has it; one with `mcp:events` reads free/busy as well.
  */
 export const FREEBUSY_SCOPE = "mcp:freebusy";
+/**
+ * OAuth scope of the tools that start syncs and pause or resume rules. Only a credential the user
+ * allowed has it. No read scope implies it, and it implies no other permission.
+ */
+export const SYNC_SCOPE = "mcp:sync";
 
 /** The resource property that scopes every role assignment to one org. */
 const ORG = "org";
@@ -139,7 +147,7 @@ const POLICY_DOCUMENT = {
       grants: [grant("admin", [...SELF_SERVICE, ...MEMBER_MCP, ...ADMIN_ONLY])],
     },
     member: { grants: [grant("self-service", SELF_SERVICE)] },
-    // `mcp:write` belongs to nobody until a tool writes.
+    // `mcp:write` belongs to nobody: each write has an action of its own, such as `sync:write`.
     "mcp-member": { grants: [grant("member-mcp", MEMBER_MCP)] },
   },
   denies: [],
@@ -179,10 +187,10 @@ function compiledPolicy(): CompiledPolicy | null {
 
 /**
  * The permissions that a credential carries, from its stored scope. A personal token stores
- * `read`, plus `freebusy` and `events` if its user allowed them; an OAuth grant `mcp:read`, plus
- * `mcp:freebusy` and `mcp:events`. Tokens and grants from before event access store only the read
- * scope, so they never gain `events:read` or `freebusy:read`. Event access includes free/busy: an
- * event shows its times anyway.
+ * `read`, plus `freebusy`, `events` and `sync` if its user allowed them; an OAuth grant `mcp:read`,
+ * plus `mcp:freebusy`, `mcp:events` and `mcp:sync`. Tokens and grants from before these choices
+ * store only the read scope, so they never gain `freebusy:read`, `events:read` or `sync:write`.
+ * Event access includes free/busy: an event shows its times anyway. A read never grants a write.
  */
 export function scopePermissions(scopes: readonly string[]): Action[] {
   const permissions: Action[] = [];
@@ -192,6 +200,7 @@ export function scopePermissions(scopes: readonly string[]): Action[] {
   if (events || scopes.includes("freebusy") || scopes.includes(FREEBUSY_SCOPE)) {
     permissions.push("freebusy:read");
   }
+  if (scopes.includes("sync") || scopes.includes(SYNC_SCOPE)) permissions.push("sync:write");
   return permissions;
 }
 

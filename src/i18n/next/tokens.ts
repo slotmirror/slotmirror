@@ -10,11 +10,16 @@ export const tokensEn = {
   /** The intro while the deployment offers events. The box is in the form for a new token. */
   introWithEvents:
     "A token lets an AI agent or script read your calendars, mirrorings and their runs. It cannot change anything. It sees event content only if you tick the box for calendar events when you create it.",
+  /** The intro while the deployment offers sync control. The box is in the form for a new token. */
+  introWithSync:
+    "A token lets an AI agent or script read your calendars, mirrorings and their runs. It can do more only if you tick a box for it when you create it.",
   newToken: "New token",
   membersOff:
     "An admin turned MCP off for members of this deployment. You cannot create tokens or connect apps, and your tokens and apps do not work until an admin turns it back on. You can still revoke them.",
   tokensLabel: "Your tokens",
   tokensHint: (endpoint: string) => `Read-only. Endpoint: ${endpoint}`,
+  /** The hint while a token can control the sync. */
+  tokensHintWithSync: (endpoint: string) => `Endpoint: ${endpoint}`,
   tokensEmpty: "No tokens yet",
   tokensEmptyText: "Create a token to let an agent or script read your mirrorings.",
   openToken: (name: string) => `Open ${name}`,
@@ -45,6 +50,9 @@ export const tokensEn = {
   readOnly: "Read only",
   readOnlyEvents: "Read only, also calendar events",
   readOnlyFreeBusy: "Read only, also free/busy times",
+  readAndSync: "Read, and start syncs, pause and resume rules",
+  readFreeBusyAndSync: "Read, also free/busy times, and start syncs, pause and resume rules",
+  readEventsAndSync: "Read, also calendar events, and start syncs, pause and resume rules",
   endpoint: "Endpoint",
   sectionRevoke: "Revoke",
   revoke: "Revoke token",
@@ -98,11 +106,14 @@ export const tokensDe: TokensMessages = {
     "Mit einem Token kann ein KI-Agent oder Skript deine Kalender, Spiegelungen und deren Läufe lesen. Er kann nichts ändern und sieht keine Termininhalte.",
   introWithEvents:
     "Mit einem Token kann ein KI-Agent oder Skript deine Kalender, Spiegelungen und deren Läufe lesen. Er kann nichts ändern. Termininhalte sieht er nur, wenn du beim Erstellen das Feld für Kalendertermine anhakst.",
+  introWithSync:
+    "Mit einem Token kann ein KI-Agent oder Skript deine Kalender, Spiegelungen und deren Läufe lesen. Mehr kann er nur, wenn du beim Erstellen ein Feld dafür anhakst.",
   newToken: "Neuer Token",
   membersOff:
     "Ein Admin hat MCP für Mitglieder dieser Installation ausgeschaltet. Du kannst keine Tokens anlegen und keine Apps verbinden, und deine Tokens und Apps funktionieren erst wieder, wenn ein Admin es einschaltet. Widerrufen kannst du sie weiterhin.",
   tokensLabel: "Deine Tokens",
   tokensHint: (endpoint: string) => `Nur lesen. Endpunkt: ${endpoint}`,
+  tokensHintWithSync: (endpoint: string) => `Endpunkt: ${endpoint}`,
   tokensEmpty: "Noch keine Tokens",
   tokensEmptyText:
     "Lege einen Token an, damit ein Agent oder Skript deine Spiegelungen lesen kann.",
@@ -133,6 +144,11 @@ export const tokensDe: TokensMessages = {
   readOnly: "Nur lesen",
   readOnlyEvents: "Nur lesen, auch Kalendertermine",
   readOnlyFreeBusy: "Nur lesen, auch Frei/Belegt-Zeiten",
+  readAndSync: "Lesen, dazu Syncs starten, Regeln pausieren und fortsetzen",
+  readFreeBusyAndSync:
+    "Lesen, auch Frei/Belegt-Zeiten, dazu Syncs starten, Regeln pausieren und fortsetzen",
+  readEventsAndSync:
+    "Lesen, auch Kalendertermine, dazu Syncs starten, Regeln pausieren und fortsetzen",
   endpoint: "Endpunkt",
   sectionRevoke: "Widerrufen",
   revoke: "Token widerrufen",

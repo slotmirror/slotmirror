@@ -7,7 +7,7 @@ import {
   TOKEN_DAYS,
   type ApiToken,
 } from "../../api-tokens";
-import { useI18n } from "../../i18n";
+import { useI18n, type Messages } from "../../i18n";
 import type { ConnectedApp } from "../../mcp-oauth";
 import type { CurrentUser } from "../../users";
 import { ConfirmStep, DangerSection, SecretField } from "./admin-parts";
@@ -62,6 +62,8 @@ export interface TokensProps {
   offerEvents?: boolean;
   /** Offer a box that lets a new token read busy and free times. It starts unticked. */
   offerFreeBusy?: boolean;
+  /** Offer a box that lets a new token start syncs and pause or resume rules. It starts unticked. */
+  offerSync?: boolean;
   /** What the user typed into the form after a refusal. */
   draft?: { name: string; days: number };
 }
@@ -81,11 +83,28 @@ function ReadsMark(props: { access: { events: boolean; freebusy: boolean } }) {
   );
 }
 
-/** The access row of a token or app panel. Event access includes free/busy. */
+/** The mark of a token or app that may start syncs and pause or resume rules. */
+function ControlsSync() {
+  const { t } = useI18n();
+  return (
+    <span class="adm-scope">
+      <Tag>{t.tokens.controlsSync}</Tag>
+    </span>
+  );
+}
+
+/**
+ * What a token or app may do, in the words of its panel. Event access includes free/busy; a
+ * credential may hold both reads and the sync control, which no read implies.
+ */
 function accessText(
-  text: { readOnly: string; readOnlyEvents: string; readOnlyFreeBusy: string },
-  access: { events: boolean; freebusy: boolean },
+  text: Messages["next"]["tokens"],
+  access: { events: boolean; freebusy: boolean; sync: boolean },
 ): string {
+  if (access.sync) {
+    if (access.events) return text.readEventsAndSync;
+    return access.freebusy ? text.readFreeBusyAndSync : text.readAndSync;
+  }
   if (access.events) return text.readOnlyEvents;
   return access.freebusy ? text.readOnlyFreeBusy : text.readOnly;
 }
@@ -139,7 +158,13 @@ export function TokensPage(props: TokensProps) {
       styles={["/next/admin.css"]}
     >
       <div class="adm">
-        <p class="muted adm-intro">{props.offerEvents ? text.introWithEvents : text.intro}</p>
+        <p class="muted adm-intro">
+          {props.offerSync
+            ? text.introWithSync
+            : props.offerEvents
+              ? text.introWithEvents
+              : text.intro}
+        </p>
         {props.canCreate ? null : (
           <div class="adm-notices">
             <Notice kind="info">{text.membersOff}</Notice>
@@ -158,7 +183,11 @@ export function TokensPage(props: TokensProps) {
           <div class="list adm-list">
             <ListGroup
               title={text.tokensLabel}
-              hint={text.tokensHint(props.endpoint)}
+              hint={
+                props.offerSync
+                  ? text.tokensHintWithSync(props.endpoint)
+                  : text.tokensHint(props.endpoint)
+              }
               label={text.tokensLabel}
             >
               {props.tokens.map((token) => {
@@ -179,6 +208,7 @@ export function TokensPage(props: TokensProps) {
                     meta={
                       <>
                         <ReadsMark access={token} />
+                        {token.sync ? <ControlsSync /> : null}
                         <code>{`…${token.lastFour}`}</code>
                       </>
                     }
@@ -227,6 +257,7 @@ export function TokensPage(props: TokensProps) {
                   meta={
                     <>
                       <ReadsMark access={app} />
+                      {app.sync ? <ControlsSync /> : null}
                       {text.connectedAt(formatDate(app.createdAt))}
                     </>
                   }
@@ -315,7 +346,7 @@ function NewPanel(props: TokensProps) {
             }))}
           />
         </PropertyRow>
-        {props.offerFreeBusy || props.offerEvents ? (
+        {props.offerFreeBusy || props.offerEvents || props.offerSync ? (
           <PropertyRow label={text.access} stacked>
             {props.offerFreeBusy ? (
               <label class="adm-opt-in">
@@ -327,6 +358,12 @@ function NewPanel(props: TokensProps) {
               <label class="adm-opt-in">
                 <input type="checkbox" name="events" value="1" />
                 <span>{t.tokens.events}</span>
+              </label>
+            ) : null}
+            {props.offerSync ? (
+              <label class="adm-opt-in">
+                <input type="checkbox" name="sync" value="1" />
+                <span>{t.tokens.sync}</span>
               </label>
             ) : null}
           </PropertyRow>
