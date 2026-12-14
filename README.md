@@ -251,6 +251,10 @@ events across all source calendars, with private events reduced to their times a
 own blocks left out.
 With `MCP_SYNC_WRITE_ENABLED=1`, off by default, a user can also allow a token or app to start a
 sync and to pause or resume a rule.
+With `MCP_EVENTS_WRITE_ENABLED=1` and `MCP_EVENTS_ENABLED=1`, off by default, a user can allow a
+token or app to create, change and delete events, only in calendars that the user opens for it on
+the **Calendars** page. It never invites anyone, and it refuses events with other attendees, whole
+series and slotmirror's own blocks.
 Clients such as Claude connect with your sign-in over OAuth; scripts use a personal token from
 **API tokens**. Tokens and connections last at most 90 days. See the
 [MCP documentation](https://slotmirror.com/docs/mcp/).

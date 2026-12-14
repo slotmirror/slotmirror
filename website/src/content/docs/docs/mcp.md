@@ -8,9 +8,10 @@ slotmirror has an optional MCP server. An agent such as Claude Code can then ans
 calendars and sees no event content. An operator can also offer
 [`get_free_busy` and `find_free_time`](#free-and-busy-times), which answer "When am I free for an
 hour this week?" across all your accounts from times only, [`list_events`](#calendar-events),
-which answers "What is on my calendar today?", and [sync control](#sync-control), which lets an
-agent start a sync and pause or resume a rule. Each works only for the tokens and apps that you
-allow, and no one implies another, except that event access includes free/busy.
+which answers "What is on my calendar today?", [sync control](#sync-control), which lets an
+agent start a sync and pause or resume a rule, and [event writes](#event-writes), which let an agent
+create, change and delete events in calendars that you open for it. Each works only for the tokens
+and apps that you allow, and no one implies another, except that event access includes free/busy.
 
 The server is off by default. While it is off, `/mcp`, `/tokens` and the OAuth endpoints answer 404.
 
@@ -23,6 +24,8 @@ The server is off by default. While it is off, `/mcp`, `/tokens` and the OAuth e
 4. Optional: set `MCP_EVENTS_ENABLED` to `1` to offer [`list_events`](#calendar-events).
 5. Optional: set `MCP_SYNC_WRITE_ENABLED` to `1` to offer [sync control](#sync-control). It is off
    by default.
+6. Optional: set `MCP_EVENTS_WRITE_ENABLED` to `1`, together with `MCP_EVENTS_ENABLED`, to offer
+   [event writes](#event-writes). It is off by default.
 
 ## Connect a client
 
@@ -244,6 +247,59 @@ that turns a rule on uses the same minute: within a minute of the last request, 
 on, but `syncRequested` is false and the next scheduled sync writes its blocks. Each call counts as
 one tool call toward the [limits](#limits).
 
+## Event writes
+
+Event writes are off by default. With `MCP_EVENTS_WRITE_ENABLED=1` and `MCP_EVENTS_ENABLED=1`,
+three tools can write events:
+
+| Tool           | What it does                                                             |
+| -------------- | ------------------------------------------------------------------------ |
+| `create_event` | Creates one event without attendees and without recurrence in a calendar |
+| `update_event` | Changes one event or one occurrence of a series (`eventId`)              |
+| `delete_event` | Deletes one event or one occurrence of a series (`eventId`)              |
+
+They write only if all of these are true:
+
+- The operator set both variables. Without them, no token or app sees the tools, also one that you
+  allowed earlier.
+- You allowed it for this credential: the box **Also create, change and delete events** when you
+  create a token, or the box on the consent page when you connect an app. Both start unticked. No
+  token or app from before gets it, also one that reads events or controls the sync.
+- You opened the calendar for writes: the switch under **Event writes by agents** in the panel of
+  its account on **Calendars**. All calendars start closed, and only calendars that the account can
+  write to have a switch. No API call can open a calendar.
+
+What the tools never do:
+
+- **Invite anyone.** A new event has no attendees, and a change sends no update.
+- **Change an event with other attendees.** A change would reach them, so the tool refuses it.
+- **Change a whole series.** `update_event` and `delete_event` change one occurrence.
+- **Change a block that slotmirror wrote.** Change the source event instead; the rule follows it.
+
+`create_event` takes `calendarId` (from `list_calendars`), `title`, `start`, `end` and `requestId`,
+and optionally `timeZone`, `location`, `body` (plain text), `showAs` (default `busy`) and `private`.
+Two dates make an all-day event; two times with an offset a timed one. An event lasts at most 31
+days and starts within a year back and two years ahead. `update_event` takes the `eventId` and only
+the fields to change; `start` and `end` change together.
+
+With event writes on, `list_events` names an `eventId` for each event that is no block. An
+`eventId` works only for the user it was issued to and names its calendar, so an update or a delete
+checks the switch of that calendar. An event that someone moved to another calendar in Outlook gets
+a new ID there; the old `eventId` answers "not found", and a new `list_events` call names the new one.
+
+`requestId` makes a retry safe: a call with the same `requestId` and the same arguments within 24
+hours returns the first answer, with `replayed: true`, and writes nothing. The same `requestId` with
+other arguments is refused. It is required for `create_event` and optional for the other two.
+
+A user can write 100 events per UTC day, all tools together. A refused write and a replay do not
+count. Each call also counts as one tool call toward the [limits](#limits). Unlike sync control, a
+write reaches Microsoft or Google before the answer, through the same queue as the sync, one
+provider call per account at a time. While a provider throttles an account, the tool writes nothing
+and returns the seconds to wait.
+
+**Activity** shows each write and each refusal with the calendar and the times, never the title,
+location or body.
+
 ## What a client can see
 
 A token shows only the data of the user who created it, also for an admin. The answers contain email
@@ -315,5 +371,6 @@ within about an hour.
 
 The server speaks MCP over Streamable HTTP, revisions 2026-07-28, 2025-11-25 and 2025-06-18. Each
 request gets one JSON answer, without a session. Every tool publishes an `outputSchema`, and its
-answer matches it. The read tools carry `readOnlyHint: true`; the sync control tools carry
-`readOnlyHint: false`, and `pause_rule` also `destructiveHint: true`.
+answer matches it. The read tools carry `readOnlyHint: true`; the sync control tools and the event
+writes carry `readOnlyHint: false`, and `pause_rule` and `delete_event` also
+`destructiveHint: true`.

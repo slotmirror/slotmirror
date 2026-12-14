@@ -5,13 +5,15 @@ description: Read your accounts, calendars, rules, sync status and, if you allow
 
 slotmirror has an optional REST API below `/api/v1`. It answers the same questions as the
 [MCP server](/docs/mcp/), for scripts, dashboards and the [command line](/docs/cli/). By default it
-reads and cannot change anything; [sync control](#sync-control) is off by default. Each resource is
+reads and cannot change anything; [sync control](#sync-control) and
+[event writes](#event-writes) are off by default. Each resource is
 the MCP tool of the same name: the same fields, the same permissions and the same limits.
 
 The API is on when the MCP server is on (`MCP_ENABLED=1`). While it is off, every path below
 `/api/v1` answers 404. `/api/v1/events` exists only with `MCP_EVENTS_ENABLED=1`, as `list_events` does.
 `/api/v1/freebusy` and `/api/v1/free-time` exist only with `MCP_FREEBUSY_ENABLED=1`, as their tools do.
-The sync control routes exist only with `MCP_SYNC_WRITE_ENABLED=1`.
+The sync control routes exist only with `MCP_SYNC_WRITE_ENABLED=1`, the event write routes only with
+`MCP_EVENTS_WRITE_ENABLED=1` and `MCP_EVENTS_ENABLED=1`.
 
 ## Authenticate
 
@@ -95,7 +97,7 @@ tools [`trigger_sync`, `pause_rule` and `resume_rule`](/docs/mcp/#sync-control):
 | `POST /api/v1/rules/{ruleId}/resume` | `resume_rule`  | Turns the rule on again and asks for a sync                    |
 
 Only a token or app that you allowed to control the sync gets an answer; others get 403. The body is
-empty or a JSON object with the other arguments, at most 4 KB. The path names the rule; the body must
+empty or a JSON object with the other arguments, at most 32 KB. The path names the rule; the body must
 not name it again:
 
 ```sh
@@ -106,6 +108,35 @@ curl -X POST -H "Authorization: Bearer sm_pat_..." -H "Content-Type: application
 A user can request a sync once a minute. An earlier `POST /api/v1/sync` gets 429 with `Retry-After`.
 A resume within that minute turns the rule on with `syncRequested` false.
 The [MCP page](/docs/mcp/#sync-control) says what each choice does with the blocks.
+
+## Event writes
+
+Off by default. With `MCP_EVENTS_WRITE_ENABLED=1` and `MCP_EVENTS_ENABLED=1`, three routes write
+events. They are the MCP tools
+[`create_event`, `update_event` and `delete_event`](/docs/mcp/#event-writes):
+
+| Route                             | Tool           | What it does                                               |
+| --------------------------------- | -------------- | ---------------------------------------------------------- |
+| `POST /api/v1/events`             | `create_event` | Creates one event without attendees in an open calendar    |
+| `PATCH /api/v1/events/{eventId}`  | `update_event` | Changes the fields in the body; `start` and `end` together |
+| `DELETE /api/v1/events/{eventId}` | `delete_event` | Deletes the event or the occurrence                        |
+
+Only a token or app that you allowed to write events gets an answer; others get 403. A calendar
+that you did not open for writes on **Calendars** gets 403 too. The body is a JSON object of at most
+32 KB; the path names the event, and the body must not name it again. `GET /api/v1/events` names the
+`eventId` of each event while event writes are on:
+
+```sh
+curl -X POST -H "Authorization: Bearer sm_pat_..." -H "Content-Type: application/json" \
+  -d '{"calendarId":"<calendar id>","title":"Focus","start":"2026-12-15T09:00:00+01:00","end":"2026-12-15T11:00:00+01:00","requestId":"<random value>"}' \
+  https://sync.example.com/api/v1/events
+```
+
+An event with other attendees, a whole series, a cancelled event, a block that slotmirror wrote, an
+account that needs a new connection and a `requestId` that belongs to other arguments or still runs
+get 409 with `code` `conflict`, and the member `reason` names which. A user can write 100 events a
+day; the next write gets 429 with `Retry-After` until 00:00 UTC. A provider that asks to wait gives
+429 with its seconds.
 
 ## Errors
 
@@ -122,16 +153,17 @@ Act on `code`; `detail` is text for people, in English or, with `Accept-Language
 }
 ```
 
-| Status | `code`               | Meaning                                                                       |
-| ------ | -------------------- | ----------------------------------------------------------------------------- |
-| 400    | `invalid_arguments`  | A query parameter is unknown or invalid. `detail` says what is allowed        |
-| 401    | `unauthorized`       | No valid token                                                                |
-| 403    | `forbidden`          | The API is off for members, or the token may not read this or change the sync |
-| 404    | `not_found`          | No such resource or rule, or the API, this resource or sync control is off    |
-| 405    | `method_not_allowed` | A read takes only GET, a sync control route only POST                         |
-| 429    | `limit`              | A limit is reached. `Retry-After` gives the seconds until it resets           |
-| 500    | `failed`             | The server failed. Try again later                                            |
-| 503    | `not_ready`          | The deployment has not finished its setup                                     |
+| Status | `code`               | Meaning                                                                          |
+| ------ | -------------------- | -------------------------------------------------------------------------------- |
+| 400    | `invalid_arguments`  | A query parameter is unknown or invalid. `detail` says what is allowed           |
+| 401    | `unauthorized`       | No valid token                                                                   |
+| 403    | `forbidden`          | The API is off for members, the token may not do this, or the calendar is closed |
+| 404    | `not_found`          | No such resource, rule, calendar or event, or the API or this resource is off    |
+| 405    | `method_not_allowed` | The path does not take this method. `Allow` names the ones it takes              |
+| 409    | `conflict`           | The event may not change, or the `requestId` is in use. `reason` says why        |
+| 429    | `limit`              | A limit is reached. `Retry-After` gives the seconds to wait                      |
+| 500    | `failed`             | The server failed. Try again later                                               |
+| 503    | `not_ready`          | The deployment has not finished its setup                                        |
 
 MCP uses the same codes and texts: a tool error there carries the `detail` text.
 
@@ -146,8 +178,8 @@ length of their window after the call started, so a window longer than 31 days c
 
 `GET /api/v1/openapi.json` returns an OpenAPI 3.1 document of the API, without a token. It is built
 from the same catalog as the MCP tools when slotmirror is built, so it matches the deployment's
-version. With `MCP_SYNC_WRITE_ENABLED=1` it also lists the sync control routes. Point a client
-generator or an API tool at it.
+version. With `MCP_SYNC_WRITE_ENABLED=1` it also lists the sync control routes, and with event
+writes on the event write routes. Point a client generator or an API tool at it.
 
 ## Versions
 
