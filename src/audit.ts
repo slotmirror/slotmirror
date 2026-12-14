@@ -44,7 +44,9 @@ export type AuditKind =
   | "event_created"
   | "event_updated"
   | "event_deleted"
-  | "event_write_refused";
+  | "event_write_refused"
+  | "calendar_writes_opened"
+  | "calendar_writes_closed";
 
 /** How the removal of an offboarding ended. */
 export type CleanupResult =
@@ -362,6 +364,8 @@ const CHANGE_KINDS: readonly AuditKind[] = [
   "account_renamed",
   "account_connected",
   "account_disconnected",
+  "calendar_writes_opened",
+  "calendar_writes_closed",
 ];
 
 /** Changes of one rule: their rows name the rule, and since the field exists its source account. */

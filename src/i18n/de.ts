@@ -610,6 +610,8 @@ export const de: Messages = {
       event_updated: "Termin über die API geändert",
       event_deleted: "Termin über die API gelöscht",
       event_write_refused: "Terminschreiben abgelehnt",
+      calendar_writes_opened: "Kalender für Terminschreiben geöffnet",
+      calendar_writes_closed: "Kalender für Terminschreiben geschlossen",
     },
     changes: (create: number, update: number, remove: number) =>
       `${create} neu, ${update} geändert, ${remove} entfernt`,

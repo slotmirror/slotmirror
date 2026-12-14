@@ -62,6 +62,8 @@ const KNOWN_IGNORED = new Set([
   "event_updated",
   "event_deleted",
   "event_write_refused",
+  "calendar_writes_opened",
+  "calendar_writes_closed",
 ]);
 
 /** Every audit kind this report knows. A test compares it with `AuditKind` in `src/audit.ts`. */

@@ -166,6 +166,14 @@ export const describeEn = {
         name ? `An app deleted an event in ${name}` : "An app deleted an event",
       event_write_refused: (name) =>
         name ? `An event write in ${name} was refused` : "An event write was refused",
+      calendar_writes_opened: (name) =>
+        name
+          ? `A calendar of ${name} was opened for event writes`
+          : "A calendar was opened for event writes",
+      calendar_writes_closed: (name) =>
+        name
+          ? `A calendar of ${name} was closed for event writes`
+          : "A calendar was closed for event writes",
     } satisfies Record<AuditKind, (name: string | null) => string>,
     /** The detail line of a row: what its audit entry records, in the words of the glossary. */
     detail: {
@@ -383,6 +391,14 @@ export const describeDe: DescribeMessages = {
         name
           ? `Ein Terminschreiben in ${name} wurde abgelehnt`
           : "Ein Terminschreiben wurde abgelehnt",
+      calendar_writes_opened: (name) =>
+        name
+          ? `Ein Kalender von ${name} wurde für Terminschreiben geöffnet`
+          : "Ein Kalender wurde für Terminschreiben geöffnet",
+      calendar_writes_closed: (name) =>
+        name
+          ? `Ein Kalender von ${name} wurde für Terminschreiben geschlossen`
+          : "Ein Kalender wurde für Terminschreiben geschlossen",
     },
     detail: {
       preview: (changes) => `Vorschau ${changes}`,

@@ -611,6 +611,8 @@ export const en = {
       event_updated: "Event changed through the API",
       event_deleted: "Event deleted through the API",
       event_write_refused: "Event write refused",
+      calendar_writes_opened: "Calendar opened for event writes",
+      calendar_writes_closed: "Calendar closed for event writes",
     },
     changes: (create: number, update: number, remove: number) =>
       `${create} new, ${update} changed, ${remove} removed`,

@@ -971,6 +971,26 @@ describe("opening calendars for event writes", () => {
     expect(await opened(user.id)).toEqual([]);
   });
 
+  it("audits each opening and closing with the calendar ID only", async () => {
+    const { user, z } = await setup("ncal-w-audit");
+    await env.DB.prepare("UPDATE calendars SET can_edit = 0 WHERE id = ?").bind(`${z}-side`).run();
+    await setCalendarEventsWrite(env, user, `${z}-cal`, true);
+    // No change, no row: the calendar is open already, and the read-only one never opens.
+    await setCalendarEventsWrite(env, user, `${z}-cal`, true);
+    await setCalendarEventsWrite(env, user, `${z}-side`, true);
+    await setCalendarEventsWrite(env, user, `${z}-cal`, false);
+    const { results } = await env.DB.prepare(
+      `SELECT kind, user_id AS userId, detail FROM audit_events
+       WHERE account_id = ? AND kind LIKE 'calendar_writes_%' ORDER BY id`,
+    )
+      .bind(z)
+      .all<{ kind: string; userId: string; detail: string }>();
+    expect(results).toEqual([
+      { kind: "calendar_writes_opened", userId: user.id, detail: `{"calendarId":"${z}-cal"}` },
+      { kind: "calendar_writes_closed", userId: user.id, detail: `{"calendarId":"${z}-cal"}` },
+    ]);
+  });
+
   it("never opens a read-only calendar, also when called past the page", async () => {
     const { user, z } = await setup("ncal-w-direct");
     await env.DB.prepare("UPDATE calendars SET can_edit = 0 WHERE id = ?").bind(`${z}-side`).run();

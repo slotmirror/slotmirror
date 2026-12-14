@@ -2418,16 +2418,11 @@ export function previousDetail(previous: { choice: Choice; markPrivate: boolean 
 }
 
 /**
- * Turn a calendar on or off as a source of its account. On: it gets a rule for every direction
- * of the account, with that direction's choice, or the group's rule between group members. Off:
- * its rules go, with their blocks. An "off" exception into a main calendar stays as a parked rule,
- * so that the group does not turn the direction on when the calendar comes back.
- */
-/**
  * Open or close one of the user's calendars for event writes through the API. Only a calendar that
  * the account can write to opens. Only the calendars page calls this, for the account's owner: no
  * API operation can open a calendar. With `checked`, the caller read the other value in this
  * request: if another request switched it since, `EditorConflict` is thrown and nothing is written.
+ * A change leaves one audit row with the calendar ID.
  */
 export async function setCalendarEventsWrite(
   env: Env,
@@ -2439,13 +2434,31 @@ export async function setCalendarEventsWrite(
   const updated = await env.DB.prepare(
     `UPDATE calendars SET events_write = ?2
      WHERE id = ?1 AND events_write <> ?2 AND (?2 = 0 OR can_edit = 1)
-       AND account_id IN (SELECT id FROM accounts WHERE user_id = ?3)`,
+       AND account_id IN (SELECT id FROM accounts WHERE user_id = ?3)
+     RETURNING account_id AS accountId`,
   )
     .bind(calendarId, open ? 1 : 0, user.id)
-    .run();
-  if (updated.meta.changes === 0 && checked) throw new EditorConflict();
+    .first<{ accountId: string }>();
+  if (!updated) {
+    if (checked) throw new EditorConflict();
+    return;
+  }
+  // IDs only: the calendar name is the account's or the user's own label.
+  await recordAudit(env.DB, {
+    orgId: user.orgId,
+    userId: user.id,
+    accountId: updated.accountId,
+    kind: open ? "calendar_writes_opened" : "calendar_writes_closed",
+    detail: { calendarId },
+  });
 }
 
+/**
+ * Turn a calendar on or off as a source of its account. On: it gets a rule for every direction
+ * of the account, with that direction's choice, or the group's rule between group members. Off:
+ * its rules go, with their blocks. An "off" exception into a main calendar stays as a parked rule,
+ * so that the group does not turn the direction on when the calendar comes back.
+ */
 export async function setSourceCalendar(
   env: Env,
   user: CurrentUser,
