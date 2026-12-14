@@ -64,6 +64,10 @@ export interface TokensProps {
   offerFreeBusy?: boolean;
   /** Offer a box that lets a new token start syncs and pause or resume rules. It starts unticked. */
   offerSync?: boolean;
+  /** Whether this user's credentials can read events now: the deployment flag and the role. */
+  eventsReadEnabled?: boolean;
+  /** Whether this user's credentials can read free/busy times now: the deployment flag and the role. */
+  freeBusyReadEnabled?: boolean;
   /** Whether this user's credentials can control the sync now: the deployment flag and the role. */
   syncEnabled?: boolean;
   /** Offer a box that lets a new token create, change and delete events. It starts unticked. */
@@ -77,14 +81,25 @@ export interface TokensProps {
 /**
  * The mark of a token or app that reads events, or only free/busy times. It stands in the meta,
  * not in the tags: a narrow list hides its tags, and the list of this page is narrow whenever a
- * panel is open.
+ * panel is open. The held scope shows as off while the user cannot use it now.
  */
-function ReadsMark(props: { access: { events: boolean; freebusy: boolean } }) {
+function ReadsMark(props: {
+  access: { events: boolean; freebusy: boolean };
+  active: WritesActive;
+}) {
   const { t } = useI18n();
-  if (!props.access.events && !props.access.freebusy) return null;
+  const { access, active } = props;
+  if (!access.events && !access.freebusy) return null;
+  const label = access.events
+    ? active.events
+      ? t.tokens.readsEvents
+      : t.tokens.readsEventsOff
+    : active.freebusy
+      ? t.tokens.readsFreeBusy
+      : t.tokens.readsFreeBusyOff;
   return (
     <span class="adm-scope">
-      <Tag>{props.access.events ? t.tokens.readsEvents : t.tokens.readsFreeBusy}</Tag>
+      <Tag>{label}</Tag>
     </span>
   );
 }
@@ -111,12 +126,19 @@ function WritesEvents(props: { enabled: boolean }) {
 
 /** What this user's credentials can use now: the deployment flags and the role. */
 interface WritesActive {
+  events: boolean;
+  freebusy: boolean;
   sync: boolean;
   eventsWrite: boolean;
 }
 
 function writesActive(props: TokensProps): WritesActive {
-  return { sync: props.syncEnabled === true, eventsWrite: props.eventsWriteEnabled === true };
+  return {
+    events: props.eventsReadEnabled === true,
+    freebusy: props.freeBusyReadEnabled === true,
+    sync: props.syncEnabled === true,
+    eventsWrite: props.eventsWriteEnabled === true,
+  };
 }
 
 /**
@@ -129,7 +151,14 @@ function accessText(
   active: WritesActive,
 ): string {
   const writes = access.eventsWrite && active.eventsWrite;
-  const reads = readsText(text, access, active.sync, writes);
+  // The free/busy tools need their own flag, also for a credential with event access.
+  const events = access.events && active.events;
+  const freebusy = !events && (access.events || access.freebusy) && active.freebusy;
+  let reads = readsText(text, { ...access, events, freebusy }, active.sync, writes);
+  if (access.events && !active.events) reads = `${reads}. ${text.eventsReadOff}`;
+  else if (!access.events && access.freebusy && !active.freebusy) {
+    reads = `${reads}. ${text.freeBusyReadOff}`;
+  }
   if (!access.eventsWrite) return reads;
   return `${reads}. ${writes ? text.eventsWriteOn : text.eventsWriteOff}`;
 }
@@ -254,7 +283,7 @@ export function TokensPage(props: TokensProps) {
                     }
                     meta={
                       <>
-                        <ReadsMark access={token} />
+                        <ReadsMark access={token} active={writesActive(props)} />
                         {token.sync ? <ControlsSync enabled={props.syncEnabled === true} /> : null}
                         {token.eventsWrite ? (
                           <WritesEvents enabled={props.eventsWriteEnabled === true} />
@@ -306,7 +335,7 @@ export function TokensPage(props: TokensProps) {
                   }
                   meta={
                     <>
-                      <ReadsMark access={app} />
+                      <ReadsMark access={app} active={writesActive(props)} />
                       {app.sync ? <ControlsSync enabled={props.syncEnabled === true} /> : null}
                       {app.eventsWrite ? (
                         <WritesEvents enabled={props.eventsWriteEnabled === true} />
