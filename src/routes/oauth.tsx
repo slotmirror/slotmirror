@@ -6,6 +6,7 @@ import type { AppEnv } from "../app-env";
 import {
   mcpEnabled,
   mcpEventsEnabled,
+  mcpEventsWriteEnabled,
   mcpFreeBusyEnabled,
   mcpSyncWriteEnabled,
   setupStatus,
@@ -176,6 +177,11 @@ function offersSync(c: Context<AppEnv>, user: SignedInUser): boolean {
   return mcpSyncWriteEnabled(c.env) && can(user, "sync:write");
 }
 
+/** Whether the consent page offers to let the app create, change and delete events. */
+function offersEventsWrite(c: Context<AppEnv>, user: SignedInUser): boolean {
+  return mcpEventsWriteEnabled(c.env) && can(user, "events:write");
+}
+
 function problem(c: Context<AppEnv>, status: 400 | 409, message: string) {
   const { t } = i18nFromContext(c);
   return render(
@@ -233,6 +239,7 @@ oauthPages.get("/authorize", async (c) => {
       offerEvents={offersEvents(c, user)}
       offerFreeBusy={offersFreeBusy(c, user)}
       offerSync={offersSync(c, user)}
+      offerEventsWrite={offersEventsWrite(c, user)}
     />,
   );
 });
@@ -256,12 +263,18 @@ oauthPages.post("/authorize", async (c) => {
       clientRedirect(ticket.redirect, issuer, { error: "access_denied", state: ticket.state }),
     );
   }
-  // Free/busy, events and sync control only on the user's own choice, never because the client
-  // asked for the scope: the boxes start unticked, and the deployment must offer them now, not only
-  // when the page was shown.
+  // Free/busy, events, sync control and event writes only on the user's own choice, never because
+  // the client asked for the scope: the boxes start unticked, and the deployment must offer them
+  // now, not only when the page was shown.
   const events = form.events === "1" && offersEvents(c, user);
   const freebusy = form.freebusy === "1" && offersFreeBusy(c, user);
   const sync = form.sync === "1" && offersSync(c, user);
-  const code = await issueCode(c.env.DB, user, ticket, grantScope({ freebusy, events, sync }));
+  const eventsWrite = form.eventsWrite === "1" && offersEventsWrite(c, user);
+  const code = await issueCode(
+    c.env.DB,
+    user,
+    ticket,
+    grantScope({ freebusy, events, sync, eventsWrite }),
+  );
   return c.redirect(clientRedirect(ticket.redirect, issuer, { code, state: ticket.state }));
 });

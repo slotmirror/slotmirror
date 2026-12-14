@@ -347,6 +347,10 @@ export const de: Messages = {
     sync: "Auch Syncs starten und meine Regeln pausieren oder fortsetzen. Eine Pause kann die Blöcke entfernen, die eine Regel geschrieben hat.",
     controlsSync: "Steuert Sync",
     controlsSyncOff: "Sync-Steuerung aus",
+    eventsWrite:
+      "Auch Termine anlegen, ändern und löschen, nur in Kalendern, die ich auf der Seite Kalender dafür öffne. Er kann niemanden einladen und keine Termine mit anderen Teilnehmenden, ganze Serien oder slotmirror-Blöcke ändern.",
+    writesEvents: "Schreibt Termine",
+    writesEventsOff: "Terminschreiben aus",
     name: "Name",
     lifetime: "Gültig für",
     days: (count) => `${count} Tage`,
@@ -396,6 +400,8 @@ export const de: Messages = {
     uncheckedWithChoices:
       "Die App hat diesen Namen selbst gewählt; slotmirror hat ihn nicht geprüft. Erlaube nur, wenn du diese Verbindung selbst gestartet hast. Die App kann lesen. Mehr kann sie nur, wenn du unten ein Feld anhakst.",
     sync: "Die App darf auch meinen Sync ändern: Syncs starten und meine Regeln pausieren oder fortsetzen. Eine Pause kann die Blöcke entfernen, die eine Regel in meine Kalender geschrieben hat.",
+    eventsWrite:
+      "Die App darf auch meine Termine anlegen, ändern und löschen, nur in Kalendern, die ich auf der Seite Kalender dafür öffne. Sie kann niemanden einladen und keine Termine mit anderen Teilnehmenden, ganze Serien oder slotmirror-Blöcke ändern.",
     returnsTo: (host: string) => `Deine Antwort geht zurück an ${host}.`,
     allow: "Erlauben",
     deny: "Ablehnen",

@@ -212,8 +212,28 @@ export function mcpSyncWriteEnabled(
 }
 
 /**
- * Whether the deployment offers the tools that need `permission`. Event reads, free/busy reads and
- * sync writes each have their own flag; every other tool exists whenever MCP does.
+ * The MCP tools `create_event`, `update_event` and `delete_event`, their REST routes and the choice
+ * to allow them exist only with MCP_EVENTS_WRITE_ENABLED=1, MCP_EVENTS_ENABLED=1 and MCP_ENABLED=1.
+ * Without it, no credential writes events, also one that a user allowed while it was on.
+ */
+export function mcpEventsWriteEnabled(
+  env:
+    | { MCP_ENABLED?: string; MCP_EVENTS_ENABLED?: string; MCP_EVENTS_WRITE_ENABLED?: string }
+    | undefined,
+): boolean {
+  return mcpEventsEnabled(env) && env?.MCP_EVENTS_WRITE_ENABLED === "1";
+}
+
+/**
+ * Event writes that one user may start per day (UTC), through MCP and REST together. A write that
+ * the provider refused or that failed counts too; a replay of a `requestId` does not.
+ */
+export const EVENT_WRITES_PER_DAY = 100;
+
+/**
+ * Whether the deployment offers the tools that need `permission`. Event reads, free/busy reads,
+ * sync writes and event writes each have their own flag; every other tool exists whenever MCP
+ * does.
  */
 export function permissionOffered(
   env: {
@@ -221,12 +241,14 @@ export function permissionOffered(
     MCP_EVENTS_ENABLED?: string;
     MCP_FREEBUSY_ENABLED?: string;
     MCP_SYNC_WRITE_ENABLED?: string;
+    MCP_EVENTS_WRITE_ENABLED?: string;
   },
   permission: string,
 ): boolean {
   if (permission === "events:read") return mcpEventsEnabled(env);
   if (permission === "freebusy:read") return mcpFreeBusyEnabled(env);
   if (permission === "sync:write") return mcpSyncWriteEnabled(env);
+  if (permission === "events:write") return mcpEventsWriteEnabled(env);
   return true;
 }
 

@@ -346,6 +346,10 @@ export const en = {
     sync: "Also start syncs, and pause or resume my rules. A pause can remove the blocks that a rule wrote.",
     controlsSync: "Controls sync",
     controlsSyncOff: "Sync control off",
+    eventsWrite:
+      "Also create, change and delete events, only in calendars that I open for it on the Calendars page. It cannot invite anyone, and it cannot change events with other attendees, whole series or slotmirror blocks.",
+    writesEvents: "Writes events",
+    writesEventsOff: "Event writes off",
     name: "Name",
     lifetime: "Valid for",
     days: (count: number) => `${count} days`,
@@ -397,6 +401,8 @@ export const en = {
     uncheckedWithChoices:
       "The app chose this name itself; slotmirror did not check it. Allow only if you started this connection. The app can read. It can do more only if you tick a box below.",
     sync: "Also let the app change my sync: start syncs, and pause or resume my rules. A pause can remove the blocks that a rule wrote into my calendars.",
+    eventsWrite:
+      "Also let the app create, change and delete my events, only in calendars that I open for it on the Calendars page. It cannot invite anyone, and it cannot change events with other attendees, whole series or slotmirror blocks.",
     returnsTo: (host: string) => `Your answer goes back to ${host}.`,
     allow: "Allow",
     deny: "Deny",

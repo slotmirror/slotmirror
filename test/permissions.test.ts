@@ -36,6 +36,8 @@ const EXPECTED: Record<Action, [boolean, boolean, boolean]> = {
   "freebusy:read": [false, true, true],
   // The role allows it; the credential and MCP_SYNC_WRITE_ENABLED decide too.
   "sync:write": [false, true, true],
+  // The role allows it; the credential, MCP_EVENTS_WRITE_ENABLED and the calendar decide too.
+  "events:write": [false, true, true],
   "users:read": [false, false, true],
   "users:manage": [false, false, true],
   "org:audit": [false, false, true],
@@ -101,6 +103,17 @@ describe("can", () => {
     expect(allows("admin", "all", "read sync", "events:read")).toBe(false);
     // A credential with the sync scope still carries no web action, such as rules:write.
     expect(allows("admin", "all", "read sync", "rules:write")).toBe(false);
+    // Event writes come only from their own word or scope, never from a read or the sync scope.
+    expect(allows("admin", "all", "read events", "events:write")).toBe(false);
+    expect(allows("admin", "all", "read sync", "events:write")).toBe(false);
+    expect(allows("admin", "all", "mcp:read mcp:events mcp:sync", "events:write")).toBe(false);
+    expect(allows("admin", "all", "read events:write", "events:write")).toBe(true);
+    expect(allows("admin", "all", "mcp:read mcp:events:write", "events:write")).toBe(true);
+    expect(allows("member", "all", "read events:write", "events:write")).toBe(true);
+    expect(allows("member", "off", "read events:write", "events:write")).toBe(false);
+    // The write scope grants no read of events and no sync control.
+    expect(allows("admin", "all", "read events:write", "events:read")).toBe(false);
+    expect(allows("admin", "all", "read events:write", "sync:write")).toBe(false);
   });
 
   it("reads the permissions of a stored scope", () => {
@@ -142,6 +155,18 @@ describe("can", () => {
       "sync:write",
     ]);
     expect(scopePermissions(["sync"])).toEqual(["sync:write"]);
+    expect(scopePermissions(["read", "events", "events:write"])).toEqual([
+      "mcp:read",
+      "events:read",
+      "freebusy:read",
+      "events:write",
+    ]);
+    expect(scopePermissions(["mcp:read", "mcp:events:write"])).toEqual([
+      "mcp:read",
+      "events:write",
+    ]);
+    // Neither the bare word "write" nor a prefix of the scope carries event writes.
+    expect(scopePermissions(["events:wri", "mcp:events:writes"])).toEqual([]);
     expect(scopePermissions(["write"])).toEqual([]);
     expect(scopePermissions(["mcp:write"])).toEqual([]);
   });

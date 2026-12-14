@@ -1,6 +1,6 @@
 import { recordAudit } from "./audit";
 import { disconnectUserApps } from "./mcp-oauth";
-import { scopePermissions } from "./permissions";
+import { EVENTS_WRITE_WORD, scopePermissions } from "./permissions";
 import { base64url } from "./session";
 import { loadUser, type SignedInUser } from "./users";
 
@@ -52,6 +52,8 @@ export interface ApiToken {
   freebusy: boolean;
   /** The token may start syncs and pause or resume rules. */
   sync: boolean;
+  /** The token may create, change and delete events in calendars opened for writes. */
+  eventsWrite: boolean;
   lastFour: string;
   expiresAt: string;
   createdAt: string;
@@ -65,17 +67,26 @@ async function hashToken(token: string): Promise<string> {
 }
 
 /**
- * The stored scope of a new token: `read`, then `freebusy`, `events` and `sync` as its user chose.
- * A token without a choice stores `read` or `read events`, as before free/busy and sync control
- * existed.
+ * The stored scope of a new token: `read`, then `freebusy`, `events`, `sync` and `events:write` as
+ * its user chose. A token without a choice stores `read` or `read events`, as before free/busy,
+ * sync control and event writes existed.
  */
-function tokenScope(input: { events?: boolean; freebusy?: boolean; sync?: boolean }): string {
+function tokenScope(input: TokenChoice): string {
   return [
     "read",
     ...(input.freebusy ? ["freebusy"] : []),
     ...(input.events ? ["events"] : []),
     ...(input.sync ? ["sync"] : []),
+    ...(input.eventsWrite ? [EVENTS_WRITE_WORD] : []),
   ].join(" ");
+}
+
+/** What a new token may do beyond the reads, each only if its user ticked the box. */
+interface TokenChoice {
+  events?: boolean;
+  freebusy?: boolean;
+  sync?: boolean;
+  eventsWrite?: boolean;
 }
 
 /**
@@ -86,7 +97,7 @@ function tokenScope(input: { events?: boolean; freebusy?: boolean; sync?: boolea
 export async function createApiToken(
   env: Env,
   user: { id: string; orgId: string; sessionVersion: number },
-  input: { name: string; days: number; events?: boolean; freebusy?: boolean; sync?: boolean },
+  input: { name: string; days: number } & TokenChoice,
   now = Date.now(),
 ): Promise<{ token: string } | null> {
   if (!Number.isInteger(input.days) || input.days < 1 || input.days > MAX_TOKEN_DAYS) {
@@ -131,6 +142,7 @@ export async function createApiToken(
       ...(input.freebusy ? { freebusy: true } : {}),
       ...(input.events ? { events: true } : {}),
       ...(input.sync ? { sync: true } : {}),
+      ...(input.eventsWrite ? { eventsWrite: true } : {}),
     },
   });
   return { token };
@@ -144,7 +156,7 @@ export async function listApiTokens(db: D1Database, userId: string): Promise<Api
        FROM api_tokens WHERE user_id = ? ORDER BY created_at DESC, id`,
     )
     .bind(userId)
-    .all<Omit<ApiToken, "events" | "freebusy" | "sync"> & { scope: string }>();
+    .all<Omit<ApiToken, "events" | "freebusy" | "sync" | "eventsWrite"> & { scope: string }>();
   return results.map(({ scope, ...token }) => {
     const permissions = scopePermissions(scope.split(" "));
     return {
@@ -152,6 +164,7 @@ export async function listApiTokens(db: D1Database, userId: string): Promise<Api
       events: permissions.includes("events:read"),
       freebusy: permissions.includes("freebusy:read"),
       sync: permissions.includes("sync:write"),
+      eventsWrite: permissions.includes("events:write"),
     };
   });
 }

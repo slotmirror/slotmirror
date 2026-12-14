@@ -13,7 +13,7 @@ import { runQueries, type Parsed, type Query } from "../batch";
 import type { AccountRow } from "../calendars";
 import { refreshUserCalendars } from "../calendars";
 import { ownCleanupsQuery } from "../cleanup";
-import { setupStatus } from "../config";
+import { mcpEventsWriteEnabled, setupStatus } from "../config";
 import { editorQuery, withLocalizedTitle, type EditorState } from "../editor";
 import { formText, parseDirectionParam } from "../form";
 import { i18nFromContext } from "../i18n";
@@ -33,6 +33,7 @@ import { MirroringPage } from "../pages/next/mirroring";
 import { OverviewPage } from "../pages/next/overview";
 import type { PageBase } from "../pages/next/types";
 import { render } from "../render";
+import type { CurrentUser } from "../users";
 import { appGuard, timedD1 } from "./app-guard";
 import { currentUser } from "./current-user";
 import { nextAdmin, nextTokens } from "./next-admin";
@@ -303,9 +304,18 @@ async function renderCalendars(
       errorField={refusal && "error" in refusal ? refusal.field : undefined}
       draft={refusal && "draft" in refusal ? refusal.draft : undefined}
       conflict={refusal && "conflict" in refusal ? refusal.conflict : undefined}
+      eventsWriteOffered={calendarWritesOffered(c, currentUser(c))}
     />,
     refusal ? ("conflict" in refusal ? 409 : 400) : 200,
   );
+}
+
+/**
+ * Whether the calendars page shows the switches that open calendars for event writes: the
+ * deployment offers the writes, and the user's role may use them.
+ */
+function calendarWritesOffered(c: Context<AppEnv>, user: CurrentUser): boolean {
+  return mcpEventsWriteEnabled(c.env) && can(user, "events:write");
 }
 
 calendars.get("/", (c) => renderCalendars(c));
@@ -329,7 +339,14 @@ calendars.post("/:id", async (c) => {
   const form = await readForm(c.req.raw);
   if (!form) return c.text("Bad request", 400);
   const { t } = i18nFromContext(c);
-  const result = await saveCalendar(c.env, user, t, accountId, form);
+  const result = await saveCalendar(
+    c.env,
+    user,
+    t,
+    accountId,
+    form,
+    calendarWritesOffered(c, user),
+  );
   if ("missing" in result) return c.notFound();
   if ("conflict" in result) {
     return renderCalendars(c, { conflict: t.next.calendars.conflictStale }, accountId);

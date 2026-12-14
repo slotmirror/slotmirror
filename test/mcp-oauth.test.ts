@@ -1677,6 +1677,44 @@ describe("sync control access", () => {
     expect(freebusyOnly.tokens.scope).toBe("mcp:read mcp:freebusy");
   });
 
+  it("offers event writes in a box of their own, which no other box or grant implies", async () => {
+    const WRITES = { MCP_EVENTS_WRITE_ENABLED: "1" };
+    const plain = await allow({}, WRITES);
+    expect(plain.html.match(/type="checkbox" name="eventsWrite" value="1"/g)?.length).toBe(2);
+    expect(plain.html).not.toMatch(/name="eventsWrite"[^>]*checked/);
+    expect(plain.html).toContain("only in calendars that I open for it");
+    // The page no longer calls the access read-only once a write box is on it.
+    expect(plain.html).not.toContain(">Read only<");
+    expect(plain.tokens.scope).toBe("mcp:read");
+    const granted = await allow({ eventsWrite: "1" }, WRITES);
+    expect(granted.tokens.scope).toBe("mcp:read mcp:events:write");
+    // The sync box and the events box grant their own scopes, never the write.
+    const others = await allow({ sync: "1", events: "1" }, { ...ON, ...WRITES });
+    expect(others.tokens.scope).toBe("mcp:read mcp:events mcp:sync");
+    // Without the flag, the box is gone and a posted field is ignored.
+    const off = await allow({ eventsWrite: "1" }, {});
+    expect(off.html).toContain('name="events"');
+    expect(off.html).not.toContain('name="eventsWrite"');
+    expect(off.tokens.scope).toBe("mcp:read");
+    // The flag needs MCP_EVENTS_ENABLED too.
+    const noEvents = await allow({ eventsWrite: "1" }, { ...WRITES, MCP_EVENTS_ENABLED: "" });
+    expect(noEvents.html).not.toContain('name="eventsWrite"');
+    expect(noEvents.tokens.scope).toBe("mcp:read");
+  });
+
+  it("names the event write scope in the metadata only while the deployment offers it", async () => {
+    const path = "/.well-known/oauth-authorization-server";
+    const on = (await (await fetchWith({ MCP_EVENTS_WRITE_ENABLED: "1" }, path)).json()) as {
+      scopes_supported: string[];
+    };
+    expect(on.scopes_supported).toEqual([
+      "mcp:read",
+      "mcp:freebusy",
+      "mcp:events",
+      "mcp:events:write",
+    ]);
+  });
+
   it("names the sync scope in the metadata only while the deployment offers it", async () => {
     for (const path of [
       "/.well-known/oauth-protected-resource/mcp",

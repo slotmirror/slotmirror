@@ -34,6 +34,12 @@ interface WorkerSettings {
    * Needs MCP_ENABLED=1.
    */
   MCP_SYNC_WRITE_ENABLED?: string;
+  /**
+   * "1" offers the MCP tools `create_event`, `update_event` and `delete_event` and their REST
+   * routes, which change events in calendars that their owner opened for it, to credentials whose
+   * user allowed it. Anything else: they do not exist. Needs MCP_ENABLED=1 and MCP_EVENTS_ENABLED=1.
+   */
+  MCP_EVENTS_WRITE_ENABLED?: string;
   /** IANA time zone for dates in the dashboard. Without it, UTC. */
   TIME_ZONE?: string;
 }

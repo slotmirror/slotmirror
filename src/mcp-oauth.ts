@@ -1,9 +1,10 @@
 import { recordAudit } from "./audit";
 import { base64url, signPayload, verifyPayload } from "./session";
-import { mcpSyncWriteEnabled } from "./config";
+import { mcpEventsWriteEnabled, mcpSyncWriteEnabled } from "./config";
 import {
   can,
   EVENTS_SCOPE,
+  EVENTS_WRITE_SCOPE,
   FREEBUSY_SCOPE,
   READ_SCOPE,
   scopePermissions,
@@ -25,20 +26,27 @@ import { loadUser, type SignedInUser } from "./users";
 export const OAUTH_SCOPE = READ_SCOPE;
 /**
  * The scope of a grant from the boxes that its user ticked on the consent page: the read scope,
- * then free/busy, events and sync control. Never from the scope that the client asked for.
+ * then free/busy, events, sync control and event writes. Never from the scope that the client
+ * asked for.
  */
-export function grantScope(choice: { freebusy: boolean; events: boolean; sync: boolean }): string {
+export function grantScope(choice: {
+  freebusy: boolean;
+  events: boolean;
+  sync: boolean;
+  eventsWrite?: boolean;
+}): string {
   return [
     READ_SCOPE,
     ...(choice.freebusy ? [FREEBUSY_SCOPE] : []),
     ...(choice.events ? [EVENTS_SCOPE] : []),
     ...(choice.sync ? [SYNC_SCOPE] : []),
+    ...(choice.eventsWrite ? [EVENTS_WRITE_SCOPE] : []),
   ].join(" ");
 }
 
 /**
  * The scopes that the metadata names. The read scopes are always listed; sync control exists only
- * with MCP_SYNC_WRITE_ENABLED=1.
+ * with MCP_SYNC_WRITE_ENABLED=1, event writes only with MCP_EVENTS_WRITE_ENABLED=1.
  */
 function supportedScopes(env: Env): string[] {
   return [
@@ -46,6 +54,7 @@ function supportedScopes(env: Env): string[] {
     FREEBUSY_SCOPE,
     EVENTS_SCOPE,
     ...(mcpSyncWriteEnabled(env) ? [SYNC_SCOPE] : []),
+    ...(mcpEventsWriteEnabled(env) ? [EVENTS_WRITE_SCOPE] : []),
   ];
 }
 export const ACCESS_TOKEN_SECONDS = 3600;
@@ -1060,6 +1069,8 @@ export interface ConnectedApp {
   freebusy: boolean;
   /** The user allowed the app to start syncs and pause or resume rules. */
   sync: boolean;
+  /** The user allowed the app to create, change and delete events in calendars opened for it. */
+  eventsWrite: boolean;
 }
 
 export async function listConnectedApps(
@@ -1068,7 +1079,7 @@ export async function listConnectedApps(
   now = Date.now(),
 ): Promise<ConnectedApp[]> {
   const [, listed] = await db.batch<
-    Omit<ConnectedApp, "events" | "freebusy" | "sync"> & { scope: string }
+    Omit<ConnectedApp, "events" | "freebusy" | "sync" | "eventsWrite"> & { scope: string }
   >([
     deadGrants(db, userId, now),
     db
@@ -1086,6 +1097,7 @@ export async function listConnectedApps(
       events: permissions.includes("events:read"),
       freebusy: permissions.includes("freebusy:read"),
       sync: permissions.includes("sync:write"),
+      eventsWrite: permissions.includes("events:write"),
     };
   });
 }

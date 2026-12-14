@@ -55,6 +55,14 @@ export const tokensEn = {
   readEventsAndSync: "Read, also calendar events, and start syncs, pause and resume rules",
   /** Added to the access of a token or app that holds the sync control while the user cannot use it. */
   syncOff: "Sync control is not active.",
+  /** The reads of a credential that also writes events, without the sync control. */
+  read: "Read",
+  readEvents: "Read, also calendar events",
+  readFreeBusy: "Read, also free/busy times",
+  /** Added to the access of a token or app that may write events. */
+  eventsWriteOn: "Also create, change and delete events in calendars opened for it.",
+  /** Added to the access of a token or app that holds event writes while the user cannot use them. */
+  eventsWriteOff: "Event writes are not active.",
   endpoint: "Endpoint",
   sectionRevoke: "Revoke",
   revoke: "Revoke token",
@@ -152,6 +160,11 @@ export const tokensDe: TokensMessages = {
   readEventsAndSync:
     "Lesen, auch Kalendertermine, dazu Syncs starten, Regeln pausieren und fortsetzen",
   syncOff: "Die Sync-Steuerung ist nicht aktiv.",
+  read: "Lesen",
+  readEvents: "Lesen, auch Kalendertermine",
+  readFreeBusy: "Lesen, auch Frei/Belegt-Zeiten",
+  eventsWriteOn: "Dazu Termine anlegen, ändern und löschen, in dafür geöffneten Kalendern.",
+  eventsWriteOff: "Das Terminschreiben ist nicht aktiv.",
   endpoint: "Endpunkt",
   sectionRevoke: "Widerrufen",
   revoke: "Token widerrufen",
