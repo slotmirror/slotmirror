@@ -39,7 +39,7 @@ const MAX_PAST_DAYS = 366;
 const MAX_FUTURE_DAYS = 2 * 366;
 const MAX_TITLE_LENGTH = 255;
 const MAX_LOCATION_LENGTH = 255;
-/** Plain text. REST bounds the whole body at 4 KB, so MCP takes no more either. */
+/** Plain text. The REST body limit of 32 KB holds the longest write, also with JSON escapes. */
 const MAX_BODY_LENGTH = 2_000;
 const MAX_CALENDAR_ID_LENGTH = 64;
 const DAY_MS = 86_400_000;

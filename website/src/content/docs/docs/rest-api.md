@@ -134,7 +134,7 @@ curl -X POST -H "Authorization: Bearer sm_pat_..." -H "Content-Type: application
 
 An event with other attendees, a whole series, a cancelled event, a block that slotmirror wrote, an
 account that needs a new connection and a `requestId` that belongs to other arguments or still runs
-get 409 with `code` `conflict`, and the member `reason` names which. A user can write 100 events a
+in the same connected account get 409 with `code` `conflict`, and the member `reason` names which. A user can write 100 events a
 day; the next write gets 429 with `Retry-After` until 00:00 UTC. A provider that asks to wait gives
 429 with its seconds.
 

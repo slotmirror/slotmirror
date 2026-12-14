@@ -289,10 +289,12 @@ a new ID there; the old `eventId` answers "not found", and a new `list_events` c
 
 `requestId` makes a retry safe: a call with the same `requestId` and the same arguments within 24
 hours returns the first answer, with `replayed: true`, and writes nothing. The same `requestId` with
-other arguments is refused. It is required for `create_event` and optional for the other two.
+other arguments is refused if it reaches a calendar of the same connected account: each account
+keeps its own record. After 24 hours, or in another account, it is a new request. It is required
+for `create_event` and optional for the other two.
 
 A user can write 100 events per UTC day, all tools together. A refused write and a replay do not
-count. Each call also counts as one tool call toward the [limits](#limits). Unlike sync control, a
+count; a failed write counts, because the provider may have changed the event. Each call also counts as one tool call toward the [limits](#limits). Unlike sync control, a
 write reaches Microsoft or Google before the answer, through the same queue as the sync, one
 provider call per account at a time. While a provider throttles an account, the tool writes nothing
 and returns the seconds to wait.

@@ -226,7 +226,8 @@ export function mcpEventsWriteEnabled(
 
 /**
  * Event writes that one user may start per day (UTC), through MCP and REST together. A write that
- * the provider refused or that failed counts too; a replay of a `requestId` does not.
+ * failed counts, because the provider may have changed the event. A refusal, a provider throttle, a
+ * needed reconnect and a replay of a `requestId` do not: nothing changed at the provider.
  */
 export const EVENT_WRITES_PER_DAY = 100;
 
