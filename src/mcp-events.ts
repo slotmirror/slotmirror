@@ -534,7 +534,7 @@ export const LIST_EVENTS_INPUT_SCHEMA = {
       type: "array",
       maxItems: MAX_FILTER_ITEMS,
       items: { type: "string", maxLength: MAX_FILTER_LENGTH },
-      description: "Only calendars with these names.",
+      description: "Only these calendars, by name or ID.",
     },
     query: {
       type: "string",

@@ -67,6 +67,7 @@ const CALLS: readonly Call[] = [
 /** One successful call of each tool. The events window lies in the future and matches no account. */
 const SUCCESSFUL_CALLS: readonly Call[] = [
   { key: "call:list_accounts", method: "tools/call", params: { name: "list_accounts" } },
+  { key: "call:list_calendars", method: "tools/call", params: { name: "list_calendars" } },
   { key: "call:list_rules", method: "tools/call", params: { name: "list_rules" } },
   { key: "call:get_sync_status", method: "tools/call", params: { name: "get_sync_status" } },
   {

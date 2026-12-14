@@ -38,6 +38,45 @@
     "required": ["accounts", "truncated"],
     "additionalProperties": false
   },
+  "list_calendars": {
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "type": "object",
+    "properties": {
+      "calendars": {
+        "type": "array",
+        "items": {
+          "type": "object",
+          "properties": {
+            "id": {
+              "type": "string"
+            },
+            "accountId": {
+              "type": "string"
+            },
+            "name": {
+              "type": "string"
+            },
+            "default": {
+              "type": "boolean"
+            },
+            "source": {
+              "type": "boolean"
+            },
+            "writable": {
+              "type": "boolean"
+            }
+          },
+          "required": ["id", "accountId", "name", "default", "source", "writable"],
+          "additionalProperties": false
+        }
+      },
+      "truncated": {
+        "type": "boolean"
+      }
+    },
+    "required": ["calendars", "truncated"],
+    "additionalProperties": false
+  },
   "list_rules": {
     "$schema": "https://json-schema.org/draft/2020-12/schema",
     "type": "object",
