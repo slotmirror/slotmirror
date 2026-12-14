@@ -74,6 +74,12 @@ export interface SlotmirrorClient {
   listEvents(
     parameters?: Operations["list_events"]["parameters"],
   ): Promise<Result<Operations["list_events"]["answer"]>>;
+  getFreeBusy(
+    parameters?: Operations["get_free_busy"]["parameters"],
+  ): Promise<Result<Operations["get_free_busy"]["answer"]>>;
+  findFreeTime(
+    parameters: Operations["find_free_time"]["parameters"],
+  ): Promise<Result<Operations["find_free_time"]["answer"]>>;
 }
 
 /** The client function of each operation. A test fails if an operation has none. */
@@ -83,6 +89,8 @@ export const CLIENT_FUNCTIONS: { readonly [N in OperationName]: keyof Slotmirror
   list_rules: "listRules",
   get_sync_status: "getSyncStatus",
   list_events: "listEvents",
+  get_free_busy: "getFreeBusy",
+  find_free_time: "findFreeTime",
 };
 
 export const API_BASE_PATH = "/api/v1";
@@ -256,5 +264,7 @@ export function createClient(options: ClientOptions): SlotmirrorClient {
     listRules: () => call("list_rules"),
     getSyncStatus: () => call("get_sync_status"),
     listEvents: (parameters = {}) => call("list_events", parameters),
+    getFreeBusy: (parameters = {}) => call("get_free_busy", parameters),
+    findFreeTime: (parameters) => call("find_free_time", parameters),
   };
 }

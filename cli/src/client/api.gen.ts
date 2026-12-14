@@ -149,6 +149,81 @@ export type ListEventsAnswer = {
   calendarsTruncated: boolean;
 };
 
+/** The query parameters of `GET /freebusy` (`get_free_busy`). */
+export type GetFreeBusyParameters = {
+  /** Start of the window: a date (YYYY-MM-DD, midnight in timeZone) or a date and time with an offset. Default: today 00:00 in timeZone. */
+  start?: string;
+  /** End of the window, exclusive, in the same forms. Default: one day after start. At most 31 days after start. */
+  end?: string;
+  /** IANA time zone for dates, working hours and the times in the answer, for example Europe/Vienna. Default: the zone of the user's working hours, else UTC. */
+  timeZone?: string;
+  /** Only these accounts, by ID or email address, as list_accounts names them. */
+  accounts?: Array<string>;
+  /** Only these calendars, by name or ID. */
+  calendars?: Array<string>;
+};
+
+/** The answer of `GET /freebusy` (`get_free_busy`). */
+export type GetFreeBusyAnswer = {
+  start: string;
+  end: string;
+  timeZone: string;
+  busy: Array<{
+    start: string;
+    end: string;
+  }>;
+  errors: Array<{
+    accountId: string;
+    calendar: string;
+    code: "reconnect" | "throttled" | "gone" | "failed";
+    retryAfterSeconds?: number;
+  }>;
+  truncated: boolean;
+  calendarsTruncated: boolean;
+};
+
+/** The query parameters of `GET /free-time` (`find_free_time`). */
+export type FindFreeTimeParameters = {
+  /** Start of the window: a date (YYYY-MM-DD, midnight in timeZone) or a date and time with an offset. Default: today 00:00 in timeZone. */
+  start?: string;
+  /** End of the window, exclusive, in the same forms. Default: one day after start. At most 31 days after start. */
+  end?: string;
+  /** IANA time zone for dates, working hours and the times in the answer, for example Europe/Vienna. Default: the zone of the user's working hours, else UTC. */
+  timeZone?: string;
+  /** Only these accounts, by ID or email address, as list_accounts names them. */
+  accounts?: Array<string>;
+  /** Only these calendars, by name or ID. */
+  calendars?: Array<string>;
+  /** The length of the meeting in minutes. Each free stretch is at least this long. */
+  durationMinutes: number;
+  /** Start of the working hours in timeZone, HH:MM. Together with workEnd. Without both, free time can lie at any hour. */
+  workStart?: string;
+  /** End of the working hours in timeZone, HH:MM, or 24:00. After workStart. */
+  workEnd?: string;
+  /** Only these weekdays, for example mon to fri. Default: every day. */
+  workDays?: Array<"mon" | "tue" | "wed" | "thu" | "fri" | "sat" | "sun">;
+};
+
+/** The answer of `GET /free-time` (`find_free_time`). */
+export type FindFreeTimeAnswer = {
+  start: string;
+  end: string;
+  timeZone: string;
+  durationMinutes: number;
+  free: Array<{
+    start: string;
+    end: string;
+  }>;
+  errors: Array<{
+    accountId: string;
+    calendar: string;
+    code: "reconnect" | "throttled" | "gone" | "failed";
+    retryAfterSeconds?: number;
+  }>;
+  truncated: boolean;
+  calendarsTruncated: boolean;
+};
+
 /** Each operation of the REST API: its path below `/api/v1`, its parameters and its answer. */
 export interface Operations {
   list_accounts: {
@@ -176,6 +251,16 @@ export interface Operations {
     parameters: ListEventsParameters;
     answer: ListEventsAnswer;
   };
+  get_free_busy: {
+    path: "/freebusy";
+    parameters: GetFreeBusyParameters;
+    answer: GetFreeBusyAnswer;
+  };
+  find_free_time: {
+    path: "/free-time";
+    parameters: FindFreeTimeParameters;
+    answer: FindFreeTimeAnswer;
+  };
 }
 
 export type OperationName = keyof Operations;
@@ -187,4 +272,6 @@ export const OPERATION_PATHS: { readonly [N in OperationName]: Operations[N]["pa
   list_rules: "/rules",
   get_sync_status: "/status",
   list_events: "/events",
+  get_free_busy: "/freebusy",
+  find_free_time: "/free-time",
 };

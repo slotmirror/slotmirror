@@ -40,7 +40,15 @@ export interface OpenApiDocument {
 }
 
 /** Keywords that only annotate or limit a value. They do not change its TypeScript type. */
-const ANNOTATIONS = new Set(["$schema", "description", "title", "maxLength", "maxItems"]);
+const ANNOTATIONS = new Set([
+  "$schema",
+  "description",
+  "title",
+  "maxLength",
+  "maxItems",
+  "minimum",
+  "maximum",
+]);
 const STRUCTURE = new Set([
   "type",
   "properties",
