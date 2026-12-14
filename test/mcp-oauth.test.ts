@@ -1547,3 +1547,72 @@ describe("event access", () => {
     expect(tokens.scope).toBe("mcp:read");
   });
 });
+
+describe("sync control access", () => {
+  const ON = { MCP_SYNC_WRITE_ENABLED: "1" };
+
+  /** Allow a flow on the consent page with the given form fields while sync control is on. */
+  async function allow(fields: Record<string, string>, overrides: Partial<Env> = ON) {
+    const { cookie } = await signIn("owner@example.com");
+    const client = await registeredClient();
+    const flow: Flow = {
+      clientId: client.client_id,
+      verifier: newVerifier(),
+      redirectUri: LOOPBACK,
+    };
+    const query = authorizeQuery(flow, await challengeOf(flow.verifier));
+    const page = await fetchWith(overrides, `/oauth/authorize?${query}`, { headers: { cookie } });
+    const html = await page.text();
+    const ticket = /name="ticket" value="([^"]+)"/.exec(html)?.[1];
+    if (!ticket) throw new Error("no ticket");
+    const decided = await fetchWith(overrides, "/oauth/authorize", {
+      method: "POST",
+      headers: {
+        "content-type": "application/x-www-form-urlencoded",
+        cookie,
+        origin: BASE,
+      },
+      body: new URLSearchParams({ ticket, decision: "allow", ...fields }).toString(),
+    });
+    expect(decided.status).toBe(302);
+    const code = new URL(decided.headers.get("location") ?? "").searchParams.get("code");
+    if (!code) throw new Error("no code");
+    const response = await exchange(flow, code);
+    expect(response.status).toBe(200);
+    return { html, tokens: (await response.json()) as Tokens };
+  }
+
+  it("offers an unticked box worded as a write, only while the deployment offers it", async () => {
+    const { html, tokens } = await allow({});
+    // Two boxes, one per form (with and without script), neither ticked.
+    expect(html.match(/type="checkbox" name="sync" value="1"/g)?.length).toBe(2);
+    expect(html).not.toMatch(/name="sync"[^>]*checked/);
+    expect(html).toContain("change my sync");
+    expect(tokens.scope).toBe("mcp:read");
+
+    const off = await allow({}, {});
+    expect(off.html).toContain('name="events"');
+    expect(off.html).not.toContain('name="sync"');
+  });
+
+  it("grants sync control only if the user ticks the box", async () => {
+    const granted = await allow({ sync: "1" });
+    expect(granted.tokens.scope).toBe("mcp:read mcp:sync");
+    const both = await allow({ sync: "1", events: "1" });
+    expect(both.tokens.scope).toBe("mcp:read mcp:events mcp:sync");
+    const ignored = await allow({ sync: "1" }, {});
+    expect(ignored.tokens.scope).toBe("mcp:read");
+  });
+
+  it("names the sync scope in the metadata only while the deployment offers it", async () => {
+    for (const path of [
+      "/.well-known/oauth-protected-resource/mcp",
+      "/.well-known/oauth-authorization-server",
+    ]) {
+      const on = (await (await fetchWith(ON, path)).json()) as { scopes_supported: string[] };
+      expect(on.scopes_supported).toEqual(["mcp:read", "mcp:events", "mcp:sync"]);
+      const off = (await (await fetchApp(path)).json()) as { scopes_supported: string[] };
+      expect(off.scopes_supported).toEqual(["mcp:read", "mcp:events"]);
+    }
+  });
+});

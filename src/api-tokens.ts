@@ -48,6 +48,8 @@ export interface ApiToken {
   name: string;
   /** The token may call `list_events`. */
   events: boolean;
+  /** The token may start syncs and pause or resume rules. */
+  sync: boolean;
   lastFour: string;
   expiresAt: string;
   createdAt: string;
@@ -61,6 +63,14 @@ async function hashToken(token: string): Promise<string> {
 }
 
 /**
+ * The stored scope of a new token: `read`, then `events` and `sync` as its user chose. A token
+ * without a choice stores `read` or `read events`, as before sync control existed.
+ */
+function tokenScope(input: { events?: boolean; sync?: boolean }): string {
+  return ["read", ...(input.events ? ["events"] : []), ...(input.sync ? ["sync"] : [])].join(" ");
+}
+
+/**
  * Create a token. Return it once, or null if the user has the maximum of active tokens or the
  * session is older than the user's session version: a reset that lands during this call must not
  * leave a token behind.
@@ -68,7 +78,7 @@ async function hashToken(token: string): Promise<string> {
 export async function createApiToken(
   env: Env,
   user: { id: string; orgId: string; sessionVersion: number },
-  input: { name: string; days: number; events?: boolean },
+  input: { name: string; days: number; events?: boolean; sync?: boolean },
   now = Date.now(),
 ): Promise<{ token: string } | null> {
   if (!Number.isInteger(input.days) || input.days < 1 || input.days > MAX_TOKEN_DAYS) {
@@ -93,8 +103,9 @@ export async function createApiToken(
       id,
       input.name,
       token.slice(-4),
-      // A token reads events only if its user chose so when creating it; see `scopePermissions`.
-      input.events ? "read events" : "read",
+      // A token reads events or controls the sync only if its user chose so when creating it; see
+      // `scopePermissions`.
+      tokenScope(input),
       expiresAt,
       user.id,
       user.sessionVersion,
@@ -106,7 +117,12 @@ export async function createApiToken(
     orgId: user.orgId,
     userId: user.id,
     kind: "api_token_created",
-    detail: { tokenId: id, days: input.days, ...(input.events ? { events: true } : {}) },
+    detail: {
+      tokenId: id,
+      days: input.days,
+      ...(input.events ? { events: true } : {}),
+      ...(input.sync ? { sync: true } : {}),
+    },
   });
   return { token };
 }
@@ -119,11 +135,15 @@ export async function listApiTokens(db: D1Database, userId: string): Promise<Api
        FROM api_tokens WHERE user_id = ? ORDER BY created_at DESC, id`,
     )
     .bind(userId)
-    .all<Omit<ApiToken, "events"> & { scope: string }>();
-  return results.map(({ scope, ...token }) => ({
-    ...token,
-    events: scopePermissions(scope.split(" ")).includes("events:read"),
-  }));
+    .all<Omit<ApiToken, "events" | "sync"> & { scope: string }>();
+  return results.map(({ scope, ...token }) => {
+    const permissions = scopePermissions(scope.split(" "));
+    return {
+      ...token,
+      events: permissions.includes("events:read"),
+      sync: permissions.includes("sync:write"),
+    };
+  });
 }
 
 /** End one token of the user. Return false if the user has no such token. */
@@ -310,4 +330,45 @@ export async function settleToolCall(
       .prepare("UPDATE api_usage_total SET rows_read = MAX(0, rows_read - ?2 + ?3) WHERE day = ?1")
       .bind(day, RESERVED_ROWS, rowsRead),
   ]);
+}
+
+/** The shortest time between two sync requests of one user through the API. */
+export const SYNC_REQUEST_INTERVAL_MS = 60_000;
+
+/**
+ * Claim the user's one sync request of the current minute. The time lives in the user's row of
+ * `api_usage`, which the call's reservation wrote just before, so the check costs one statement
+ * and survives a restart of the Worker. Parallel calls cannot both pass: the statement moves the
+ * time only if the last request is at least `SYNC_REQUEST_INTERVAL_MS` old. A refused claim says
+ * after how many seconds the next one passes.
+ */
+export async function claimSyncRequest(
+  db: D1Database,
+  userId: string,
+  now = Date.now(),
+): Promise<{ claimed: true } | { claimed: false; retryAfterSeconds: number }> {
+  const claimed = await db
+    .prepare(
+      `UPDATE api_usage SET sync_requested_at = ?2
+       WHERE user_id = ?1 AND (sync_requested_at IS NULL OR sync_requested_at <= ?3)
+       RETURNING user_id`,
+    )
+    .bind(
+      userId,
+      new Date(now).toISOString(),
+      new Date(now - SYNC_REQUEST_INTERVAL_MS).toISOString(),
+    )
+    .first();
+  if (claimed) return { claimed: true };
+  const row = await db
+    .prepare("SELECT sync_requested_at AS requestedAt FROM api_usage WHERE user_id = ?")
+    .bind(userId)
+    .first<{ requestedAt: string | null }>();
+  const last = Date.parse(row?.requestedAt ?? "");
+  // Without a row or a readable time, wait a full interval: the claim did not pass.
+  // A time ahead of this clock waits no longer than one interval.
+  const waitMs = Number.isFinite(last)
+    ? Math.min(last + SYNC_REQUEST_INTERVAL_MS - now, SYNC_REQUEST_INTERVAL_MS)
+    : SYNC_REQUEST_INTERVAL_MS;
+  return { claimed: false, retryAfterSeconds: Math.max(1, Math.ceil(waitMs / 1000)) };
 }

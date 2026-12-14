@@ -7,7 +7,7 @@ import {
   TOKEN_DAYS,
   type ApiToken,
 } from "../../api-tokens";
-import { useI18n } from "../../i18n";
+import { useI18n, type Messages } from "../../i18n";
 import type { ConnectedApp } from "../../mcp-oauth";
 import type { CurrentUser } from "../../users";
 import { ConfirmStep, DangerSection, SecretField } from "./admin-parts";
@@ -60,6 +60,8 @@ export interface TokensProps {
   problem?: string;
   /** Offer a box that lets a new token read calendar events. It starts unticked. */
   offerEvents?: boolean;
+  /** Offer a box that lets a new token start syncs and pause or resume rules. It starts unticked. */
+  offerSync?: boolean;
   /** What the user typed into the form after a refusal. */
   draft?: { name: string; days: number };
 }
@@ -75,6 +77,22 @@ function ReadsEvents() {
       <Tag>{t.tokens.readsEvents}</Tag>
     </span>
   );
+}
+
+/** The mark of a token or app that may start syncs and pause or resume rules. */
+function ControlsSync() {
+  const { t } = useI18n();
+  return (
+    <span class="adm-scope">
+      <Tag>{t.tokens.controlsSync}</Tag>
+    </span>
+  );
+}
+
+/** What a token or app may do, in the words of its panel. */
+function accessText(text: Messages["next"]["tokens"], access: { events: boolean; sync: boolean }) {
+  if (access.sync) return access.events ? text.readEventsAndSync : text.readAndSync;
+  return access.events ? text.readOnlyEvents : text.readOnly;
 }
 
 function Plus() {
@@ -126,7 +144,13 @@ export function TokensPage(props: TokensProps) {
       styles={["/next/admin.css"]}
     >
       <div class="adm">
-        <p class="muted adm-intro">{props.offerEvents ? text.introWithEvents : text.intro}</p>
+        <p class="muted adm-intro">
+          {props.offerSync
+            ? text.introWithSync
+            : props.offerEvents
+              ? text.introWithEvents
+              : text.intro}
+        </p>
         {props.canCreate ? null : (
           <div class="adm-notices">
             <Notice kind="info">{text.membersOff}</Notice>
@@ -145,7 +169,11 @@ export function TokensPage(props: TokensProps) {
           <div class="list adm-list">
             <ListGroup
               title={text.tokensLabel}
-              hint={text.tokensHint(props.endpoint)}
+              hint={
+                props.offerSync
+                  ? text.tokensHintWithSync(props.endpoint)
+                  : text.tokensHint(props.endpoint)
+              }
               label={text.tokensLabel}
             >
               {props.tokens.map((token) => {
@@ -166,6 +194,7 @@ export function TokensPage(props: TokensProps) {
                     meta={
                       <>
                         {token.events ? <ReadsEvents /> : null}
+                        {token.sync ? <ControlsSync /> : null}
                         <code>{`…${token.lastFour}`}</code>
                       </>
                     }
@@ -214,6 +243,7 @@ export function TokensPage(props: TokensProps) {
                   meta={
                     <>
                       {app.events ? <ReadsEvents /> : null}
+                      {app.sync ? <ControlsSync /> : null}
                       {text.connectedAt(formatDate(app.createdAt))}
                     </>
                   }
@@ -302,12 +332,20 @@ function NewPanel(props: TokensProps) {
             }))}
           />
         </PropertyRow>
-        {props.offerEvents ? (
+        {props.offerEvents || props.offerSync ? (
           <PropertyRow label={text.access} stacked>
-            <label class="adm-opt-in">
-              <input type="checkbox" name="events" value="1" />
-              <span>{t.tokens.events}</span>
-            </label>
+            {props.offerEvents ? (
+              <label class="adm-opt-in">
+                <input type="checkbox" name="events" value="1" />
+                <span>{t.tokens.events}</span>
+              </label>
+            ) : null}
+            {props.offerSync ? (
+              <label class="adm-opt-in">
+                <input type="checkbox" name="sync" value="1" />
+                <span>{t.tokens.sync}</span>
+              </label>
+            ) : null}
           </PropertyRow>
         ) : null}
         <p class="prop-hint adm-hint">{text.limitsHint(MAX_TOKENS_PER_USER, DAILY_TOOL_CALLS)}</p>
@@ -383,9 +421,7 @@ function TokenPanel(props: TokensProps & { token: ApiToken }) {
         <PropertyRow label={text.endsInLabel}>
           <code>{`…${token.lastFour}`}</code>
         </PropertyRow>
-        <PropertyRow label={text.access}>
-          {token.events ? text.readOnlyEvents : text.readOnly}
-        </PropertyRow>
+        <PropertyRow label={text.access}>{accessText(text, token)}</PropertyRow>
         <PropertyRow label={text.created}>
           <span class="num">{formatDate(token.createdAt)}</span>
         </PropertyRow>
@@ -437,9 +473,7 @@ function AppPanel(props: TokensProps & { app: ConnectedApp }) {
     <Panel title={name} closeHref={tokensHref()}>
       <Section title={text.sectionApp}>
         <PropertyRow label={text.app}>{name}</PropertyRow>
-        <PropertyRow label={text.access}>
-          {app.events ? text.readOnlyEvents : text.readOnly}
-        </PropertyRow>
+        <PropertyRow label={text.access}>{accessText(text, app)}</PropertyRow>
         <PropertyRow label={text.connected}>
           <span class="num">{formatTimestamp(app.createdAt)}</span>
         </PropertyRow>

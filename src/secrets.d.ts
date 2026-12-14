@@ -23,6 +23,12 @@ interface WorkerSettings {
    * allowed it. Anything else: the tool does not exist. Needs MCP_ENABLED=1.
    */
   MCP_EVENTS_ENABLED?: string;
+  /**
+   * "1" offers the MCP tools `trigger_sync`, `pause_rule` and `resume_rule` and their REST routes,
+   * which change the sync, to credentials whose user allowed it. Anything else: they do not exist.
+   * Needs MCP_ENABLED=1.
+   */
+  MCP_SYNC_WRITE_ENABLED?: string;
   /** IANA time zone for dates in the dashboard. Without it, UTC. */
   TIME_ZONE?: string;
 }

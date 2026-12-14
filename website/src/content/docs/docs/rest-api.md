@@ -1,15 +1,16 @@
 ---
 title: REST API
-description: Read your accounts, calendars, rules, sync status and, if you allow it, your events over HTTP, with an OpenAPI document.
+description: Read your accounts, calendars, rules, sync status and, if you allow it, your events over HTTP, or control the sync, with an OpenAPI document.
 ---
 
-slotmirror has an optional, read-only REST API below `/api/v1`. It answers the same questions as the
-[MCP server](/docs/mcp/), for scripts, dashboards and the [command line](/docs/cli/). It cannot change anything.
-Each resource is the MCP tool of the same name: the same fields, the same permissions and the same
-limits.
+slotmirror has an optional REST API below `/api/v1`. It answers the same questions as the
+[MCP server](/docs/mcp/), for scripts, dashboards and the [command line](/docs/cli/). By default it
+reads and cannot change anything; [sync control](#sync-control) is off by default. Each resource is
+the MCP tool of the same name: the same fields, the same permissions and the same limits.
 
 The API is on when the MCP server is on (`MCP_ENABLED=1`). While it is off, every path below
 `/api/v1` answers 404. `/api/v1/events` exists only with `MCP_EVENTS_ENABLED=1`, as `list_events` does.
+The sync control routes exist only with `MCP_SYNC_WRITE_ENABLED=1`.
 
 ## Authenticate
 
@@ -64,6 +65,29 @@ answer is still a success: the events of the other calendars are complete.
 The other resources take no parameters. A parameter that a resource does not know is refused with 400,
 so that a typo does not go unnoticed.
 
+## Sync control
+
+Off by default. With `MCP_SYNC_WRITE_ENABLED=1`, three routes change the sync. They are the MCP
+tools [`trigger_sync`, `pause_rule` and `resume_rule`](/docs/mcp/#sync-control):
+
+| Route                                | Tool           | What it does                                                   |
+| ------------------------------------ | -------------- | -------------------------------------------------------------- |
+| `POST /api/v1/sync`                  | `trigger_sync` | Asks for a sync soon, of one rule or of all rules that are on  |
+| `POST /api/v1/rules/{ruleId}/pause`  | `pause_rule`   | Turns the rule off, and removes its blocks unless `keepCopies` |
+| `POST /api/v1/rules/{ruleId}/resume` | `resume_rule`  | Turns the rule on again and asks for a sync                    |
+
+Only a token or app that you allowed to control the sync gets an answer; others get 403. The body is
+empty or a JSON object with the other arguments, at most 4 KB. The path names the rule; the body must
+not name it again:
+
+```sh
+curl -X POST -H "Authorization: Bearer sm_pat_..." -H "Content-Type: application/json" \
+  -d '{"keepCopies":true}' https://sync.example.com/api/v1/rules/<rule id>/pause
+```
+
+A user can request a sync once a minute. An earlier `POST /api/v1/sync` gets 429 with `Retry-After`.
+The [MCP page](/docs/mcp/#sync-control) says what each choice does with the blocks.
+
 ## Errors
 
 An error answer has the type `application/problem+json` ([RFC 9457](https://www.rfc-editor.org/rfc/rfc9457)).
@@ -79,16 +103,16 @@ Act on `code`; `detail` is text for people, in English or, with `Accept-Language
 }
 ```
 
-| Status | `code`               | Meaning                                                                   |
-| ------ | -------------------- | ------------------------------------------------------------------------- |
-| 400    | `invalid_arguments`  | A query parameter is unknown or invalid. `detail` says what is allowed    |
-| 401    | `unauthorized`       | No valid token                                                            |
-| 403    | `forbidden`          | An admin turned the API off for members, or the token may not read events |
-| 404    | `not_found`          | No such resource, or the API or `/events` is off on this deployment       |
-| 405    | `method_not_allowed` | Every resource is read-only                                               |
-| 429    | `limit`              | A daily limit is reached. `Retry-After` gives the seconds until it resets |
-| 500    | `failed`             | The server failed. Try again later                                        |
-| 503    | `not_ready`          | The deployment has not finished its setup                                 |
+| Status | `code`               | Meaning                                                                         |
+| ------ | -------------------- | ------------------------------------------------------------------------------- |
+| 400    | `invalid_arguments`  | A query parameter is unknown or invalid. `detail` says what is allowed          |
+| 401    | `unauthorized`       | No valid token                                                                  |
+| 403    | `forbidden`          | The API is off for members, or the token may not read events or change the sync |
+| 404    | `not_found`          | No such resource or rule, or the API, `/events` or sync control is off          |
+| 405    | `method_not_allowed` | A read takes only GET, a sync control route only POST                           |
+| 429    | `limit`              | A limit is reached. `Retry-After` gives the seconds until it resets             |
+| 500    | `failed`             | The server failed. Try again later                                              |
+| 503    | `not_ready`          | The deployment has not finished its setup                                       |
 
 MCP uses the same codes and texts: a tool error there carries the `detail` text.
 
@@ -103,7 +127,8 @@ call started, so a window longer than 31 days counts.
 
 `GET /api/v1/openapi.json` returns an OpenAPI 3.1 document of the API, without a token. It is built
 from the same catalog as the MCP tools when slotmirror is built, so it matches the deployment's
-version. Point a client generator or an API tool at it.
+version. With `MCP_SYNC_WRITE_ENABLED=1` it also lists the sync control routes. Point a client
+generator or an API tool at it.
 
 ## Versions
 

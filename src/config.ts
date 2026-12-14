@@ -189,6 +189,30 @@ export function mcpEventsEnabled(
   return mcpEnabled(env) && env?.MCP_EVENTS_ENABLED === "1";
 }
 
+/**
+ * The writing MCP tools and REST routes (`trigger_sync`, `pause_rule`, `resume_rule`) and the choice
+ * to allow them exist only with MCP_SYNC_WRITE_ENABLED=1 and MCP_ENABLED=1. Without it, no credential
+ * writes, also one that a user allowed while it was on.
+ */
+export function mcpSyncWriteEnabled(
+  env: { MCP_ENABLED?: string; MCP_SYNC_WRITE_ENABLED?: string } | undefined,
+): boolean {
+  return mcpEnabled(env) && env?.MCP_SYNC_WRITE_ENABLED === "1";
+}
+
+/**
+ * Whether the deployment offers the tools that need `permission`. Event reads and sync writes have
+ * their own flag; every other tool exists whenever MCP does.
+ */
+export function permissionOffered(
+  env: { MCP_ENABLED?: string; MCP_EVENTS_ENABLED?: string; MCP_SYNC_WRITE_ENABLED?: string },
+  permission: string,
+): boolean {
+  if (permission === "events:read") return mcpEventsEnabled(env);
+  if (permission === "sync:write") return mcpSyncWriteEnabled(env);
+  return true;
+}
+
 export type Provider = "microsoft" | "google";
 
 /** Product names stay untranslated. */

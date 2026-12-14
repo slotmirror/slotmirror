@@ -2,28 +2,43 @@ import type * as z from "zod/mini";
 import type { Messages } from "../i18n";
 import { LIST_EVENTS_INPUT_SCHEMA, listEvents, parseListEventsInput } from "../mcp-events";
 import outputSchemas from "../mcp-output-schemas.json";
+import {
+  parsePauseRuleInput,
+  parseResumeRuleInput,
+  parseTriggerSyncInput,
+  PAUSE_RULE_INPUT_SCHEMA,
+  pauseRule,
+  RESUME_RULE_INPUT_SCHEMA,
+  resumeRule,
+  TRIGGER_SYNC_INPUT_SCHEMA,
+  triggerSync,
+} from "../mcp-sync-control";
 import type { Action } from "../permissions";
 import {
   accountsAnswer,
   calendarsAnswer,
   eventsAnswer,
+  pauseRuleAnswer,
   readAccounts,
   readCalendars,
   readRules,
   readSyncStatus,
+  resumeRuleAnswer,
   rulesAnswer,
   statusAnswer,
+  syncRequestAnswer,
 } from "../read-model";
 import type { CurrentUser } from "../users";
-import type { Problem } from "./errors";
+import type { CallError, Problem } from "./errors";
 
 /**
  * The operations of the API, each once. MCP builds `tools/list` and dispatches `tools/call` from
- * this list, REST its routes below `/api/v1`, and the OpenAPI document its paths. Every operation
- * reads; none writes.
+ * this list, REST its routes below `/api/v1`, and the OpenAPI document its paths. An operation
+ * reads, unless it names a `write`: the sync control operations start syncs and pause or resume
+ * rules, and exist only with MCP_SYNC_WRITE_ENABLED=1.
  *
- * Each handler calls a view function. The field allowlist of each answer stays in
- * `src/read-model.ts`, and no handler holds SQL.
+ * Each handler calls a view function or a function of `src/rule-control.ts`. The field allowlist
+ * of each answer stays in `src/read-model.ts`, and no handler holds SQL.
  */
 
 export type OperationName = keyof Messages["mcp"]["tools"];
@@ -31,14 +46,16 @@ export type OperationName = keyof Messages["mcp"]["tools"];
 /**
  * Where an operation reads:
  * - "d1": only the deployment's database;
- * - "account-read": the calendars at the providers, through each account's `AccountSync`.
+ * - "account-read": the calendars at the providers, through each account's `AccountSync`;
+ * - "account-write": the deployment's database and the queues of the accounts' `AccountSync`,
+ *   which change the calendars at the providers later, in their alarms.
  */
-export type DataSource = "d1" | "account-read";
+export type DataSource = "d1" | "account-read" | "account-write";
 
 export type OperationRun = (
   env: Env,
   user: CurrentUser,
-) => Promise<{ data: object } | { problem: Problem }>;
+) => Promise<{ data: object } | { problem: Problem } | { error: CallError }>;
 
 /**
  * The JSON Schema of an operation's arguments. Each argument is a string, a boolean or a list of
@@ -47,16 +64,38 @@ export type OperationRun = (
 export interface InputSchema {
   type: "object";
   properties: Readonly<Record<string, { type: "string" | "boolean" | "array" }>>;
+  required?: readonly string[];
   additionalProperties: false;
+}
+
+/**
+ * What a writing operation does, for the MCP tool annotations and the HTTP method. REST takes a
+ * write with POST: its path parameters and a JSON body are the arguments.
+ */
+export interface WriteEffect {
+  /** It can remove blocks that slotmirror wrote. */
+  destructive: boolean;
+  /** A second call with the same arguments changes nothing more. */
+  idempotent: boolean;
 }
 
 export interface Operation {
   /** Also the key of the title and description in `mcp.titles` and `mcp.tools` of `src/i18n/`. */
   name: OperationName;
-  /** The REST resource below `/api/v1`, read with GET. Its query parameters are the arguments. */
+  /**
+   * The REST resource below `/api/v1`. A read takes GET, with the arguments as query parameters.
+   * A write takes POST; a `{name}` segment is the argument of that name.
+   */
   path: `/${string}`;
   /** The permission that the user and the credential must both have. */
   permission: Action;
+  /**
+   * A permission that the user's role must have as well, without the credential: the one that
+   * guards the same change on the web pages.
+   */
+  roleAlsoNeeds?: Action;
+  /** Present if the operation writes. */
+  write?: WriteEffect;
   source: DataSource;
   /** JSON Schema of the arguments, as served. Parsing uses the `zod/mini` schema in `prepare`. */
   inputSchema: InputSchema;
@@ -142,6 +181,54 @@ export const OPERATIONS: readonly Operation[] = [
           return "problem" in result ? result : { data: result.ok };
         },
       };
+    },
+  },
+  {
+    name: "trigger_sync",
+    path: "/sync",
+    permission: "sync:write",
+    source: "account-write",
+    write: { destructive: false, idempotent: false },
+    inputSchema: TRIGGER_SYNC_INPUT_SCHEMA,
+    output: syncRequestAnswer,
+    outputSchema: outputSchemas.trigger_sync,
+    prepare: (args) => {
+      const parsed = parseTriggerSyncInput(args);
+      return "problem" in parsed
+        ? parsed
+        : { run: (env, user) => triggerSync(env, user, parsed.ok) };
+    },
+  },
+  {
+    name: "pause_rule",
+    path: "/rules/{ruleId}/pause",
+    permission: "sync:write",
+    roleAlsoNeeds: "rules:write",
+    source: "account-write",
+    write: { destructive: true, idempotent: true },
+    inputSchema: PAUSE_RULE_INPUT_SCHEMA,
+    output: pauseRuleAnswer,
+    outputSchema: outputSchemas.pause_rule,
+    prepare: (args) => {
+      const parsed = parsePauseRuleInput(args);
+      return "problem" in parsed ? parsed : { run: (env, user) => pauseRule(env, user, parsed.ok) };
+    },
+  },
+  {
+    name: "resume_rule",
+    path: "/rules/{ruleId}/resume",
+    permission: "sync:write",
+    roleAlsoNeeds: "rules:write",
+    source: "account-write",
+    write: { destructive: false, idempotent: true },
+    inputSchema: RESUME_RULE_INPUT_SCHEMA,
+    output: resumeRuleAnswer,
+    outputSchema: outputSchemas.resume_rule,
+    prepare: (args) => {
+      const parsed = parseResumeRuleInput(args);
+      return "problem" in parsed
+        ? parsed
+        : { run: (env, user) => resumeRule(env, user, parsed.ok) };
     },
   },
 ];

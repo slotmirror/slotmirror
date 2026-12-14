@@ -3,7 +3,7 @@ import { bodyLimit } from "hono/body-limit";
 import { setCookie } from "hono/cookie";
 import { cors } from "hono/cors";
 import type { AppEnv } from "../app-env";
-import { mcpEnabled, mcpEventsEnabled, setupStatus } from "../config";
+import { mcpEnabled, mcpEventsEnabled, mcpSyncWriteEnabled, setupStatus } from "../config";
 import { i18nFromContext } from "../i18n";
 import {
   addressKey,
@@ -11,12 +11,11 @@ import {
   authorizationServerMetadata,
   checkAuthorizeRequest,
   clientRedirect,
-  EVENTS_GRANT_SCOPE,
   exchangeCode,
   findClient,
+  grantScope,
   issueCode,
   MAX_GRANTS_PER_USER,
-  OAUTH_SCOPE,
   oauthIssuer,
   otherGrantCount,
   protectedResourceMetadata,
@@ -78,14 +77,14 @@ const issuerOf = (c: Context<AppEnv>) => oauthIssuer(c.env, c.req.url);
 
 // RFC 9728 3.3: each document names the resource whose URL the well-known path went into.
 oauthApi.get("/.well-known/oauth-protected-resource", (c) =>
-  c.json(protectedResourceMetadata(issuerOf(c), issuerOf(c))),
+  c.json(protectedResourceMetadata(c.env, issuerOf(c), issuerOf(c))),
 );
 oauthApi.get("/.well-known/oauth-protected-resource/mcp", (c) =>
-  c.json(protectedResourceMetadata(issuerOf(c), resourceOf(issuerOf(c)))),
+  c.json(protectedResourceMetadata(c.env, issuerOf(c), resourceOf(issuerOf(c)))),
 );
 
 oauthApi.get("/.well-known/oauth-authorization-server", (c) =>
-  c.json(authorizationServerMetadata(issuerOf(c))),
+  c.json(authorizationServerMetadata(c.env, issuerOf(c))),
 );
 
 const smallBody = bodyLimit({
@@ -161,6 +160,11 @@ function offersEvents(c: Context<AppEnv>, user: SignedInUser): boolean {
   return mcpEventsEnabled(c.env) && can(user, "events:read");
 }
 
+/** Whether the consent page offers to let the app start syncs and pause or resume rules. */
+function offersSync(c: Context<AppEnv>, user: SignedInUser): boolean {
+  return mcpSyncWriteEnabled(c.env) && can(user, "sync:write");
+}
+
 function problem(c: Context<AppEnv>, status: 400 | 409, message: string) {
   const { t } = i18nFromContext(c);
   return render(
@@ -216,6 +220,7 @@ oauthPages.get("/authorize", async (c) => {
       resume={path}
       ticket={await signConsentTicket(c.env, user.id, request)}
       offerEvents={offersEvents(c, user)}
+      offerSync={offersSync(c, user)}
     />,
   );
 });
@@ -239,9 +244,11 @@ oauthPages.post("/authorize", async (c) => {
       clientRedirect(ticket.redirect, issuer, { error: "access_denied", state: ticket.state }),
     );
   }
-  // Events only on the user's own choice, never because the client asked for the scope: the box
-  // starts unticked, and the deployment must offer it now, not only when the page was shown.
+  // Events and sync control only on the user's own choice, never because the client asked for the
+  // scope: the boxes start unticked, and the deployment must offer them now, not only when the page
+  // was shown.
   const events = form.events === "1" && offersEvents(c, user);
-  const code = await issueCode(c.env.DB, user, ticket, events ? EVENTS_GRANT_SCOPE : OAUTH_SCOPE);
+  const sync = form.sync === "1" && offersSync(c, user);
+  const code = await issueCode(c.env.DB, user, ticket, grantScope({ events, sync }));
   return c.redirect(clientRedirect(ticket.redirect, issuer, { code, state: ticket.state }));
 });

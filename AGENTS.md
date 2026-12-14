@@ -37,7 +37,8 @@ Local secrets live in `.dev.vars` (copy `.dev.vars.example`). Never commit `.dev
 | `src/api/errors.ts`, `invoke.ts`  | Error catalog and call path (limits, row count) that MCP and REST share           |
 | `src/api/openapi.ts`              | OpenAPI 3.1 document from the catalog; `openapi:generate` writes `openapi.json`   |
 | `cli/`                            | The `slotmirror` CLI on the REST API; `cli/src/client/` is the typed client (SDK) |
-| `src/mcp.ts`, `src/read-model.ts` | Read-only MCP endpoint: protocol, and the fields that tools may show              |
+| `src/mcp.ts`, `src/read-model.ts` | MCP endpoint: protocol, and the fields that tools may show                        |
+| `src/rule-control.ts`             | Pause, resume and sync requests, for the rules page and the sync control tools    |
 | `src/permissions.ts`              | Actions, roles and credentials as a permitkit policy; `can` decides through it    |
 | `src/api-tokens.ts`               | Personal API tokens: hashes, expiry, the daily limit of tool calls                |
 | `src/mcp-oauth.ts`                | OAuth for MCP: metadata, client registration, codes, grants, signed access tokens |
@@ -75,16 +76,22 @@ Local secrets live in `.dev.vars` (copy `.dev.vars.example`). Never commit `.dev
 - **Migrations are additive.** Add tables and columns. Do not drop or rename anything. Do not add
   `NOT NULL` without a default. The previous Worker must run on the new schema, because migrations
   run before the code and do not run backward. See `website/src/content/docs/docs/updating.md`.
-- **The MCP endpoint is read-only.** Its tools read D1 only, except `list_events`
-  (`src/mcp-events.ts`): it reads calendars through each account's `AccountSync` instance
-  (`readCompareEvents`), never with a token or provider call of its own, and only for a credential
-  whose user allowed events while `MCP_EVENTS_ENABLED=1`. It takes the user from the bearer token,
+- **MCP and the REST API read by default. A write needs its own scope (`sync:write` today). Writes
+  never touch blocks that slotmirror wrote, except a pause that removes the copies of its own
+  rule.** The read tools read D1 only, except `list_events` (`src/mcp-events.ts`): it reads
+  calendars through each account's `AccountSync` instance (`readCompareEvents`), never with a token
+  or provider call of its own, and only for a credential whose user allowed events while
+  `MCP_EVENTS_ENABLED=1`. The sync control tools (`src/mcp-sync-control.ts`) exist only with
+  `MCP_SYNC_WRITE_ENABLED=1`. They write D1 through the functions that the rules page calls, and ask
+  the target account's `AccountSync` instance for a sync or a removal; no provider call runs in the
+  request. The endpoint takes the user from the bearer token,
   never from a cookie or an argument. Name each field in `src/read-model.ts`; never pass on a row, `rules.options`
   or an audit `detail`. Every query has an upper bound: D1 refuses all queries of a deployment at its
   daily limit, also those of the sync. Tool calls are charged with the rows they read
   (`src/d1-rows.ts`). Tool handlers hold no SQL: each query is a function in `src/read-model.ts`,
-  `src/api-tokens.ts`, `src/audit.ts` or `src/mcp-oauth.ts` (OAuth clients and grants), so that a
-  later hosting adapter can replace D1.
+  `src/api-tokens.ts`, `src/audit.ts`, `src/mcp-oauth.ts` (OAuth clients and grants) or
+  `src/rule-control.ts` (pause, resume and sync requests), so that a later hosting adapter can
+  replace D1.
 - **Recurring events are read per occurrence** (Graph `calendarView`, Google `singleEvents=true`).
   Never sync series masters.
 - **Provider calls go through `client()` in `AccountSync`.** It runs them one at a time, because

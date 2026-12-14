@@ -415,5 +415,71 @@
     },
     "required": ["start", "end", "timeZone", "events", "errors", "truncated", "calendarsTruncated"],
     "additionalProperties": false
+  },
+  "trigger_sync": {
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "type": "object",
+    "properties": {
+      "requested": {
+        "type": "array",
+        "items": {
+          "type": "string"
+        }
+      },
+      "failed": {
+        "type": "array",
+        "items": {
+          "type": "string"
+        }
+      },
+      "truncated": {
+        "type": "boolean"
+      }
+    },
+    "required": ["requested", "failed", "truncated"],
+    "additionalProperties": false
+  },
+  "pause_rule": {
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "type": "object",
+    "properties": {
+      "ruleId": {
+        "type": "string"
+      },
+      "enabled": {
+        "type": "boolean",
+        "const": false
+      },
+      "changed": {
+        "type": "boolean"
+      },
+      "copies": {
+        "type": "string",
+        "enum": ["kept", "removal_queued", "removal_failed"]
+      }
+    },
+    "required": ["ruleId", "enabled", "changed", "copies"],
+    "additionalProperties": false
+  },
+  "resume_rule": {
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "type": "object",
+    "properties": {
+      "ruleId": {
+        "type": "string"
+      },
+      "enabled": {
+        "type": "boolean",
+        "const": true
+      },
+      "changed": {
+        "type": "boolean"
+      },
+      "syncRequested": {
+        "type": "boolean"
+      }
+    },
+    "required": ["ruleId", "enabled", "changed", "syncRequested"],
+    "additionalProperties": false
   }
 }
