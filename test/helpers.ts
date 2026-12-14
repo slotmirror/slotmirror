@@ -53,6 +53,17 @@ export function stopClock(): void {
   vi.setSystemTime(Date.now() + 3_600_000);
 }
 
+/**
+ * `start`, or an earlier time if the span from `start` would cross midnight UTC. Rows that a test
+ * spaces over `span` then fall on one day, so the activity list groups them whatever time the
+ * suite runs.
+ */
+export function withinOneDay(start: number, span: number): number {
+  const DAY = 86_400_000;
+  const midnight = (Math.floor(start / DAY) + 1) * DAY;
+  return start + span < midnight ? start : midnight - span - 60_000;
+}
+
 /** The test is wrongly set up, so its outcome says nothing about the code under test. */
 export class TestSetupError extends Error {
   override name = "TestSetupError";
