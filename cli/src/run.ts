@@ -71,15 +71,27 @@ const lines = (text: readonly string[]): string => `${text.map(plain).join("\n")
 const withNewline = (body: string): string => (body.endsWith("\n") ? body : `${body}\n`);
 
 /** The text and exit code of an error. With `--json`, an API problem goes to stdout as sent. */
-function report(error: ApiError, json: boolean, origin: string, deps: RunDependencies): number {
+function report(
+  error: ApiError,
+  json: boolean,
+  origin: string,
+  command: Command,
+  deps: RunDependencies,
+): number {
   switch (error.kind) {
     case "problem": {
       if (json) deps.stdout(withNewline(error.body));
       const wait =
         error.retryAfterSeconds === undefined ? "" : ` Try again in ${error.retryAfterSeconds} s.`;
-      const hint = error.problem.code === "unauthorized" ? ` Check ${TOKEN_VARIABLE}.` : "";
-      deps.stderr(`slotmirror: ${plain(error.problem.detail)}${wait}${hint}\n`);
       const { code } = error.problem;
+      const refusal = isErrorCode(code) ? command.refusals[code] : undefined;
+      const hint =
+        code === "unauthorized"
+          ? ` Check ${TOKEN_VARIABLE}.`
+          : refusal === undefined
+            ? ""
+            : ` ${refusal}`;
+      deps.stderr(`slotmirror: ${plain(error.problem.detail)}${wait}${hint}\n`);
       return isErrorCode(code) ? PROBLEM_EXIT[code] : EXIT.unknownProblem;
     }
     case "network":
@@ -172,7 +184,7 @@ export async function run(argv: readonly string[], deps: RunDependencies): Promi
 
   const json = parsed.values["json"] === true;
   const outcome = await command.execute(client, parsed.values);
-  if (!outcome.ok) return report(outcome.error, json, new URL(url).origin, deps);
+  if (!outcome.ok) return report(outcome.error, json, new URL(url).origin, command, deps);
   if (json) {
     deps.stdout(withNewline(outcome.body));
     return EXIT.ok;
