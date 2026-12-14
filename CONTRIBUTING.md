@@ -34,7 +34,9 @@ request.
 
 The pre-commit hook runs the fast part of it, and the pre-push hook runs the tests. To run them on
 another machine, set `SLOTMIRROR_HOOK_RUNNER` to an executable. It gets the worktree path, then the
-package scripts to run, and must exit non-zero if one of them fails.
+package scripts to run, and must exit non-zero if one of them fails. The runner must check the
+working tree as it is, uncommitted changes included, as the local hooks do. Through a runner, the pre-push hook passes no worker count, so
+`SLOTMIRROR_TEST_WORKERS` has no effect there.
 
 Agents and humans follow the same project rules; they are in [AGENTS.md](AGENTS.md).
 
