@@ -2,6 +2,7 @@ import process from "node:process";
 import { describe, expect, it } from "vitest";
 import {
   BLOB_LIMIT,
+  loginStore,
   StoreDamaged,
   StoreFailed,
   StoreUnavailable,
@@ -11,6 +12,7 @@ import {
 } from "../src/login/index.ts";
 import { systemKeychain } from "../src/node/index.ts";
 import { runProcess } from "../src/node/process-runner.ts";
+import { memoryStore } from "./fake-oauth.ts";
 
 const SECRET = '{"accessToken":"sm_oat_secret-value","refreshToken":"sm_ort_secret"}';
 const ORIGIN = "https://sync.example.com";
@@ -91,12 +93,38 @@ describe("the Windows Credential Manager", () => {
     await expect(store.get(ORIGIN)).rejects.toThrow(StoreFailed);
   });
 
-  it("reports a value that is not base64 as a damaged store", async () => {
+  it("reports a foreign entry that is not UTF-8 as a damaged store", async () => {
+    // The Credential Manager UI stores a password as UTF-16LE. The script returns its bytes as
+    // valid base64, and the bytes are not UTF-8.
+    const foreign = Buffer.from("pässword", "utf16le").toString("base64");
+    const invalid = Buffer.from([0xff, 0xfe, 0x41]).toString("base64");
     const store = windowsCredentialManager(
-      fakeRunner([exited(0, "%%% not base64")]).run,
+      fakeRunner([exited(0, foreign), exited(0, invalid)]).run,
       POWERSHELL,
     );
     await expect(store.get(ORIGIN)).rejects.toThrow(StoreDamaged);
+    await expect(store.get(ORIGIN)).rejects.toThrow(StoreDamaged);
+  });
+
+  it("clears a damaged entry on delete", async () => {
+    const store = windowsCredentialManager(fakeRunner([exited(0)]).run, POWERSHELL);
+    expect(await store.delete(ORIGIN)).toBe(true);
+  });
+
+  it("checks the language mode before it compiles the P/Invoke code", async () => {
+    const { run, calls } = fakeRunner([exited(0), exited(0), exited(0)]);
+    const store = windowsCredentialManager(run, POWERSHELL);
+    await store.get(ORIGIN);
+    await store.set(ORIGIN, SECRET);
+    await store.delete(ORIGIN);
+    for (const call of calls) {
+      const script = scriptOf(call.args);
+      const mode = script.indexOf("$ExecutionContext.SessionState.LanguageMode -ne 'FullLanguage'");
+      expect(mode).toBeGreaterThan(-1);
+      expect(mode).toBeLessThan(script.indexOf("Add-Type"));
+      expect(script).toContain("catch { exit 45 }");
+      expect(script).toContain("if ($code -eq 1312) { exit 46 }");
+    }
   });
 
   it("fails a write that the script refused", async () => {
@@ -129,6 +157,64 @@ describe("the Windows Credential Manager", () => {
     expect(scriptOf(calls[0]?.args ?? [])).toContain("CredDelete(");
   });
 
+  it.each([
+    [45, "constrained language mode"],
+    [46, "no credential set for this Windows session"],
+  ])("is unavailable for exit %i, and names the way out", async (code, cause) => {
+    for (const operation of ["get", "set", "delete"] as const) {
+      const { run } = fakeRunner([exited(code)]);
+      const store = windowsCredentialManager(run, POWERSHELL);
+      const attempt = () =>
+        operation === "get"
+          ? store.get(ORIGIN)
+          : operation === "set"
+            ? store.set(ORIGIN, SECRET)
+            : store.delete(ORIGIN);
+      const error = await attempt().catch((caught: unknown) => caught);
+      expect(error).toBeInstanceOf(StoreUnavailable);
+      expect((error as Error).message).toContain(cause);
+      expect((error as Error).message).toContain("--insecure-storage");
+      expect((error as Error).message).toContain("SLOTMIRROR_TOKEN");
+    }
+  });
+
+  it.each([45, 46])(
+    "lets `login --insecure-storage` and a later read work on exit %i, and fails a secure login",
+    async (code) => {
+      const run: ProcessRunner = () => Promise.resolve(exited(code));
+      const file = memoryStore("the test file");
+      const store = loginStore(windowsCredentialManager(run, POWERSHELL), file.store);
+      const login = {
+        url: ORIGIN,
+        clientId: "client",
+        accessToken: "sm_oat_file",
+        refreshToken: "sm_ort_file",
+        expiresAt: "2030-01-01T00:00:00.000Z",
+      };
+      await store.write(login, { insecure: true, makeDefault: true });
+      expect(await store.read(ORIGIN)).toEqual({ login, insecure: true });
+      await expect(store.write(login, { insecure: false, makeDefault: true })).rejects.toThrow(
+        StoreUnavailable,
+      );
+    },
+  );
+
+  it("still fails `login --insecure-storage` for a real store failure", async () => {
+    const run: ProcessRunner = () =>
+      Promise.resolve(exited(1, "", "CredWriteW failed: Access is denied."));
+    const store = loginStore(windowsCredentialManager(run, POWERSHELL), memoryStore("file").store);
+    const login = {
+      url: ORIGIN,
+      clientId: "client",
+      accessToken: "sm_oat_file",
+      refreshToken: "sm_ort_file",
+      expiresAt: "2030-01-01T00:00:00.000Z",
+    };
+    await expect(store.write(login, { insecure: true, makeDefault: true })).rejects.toThrow(
+      StoreFailed,
+    );
+  });
+
   it("is unavailable without powershell.exe, and fails on a timeout", async () => {
     const missing = windowsCredentialManager(fakeRunner([{ kind: "missing" }]).run, POWERSHELL);
     await expect(missing.get(ORIGIN)).rejects.toThrow(StoreUnavailable);
@@ -144,10 +230,22 @@ describe("the Windows Credential Manager", () => {
     expect(calls).toEqual([]);
   });
 
-  it("is the keychain of win32, started from the system folder", () => {
-    expect(systemKeychain("win32", { SystemRoot: "D:\\Win" })?.name).toBe(
-      "the Windows Credential Manager",
-    );
+  it.each([
+    ["a set", { SystemRoot: "D:\\Win" }, "D:\\Win"],
+    ["a trailing-slash", { SystemRoot: "D:\\Win\\" }, "D:\\Win"],
+    ["an empty", { SystemRoot: "" }, "C:\\Windows"],
+    ["an unset", {}, "C:\\Windows"],
+    ["a relative", { SystemRoot: "evil\\dir" }, "C:\\Windows"],
+    ["a drive-relative", { SystemRoot: "D:Win" }, "C:\\Windows"],
+  ])("starts powershell.exe from the system folder for %s SystemRoot", async (_, env, root) => {
+    const { run, calls } = fakeRunner([exited(44)]);
+    const store = systemKeychain("win32", env, run);
+    expect(store?.name).toBe("the Windows Credential Manager");
+    await store?.get(ORIGIN);
+    expect(calls[0]?.command).toBe(`${root}\\System32\\WindowsPowerShell\\v1.0\\powershell.exe`);
+  });
+
+  it("has no keychain for an unknown platform", () => {
     expect(systemKeychain("aix")).toBeUndefined();
   });
 });

@@ -43,10 +43,13 @@ export const encode = (value: string): string => {
   return btoa(binary);
 };
 
-export function decode(store: string, key: string, text: string): string {
+/** `strict` refuses bytes that are not UTF-8, such as an entry that another program wrote. */
+export function decode(store: string, key: string, text: string, strict = false): string {
   try {
     const binary = atob(text.trim());
-    return new TextDecoder().decode(Uint8Array.from(binary, (char) => char.charCodeAt(0)));
+    return new TextDecoder("utf-8", { fatal: strict, ignoreBOM: false }).decode(
+      Uint8Array.from(binary, (char) => char.charCodeAt(0)),
+    );
   } catch {
     const address = key === "default" ? "URL" : key;
     throw new StoreDamaged(

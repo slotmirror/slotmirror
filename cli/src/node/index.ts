@@ -1,8 +1,10 @@
 import { homedir } from "node:os";
+import { win32 } from "node:path";
 import type { Credentials } from "../credentials.ts";
 import {
   loginStore,
   macosKeychain,
+  type ProcessRunner,
   secretTool,
   storedLoginCredentials,
   windowsCredentialManager,
@@ -25,17 +27,20 @@ import { runProcess } from "./process-runner.ts";
 export function systemKeychain(
   platform: string,
   env: Readonly<Record<string, string | undefined>> = {},
+  run: ProcessRunner = runProcess,
 ): SecretStore | undefined {
-  if (platform === "darwin") return macosKeychain(runProcess);
+  if (platform === "darwin") return macosKeychain(run);
   if (platform === "win32") {
-    const root = env["SystemRoot"] ?? "C:\\Windows";
+    // A relative `SystemRoot` could start a program of the current folder.
+    const configured = env["SystemRoot"] ?? "";
+    const root = win32.isAbsolute(configured) ? configured : "C:\\Windows";
     return windowsCredentialManager(
-      runProcess,
-      `${root}\\System32\\WindowsPowerShell\\v1.0\\powershell.exe`,
+      run,
+      win32.join(root, "System32", "WindowsPowerShell", "v1.0", "powershell.exe"),
     );
   }
   if (platform === "linux" || platform === "freebsd" || platform === "openbsd") {
-    return secretTool(runProcess);
+    return secretTool(run);
   }
   return undefined;
 }

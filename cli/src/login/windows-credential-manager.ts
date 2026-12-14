@@ -10,13 +10,25 @@ import { StoreFailed, StoreUnavailable, type ProcessRunner, type SecretStore } f
  * The script text holds no secret; it goes in `-EncodedCommand`. The target name and the value go
  * over standard input, one per line, with the value base64-encoded, so that no argument or
  * environment variable holds the sign-in. The entry is a generic credential (CRED_TYPE_GENERIC)
- * with local-machine persistence (CRED_PERSIST_LOCAL_MACHINE), as in go-keyring and keyring-rs.
+ * with local-machine persistence (CRED_PERSIST_LOCAL_MACHINE), as in go-keyring and its wincred code.
  */
 
 /** CRED_MAX_CREDENTIAL_BLOB_SIZE is 5*512 bytes (CREDENTIALW, Microsoft Learn). */
 export const BLOB_LIMIT = 2560;
 /** The exit code of the script for ERROR_NOT_FOUND (1168), the same as `security` uses. */
 const NOT_FOUND = 44;
+/**
+ * The script cannot call the store: PowerShell is not in FullLanguage mode (AppLocker or WDAC
+ * put it in ConstrainedLanguage, where `Add-Type` cannot compile C# or call Win32), or `Add-Type`
+ * failed. Learn: about_Language_Modes.
+ */
+const NO_PINVOKE = 45;
+/**
+ * ERROR_NO_SUCH_LOGON_SESSION (1312): the logon session has no credential set. CredRead and
+ * CredWrite return it for a network logon, such as an SSH session with a key. Learn: CredReadW.
+ */
+const NO_CREDENTIAL_SET = 46;
+const NO_CREDENTIAL_SET_CODE = 1312;
 
 const PINVOKE = `
 using System;
@@ -80,9 +92,12 @@ public static class SlotmirrorCredential {
 function script(body: string): string {
   return `$ErrorActionPreference = 'Stop'
 $ProgressPreference = 'SilentlyContinue'
+if ($ExecutionContext.SessionState.LanguageMode -ne 'FullLanguage') { exit ${NO_PINVOKE} }
+try {
 try {
 Add-Type -TypeDefinition @'${PINVOKE}
 '@
+} catch { exit ${NO_PINVOKE} }
 $target = [Console]::In.ReadLine()
 ${body}
 } catch {
@@ -99,13 +114,16 @@ const SCRIPTS = {
   get: script(`$text = $null
 $code = [SlotmirrorCredential]::Read($target, [ref]$text)
 if ($code -eq 1168) { exit ${NOT_FOUND} }
+if ($code -eq ${NO_CREDENTIAL_SET_CODE}) { exit ${NO_CREDENTIAL_SET} }
 if ($code -ne 0) { ${fail("CredReadW")} }
 [Console]::Out.Write($text)`),
   set: script(`$blob = [Convert]::FromBase64String([Console]::In.ReadLine())
 $code = [SlotmirrorCredential]::Write($target, $blob)
+if ($code -eq ${NO_CREDENTIAL_SET_CODE}) { exit ${NO_CREDENTIAL_SET} }
 if ($code -ne 0) { ${fail("CredWriteW")} }`),
   delete: script(`$code = [SlotmirrorCredential]::Delete($target)
 if ($code -eq 1168) { exit ${NOT_FOUND} }
+if ($code -eq ${NO_CREDENTIAL_SET_CODE}) { exit ${NO_CREDENTIAL_SET} }
 if ($code -ne 0) { ${fail("CredDeleteW")} }`),
 } as const;
 
@@ -143,6 +161,18 @@ export function windowsCredentialManager(
       { timeoutMs: KEYCHAIN_TIMEOUT_MS, input },
     );
     if (result.kind === "missing") throw new StoreUnavailable(`${powershell} is missing.`);
+    if (result.kind === "exited" && result.code === NO_PINVOKE) {
+      throw new StoreUnavailable(
+        `${name} cannot be used here: PowerShell runs in constrained language mode (AppLocker or WDAC), ` +
+          "which blocks the call. Use --insecure-storage or set SLOTMIRROR_TOKEN.",
+      );
+    }
+    if (result.kind === "exited" && result.code === NO_CREDENTIAL_SET) {
+      throw new StoreUnavailable(
+        `${name} has no credential set for this Windows session (a network logon, such as an SSH ` +
+          "session with a key). Use --insecure-storage or set SLOTMIRROR_TOKEN.",
+      );
+    }
     return result;
   };
   return {
@@ -150,7 +180,8 @@ export function windowsCredentialManager(
     async get(key) {
       checkKey(key);
       const result = await call("get", key);
-      if (result.kind === "exited" && result.code === 0) return decode(name, key, result.stdout);
+      if (result.kind === "exited" && result.code === 0)
+        return decode(name, key, result.stdout, true);
       if (result.kind === "exited" && result.code === NOT_FOUND) return undefined;
       throw failure(name, "read the sign-in", result);
     },

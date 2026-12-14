@@ -268,9 +268,11 @@ jobs:
   # run is not a p50, and the time of the other workflows is not counted. A "re-run failed jobs"
   # attempt does not time the whole workflow, so an attempt above 1 is not measured. An API error
   # becomes a warning and does not fail the job. A checkout error, a lost runner or a
-  # `timeout-minutes` hit can still turn the job red.
+  # `timeout-minutes` hit can still turn the job red. The job reads no duration of its needs: it
+  # waits for them, so that the wall time includes the slowest. `!cancelled()` runs it also when a
+  # need was skipped (`browser`, `cli-windows`) or failed.
   duration-budget:
-    needs: [check, browser-changes, browser]
+    needs: [check, browser-changes, browser, cli-changes, cli-windows]
     if: ${{ !cancelled() && github.event_name == 'pull_request' }}
     runs-on: ubuntu-latest
     timeout-minutes: 2
@@ -355,7 +357,7 @@ jobs:
           fetch-depth: 2
       - id: changes
         run: |
-          paths='^(cli/|src/api/|package\.json$|pnpm-lock\.yaml$|vitest\.config\.ts$|tsconfig[^/]*\.json$|\.github/workflows/ci\.yml$)'
+          paths='^(cli/|src/api/|package\.json$|pnpm-lock\.yaml$|pnpm-workspace\.yaml$|vitest\.config\.ts$|test/bindings\.ts$|test/asset-manifest-setup\.ts$|scripts/asset-manifest[^/]*\.m?js$|migrations/|tsconfig[^/]*\.json$|\.github/workflows/ci\.yml$)'
           git diff --name-only -z --no-renames HEAD^1 HEAD > "$RUNNER_TEMP/changed"
           rc=0
           grep -zqE "$paths" "$RUNNER_TEMP/changed" || rc=$?
@@ -383,10 +385,10 @@ jobs:
           cache: pnpm
       # Only the root package: the CLI tests read cli/src and cli/test and resolve their tools from it.
       - run: pnpm install --frozen-lockfile --filter slotmirror
-      # The real store first, so that a failure of it is not buried in the other tests.
-      - name: Round trip through the real Credential Manager
-        run: pnpm exec vitest run --project node cli/test/windows-credential-manager.node.test.ts
-      - name: CLI node tests
+      # One run: it includes the real round trip of cli/test/windows-credential-manager.node.test.ts,
+      # which runs on win32 only. (`--exclude` does not reach a project's own include list in
+      # Vitest 5, so a second run of that file cannot be left out of this one.)
+      - name: CLI node tests, with the round trip through the real Credential Manager
         run: pnpm exec vitest run --project node cli/test
 
   browser:

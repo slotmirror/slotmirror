@@ -96,11 +96,24 @@ within 20 seconds, such as a locked keyring without a desktop session, fails the
 
 On Windows, the CLI starts Windows PowerShell 5.1 (`powershell.exe` in the Windows folder, part of every
 Windows; PowerShell 7 is not needed). It calls the Credential Manager functions of Windows (`CredWriteW`,
-`CredReadW`, `CredDeleteW`) from a short script, which PowerShell compiles at each call, so a keychain
-call takes a moment longer than on the other systems. The Credential Manager holds at most 2560 bytes per
-entry. A sign-in over that limit is refused with exit 15, and never cut. A policy that blocks `Add-Type`
-(PowerShell constrained language mode) makes the keychain fail; use `--insecure-storage` or
-`SLOTMIRROR_TOKEN` there.
+`CredReadW`, `CredDeleteW`) from a short script, which PowerShell compiles at each call. Each call takes
+about 0.5 to 1 second on a GitHub Actions Windows runner (6 calls took 3.2 s and 6.0 s in two runs); a
+command makes one or two calls, so a keychain command is that much slower than on the other systems. The
+Credential Manager holds at most 2560 bytes per entry. A sign-in over that limit is refused with exit 15,
+and never cut.
+
+Two Windows setups cannot use the Credential Manager, and the CLI says so instead of failing with a
+code:
+
+- PowerShell runs in constrained language mode, which AppLocker or Windows Defender Application Control
+  (WDAC) turn on. In that mode `Add-Type` cannot compile the call to Windows. The script checks
+  `$ExecutionContext.SessionState.LanguageMode` first.
+- The session is a network logon, such as an SSH session that signed in with a key. Windows gives such a
+  session no credential set, and the call fails with error 1312 (`ERROR_NO_SUCH_LOGON_SESSION`).
+
+A login without `--insecure-storage` fails there with exit 15 and names the cause. Use
+`--insecure-storage` or `SLOTMIRROR_TOKEN`. With `--insecure-storage`, the login and every later command
+use the credentials file; they skip the Credential Manager, so they do not fail on it.
 
 `--insecure-storage` puts the sign-in in `$XDG_CONFIG_HOME/slotmirror/credentials.json` (by default
 `~/.config/slotmirror/credentials.json`; on Windows `%APPDATA%\slotmirror\credentials.json`). The
