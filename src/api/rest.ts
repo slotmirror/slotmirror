@@ -16,10 +16,7 @@ import { authenticate } from "./authenticate";
 import { callErrorText, ERROR_STATUS, type CallError, type ErrorCode } from "./errors";
 import { invokeOperation } from "./invoke";
 import { apiMessages } from "./language";
-import allWritesOpenApiDocument from "./openapi-all-writes.json";
-import eventsWriteOpenApiDocument from "./openapi-events-write.json";
-import openApiDocument from "./openapi.json";
-import syncWriteOpenApiDocument from "./openapi-sync-write.json";
+import { openApiDocumentFor } from "./openapi-document";
 import { OPERATIONS, type InputSchema, type Operation } from "./operations";
 
 /**
@@ -149,20 +146,15 @@ restApi.use("*", async (c, next) => {
 });
 
 // The same document for every deployment and user, so it needs no credential. It lists the writes
-// only where the deployment offers them.
-restApi.get(OPENAPI_PATH, (c) => {
-  const sync = mcpSyncWriteEnabled(c.env);
-  const events = mcpEventsWriteEnabled(c.env);
-  return c.json(
-    sync && events
-      ? allWritesOpenApiDocument
-      : events
-        ? eventsWriteOpenApiDocument
-        : sync
-          ? syncWriteOpenApiDocument
-          : openApiDocument,
-  );
-});
+// only where the deployment offers them, derived once per isolate and set of flags.
+restApi.get(OPENAPI_PATH, (c) =>
+  c.json(
+    openApiDocumentFor({
+      sync: mcpSyncWriteEnabled(c.env),
+      events: mcpEventsWriteEnabled(c.env),
+    }),
+  ),
+);
 
 /** The Hono pattern of a catalog path: `{name}` becomes `:name`. */
 function routeOf(path: Operation["path"]): string {

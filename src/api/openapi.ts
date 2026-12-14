@@ -3,19 +3,21 @@ import { ERROR_STATUS, type ConflictReason, type ErrorCode } from "./errors";
 import type { Operation } from "./operations";
 
 /**
- * The OpenAPI 3.1 document of the REST API, built from the operation catalog. It runs at build
- * time only: `pnpm openapi:generate` writes `src/api/openapi.json`, which the Worker serves as it
- * is, and a test fails if the file and this function differ. The document is English, as the API
- * reference on the website is.
+ * The OpenAPI 3.1 document of the REST API, built from the operation catalog. `buildOpenApiDocument`
+ * runs at build time only: `pnpm openapi:generate` writes two files from it, and a test fails if a
+ * file and this function differ. The document is English, as the API reference on the website is.
  *
- * There is one document per set of writes that a deployment offers. `openapi.json` lists the reads
- * only, as the Worker serves it while no write flag is on. `openapi-sync-write.json` adds the sync
- * control (MCP_SYNC_WRITE_ENABLED=1), `openapi-events-write.json` the event writes
- * (MCP_EVENTS_WRITE_ENABLED=1), and `openapi-all-writes.json` both, each with the texts that its
- * writes need.
+ * There is one document per set of writes that a deployment offers: the reads only, the sync
+ * control (MCP_SYNC_WRITE_ENABLED=1), the event writes (MCP_EVENTS_WRITE_ENABLED=1), or both, each
+ * with the texts that its writes need. `openapi.json` is the document of reads, for the CLI and for
+ * links. The Worker ships only `openapi-all-writes.json` and derives the other three from it, in
+ * `openapi-document.ts`, through the helpers that this file exports. A new write flag adds no file.
  */
 
 const OPENAPI_VERSION = "3.1.1";
+
+/** The path of the document itself, which every document lists last. */
+export const OPENAPI_PATH = "/openapi.json";
 
 /** What each code means for a client, as the docs page explains it. */
 const ERROR_DESCRIPTIONS: Readonly<Record<ErrorCode, string>> = {
@@ -222,14 +224,29 @@ const EVENT_WRITES =
 const SAME_AS_MCP =
   "Each resource answers as the MCP tool named by its `operationId`, with the same fields and limits.";
 
-function descriptionOf({ sync, events }: WriteSet): string {
+export function descriptionOf({ sync, events }: WriteSet): string {
   if (!sync && !events) return READ_DESCRIPTION;
   return [DATA, sync && SYNC_WRITES, events && EVENT_WRITES, SAME_AS_MCP].filter(Boolean).join(" ");
 }
 
 /** Whether a document with `set` lists the write `operation`. */
-function listed(operation: Operation, { sync, events }: WriteSet): boolean {
+export function listed(operation: Operation, { sync, events }: WriteSet): boolean {
   return operation.permission === "events:write" ? Boolean(events) : Boolean(sync);
+}
+
+/** The components of a document: the same security scheme, and the problem and answers of `set`. */
+export function componentsOf(set: WriteSet) {
+  return {
+    securitySchemes: {
+      bearer: {
+        type: "http",
+        scheme: "bearer",
+        description: "A personal API token (`sm_pat_...`) or an OAuth access token (`sm_oat_...`).",
+      },
+    },
+    schemas: { Problem: problemSchema(set) },
+    responses: Object.fromEntries(codesOf(set).map((code) => [code, errorResponse(code, set)])),
+  };
 }
 
 /**
@@ -281,7 +298,7 @@ export function buildOpenApiDocument(operations: readonly Operation[], set: Writ
       },
     };
   }
-  paths["/openapi.json"] = {
+  paths[OPENAPI_PATH] = {
     get: {
       operationId: "get_openapi_document",
       summary: "This document",
@@ -306,17 +323,6 @@ export function buildOpenApiDocument(operations: readonly Operation[], set: Writ
     servers: [{ url: "/api/v1" }],
     security: [{ bearer: [] }],
     paths,
-    components: {
-      securitySchemes: {
-        bearer: {
-          type: "http",
-          scheme: "bearer",
-          description:
-            "A personal API token (`sm_pat_...`) or an OAuth access token (`sm_oat_...`).",
-        },
-      },
-      schemas: { Problem: problemSchema(set) },
-      responses: Object.fromEntries(codesOf(set).map((code) => [code, errorResponse(code, set)])),
-    },
+    components: componentsOf(set),
   };
 }
