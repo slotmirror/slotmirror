@@ -12,7 +12,9 @@ export interface ProviderCall {
  * Replace `fetch` with `answer` and record every request. `providerFetch` passes a URL and an init
  * object; the body is the JSON text of a write, or absent.
  */
-export function providerCalls(answer: (call: ProviderCall) => Response): ProviderCall[] {
+export function providerCalls(
+  answer: (call: ProviderCall) => Response | Promise<Response>,
+): ProviderCall[] {
   const calls: ProviderCall[] = [];
   vi.spyOn(globalThis, "fetch").mockImplementation(async (input, init) => {
     const text = typeof init?.body === "string" ? init.body : undefined;

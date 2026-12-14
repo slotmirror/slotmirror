@@ -1691,10 +1691,12 @@ export class AccountSync extends DurableObject<Env> {
       case "create": {
         if (!client.createEvent || !request.requestKey) throw new Error("create is not available");
         const zone = await zoneFor(write.fields.allDay);
+        // The provider key holds the arguments too. After the record of a requestId expires, a
+        // reuse with other arguments must not meet the first event at Google.
         const created = await client.createEvent(
           request.remoteCalendarId,
           write.fields,
-          request.requestKey,
+          `${request.requestKey}\u0000${request.input}`,
           zone,
         );
         return { providerEventId: created.id };

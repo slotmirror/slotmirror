@@ -14,6 +14,7 @@ import type { AccountSync } from "../src/account-sync";
 import { createApiToken } from "../src/api-tokens";
 import { EVENT_WRITES_PER_DAY } from "../src/config";
 import { encodeEventId } from "../src/event-id";
+import { EVENT_WRITES_KEY, WRITE_RECORD_KEPT_MS } from "../src/event-write-ledger";
 import { en } from "../src/i18n/en";
 import {
   CREATE_EVENT_INPUT_SCHEMA,
@@ -58,16 +59,20 @@ const timeIn = (days: number, hour: number) =>
 
 /**
  * A mailbox behind the `fetch` spy, in the form of Graph: events by ID with the calendar that holds
- * them, the mailbox zone, and every request.
+ * them, the mailbox zone, and every request. A create with a known `transactionId` meets the first
+ * event, as a create with a known event ID does at Google. `hold()` keeps the next create waiting
+ * until the test releases it.
  */
 function graphMailbox() {
   const events = new Map<string, Raw & { calendar: string }>();
+  const byTransaction = new Map<string, string>();
+  let held: Promise<void> | undefined;
   let next = 0;
   const graphTime = (value: { dateTime: string; timeZone: string }) => ({
     dateTime: `${value.dateTime.slice(0, 19)}.0000000`,
     timeZone: "UTC",
   });
-  const calls = providerCalls((call) => {
+  const calls = providerCalls(async (call) => {
     const url = new URL(call.url);
     const path = decodeURIComponent(url.pathname.replace(/^\/v1\.0/, ""));
     if (path === "/me/calendar/getSchedule") {
@@ -78,11 +83,18 @@ function graphMailbox() {
     if (path === "/me") return Response.json({ mail: "owner@work.example" });
     const created = /^\/me\/calendars\/([^/]+)\/events$/.exec(path);
     if (created && call.method === "POST") {
-      const id = `evt-${next++}`;
+      const wait = held;
+      held = undefined;
+      await wait;
       const body = call.body as Raw & {
+        transactionId: string;
         start: { dateTime: string; timeZone: string };
         end: { dateTime: string; timeZone: string };
       };
+      const first = byTransaction.get(body.transactionId);
+      if (first) return Response.json({ id: first }, { status: 201 });
+      const id = `evt-${next++}`;
+      byTransaction.set(body.transactionId, id);
       events.set(id, {
         id,
         calendar: created[1] ?? "",
@@ -140,7 +152,14 @@ function graphMailbox() {
     });
   };
   const writes = () => calls.filter((call) => call.method !== "GET" && !isLookup(call));
-  return { events, calls, seed, writes };
+  const hold = () => {
+    let release = () => {};
+    held = new Promise((resolve) => {
+      release = resolve;
+    });
+    return release;
+  };
+  return { events, calls, seed, writes, hold };
 }
 
 /** The mailbox zone lookup, which is no write. */
@@ -572,6 +591,60 @@ describe("the guards of an event write", () => {
     expect(await reused.json()).toMatchObject({ code: "conflict", reason: "request_reused" });
     expect(mailbox.writes()).toHaveLength(1);
     expect((await usage(user.id))?.writes).toBe(1);
+  });
+
+  it("refuses a second call with the same requestId while the first runs", async () => {
+    const { writer } = await setUp();
+    const mailbox = graphMailbox();
+    const release = mailbox.hold();
+    const first = rest(writer, "POST", "/events", created());
+    await vi.waitFor(() => expect(mailbox.writes()).toHaveLength(1));
+
+    let answered: Response | undefined;
+    const second = rest(writer, "POST", "/events", created()).then((response) => {
+      answered = response;
+    });
+    try {
+      // The second call answers while the first still waits at the provider.
+      await vi.waitFor(() => expect(answered?.status).toBe(409), { timeout: 5_000 });
+    } finally {
+      release();
+    }
+    expect(await answered?.json()).toMatchObject({ code: "conflict", reason: "request_running" });
+    expect((await first).status).toBe(200);
+    await second;
+    expect(mailbox.writes()).toHaveLength(1);
+    expect(mailbox.events.size).toBe(1);
+  });
+
+  it("writes a new event for a requestId reused with other arguments after its record expired", async () => {
+    const { writer, stub } = await setUp();
+    const mailbox = graphMailbox();
+    const expire = () =>
+      runInDurableObject(stub, async (_instance, state) => {
+        const records = await state.storage.get<Record<string, { at: number }>>(EVENT_WRITES_KEY);
+        for (const record of Object.values(records ?? {})) record.at -= WRITE_RECORD_KEPT_MS;
+        await state.storage.put(EVENT_WRITES_KEY, records ?? {});
+      });
+    const eventIdOf = async (response: Response) =>
+      ((await response.json()) as { eventId: string; replayed: boolean }).eventId;
+    const first = await eventIdOf(await rest(writer, "POST", "/events", created()));
+
+    // Control: the same arguments still meet the first event at the provider.
+    await expire();
+    const retried = await rest(writer, "POST", "/events", created());
+    expect(await eventIdOf(retried)).toBe(first);
+    expect(mailbox.events.size).toBe(1);
+
+    await expire();
+    const reused = await rest(writer, "POST", "/events", created({ title: "Another meeting" }));
+    expect(reused.status).toBe(200);
+    expect(await eventIdOf(reused)).not.toBe(first);
+    expect(mailbox.events.size).toBe(2);
+    expect([...mailbox.events.values()].map((event) => event.subject)).toEqual([
+      TITLE,
+      "Another meeting",
+    ]);
   });
 
   it("stops at the daily cap of event writes", async () => {
