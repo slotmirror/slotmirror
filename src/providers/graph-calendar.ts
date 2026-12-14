@@ -38,6 +38,8 @@ import {
   type EventChanges,
   type EventFields,
   type EventSpan,
+  type OwnBlockCheck,
+  refuseOwnBlock,
   type WrittenEvent,
 } from "./event-write";
 import type {
@@ -440,15 +442,21 @@ export class GraphCalendar implements CalendarClient {
   }
 
   /**
-   * Create a single event in the calendar. Graph keeps `transactionId` and refuses to create a second
-   * event with it, so a create that timed out can be sent again. Without attendees, Graph sends no
-   * invitation.
+   * Create a single event in the calendar. Without attendees, Graph sends no invitation.
+   *
+   * `transactionId` exists "for the server to avoid redundant POST operations in case of client
+   * retries to create the same event" (https://learn.microsoft.com/en-us/graph/api/resources/event).
+   * Neither that page nor the create page
+   * (https://learn.microsoft.com/en-us/graph/api/calendar-post-events) says what a repeated ID
+   * returns: the first event or an error. Graph also offers no filter on `transactionId`. So this
+   * method cannot return the first event of a repeated create; an answer other than 2xx is an
+   * error, and the caller's own record of the request is the only replay.
    */
   async createEvent(
     calendarId: string,
     fields: EventFields,
     idempotencyKey: string,
-    allDayZone = "UTC",
+    allDayZone: string,
   ): Promise<WrittenEvent> {
     const response = await graphFetch(
       `${GRAPH}/me/calendars/${encodeURIComponent(calendarId)}/events`,
@@ -471,9 +479,10 @@ export class GraphCalendar implements CalendarClient {
     _calendarId: string,
     eventId: string,
     changes: EventChanges,
-    allDayZone = "UTC",
+    isOwnBlock: OwnBlockCheck,
+    allDayZone: string,
   ): Promise<WrittenEvent> {
-    await this.readWriteTarget(eventId);
+    await this.readWriteTarget(eventId, isOwnBlock);
     const response = await graphFetch(
       `${GRAPH}/me/events/${encodeURIComponent(eventId)}`,
       {
@@ -494,8 +503,12 @@ export class GraphCalendar implements CalendarClient {
    * Delete a single event or one occurrence, after the guard of `readWriteTarget`. An event that is
    * gone between the guard and the delete counts as deleted.
    */
-  async deleteEvent(_calendarId: string, eventId: string): Promise<void> {
-    await this.readWriteTarget(eventId);
+  async deleteEvent(
+    _calendarId: string,
+    eventId: string,
+    isOwnBlock: OwnBlockCheck,
+  ): Promise<void> {
+    await this.readWriteTarget(eventId, isOwnBlock);
     const response = await graphFetch(
       `${GRAPH}/me/events/${encodeURIComponent(eventId)}`,
       { method: "DELETE", headers: this.headers() },
@@ -511,10 +524,16 @@ export class GraphCalendar implements CalendarClient {
    * attendees and a cancelled one. Graph event IDs are unique in the mailbox, so the calendar is not
    * part of the path; the caller's event reference binds the ID to its calendar.
    *
-   * The `$select` is the full list of the sync plus `attendees`: with a short list Graph omits the
-   * expanded marker property, and a block would pass as a user event (see `GRAPH_EVENT_SELECT`).
+   * A block has two signals. `isOwnBlock` asks the rule mappings first, without a provider call.
+   * Then the marker: `GET /me/events/{id}?$expand=singleValueExtendedProperties($filter=id eq ...)`
+   * is the documented way to read it
+   * (https://learn.microsoft.com/en-us/graph/api/singlevaluelegacyextendedproperty-get). The docs
+   * do not say that a top-level `$select` keeps the expansion; the sync measured it on
+   * `calendarView` only, with a short list dropping it. So the `$select` is the full list of the
+   * sync plus `attendees` (see `GRAPH_EVENT_SELECT`), and the mappings do not depend on it.
    */
-  private async readWriteTarget(eventId: string): Promise<void> {
+  private async readWriteTarget(eventId: string, isOwnBlock: OwnBlockCheck): Promise<void> {
+    await refuseOwnBlock(isOwnBlock, eventId);
     const params = new URLSearchParams({
       $select: `${GRAPH_EVENT_SELECT},attendees`,
       $expand: MARKER_EXPAND,
@@ -682,7 +701,7 @@ function graphTimes(times: EventSpan, allDayZone: string) {
  * Graph event body for a user's event. No attendees, so that no invitation goes out, and no
  * recurrence, so that it is a single event. Reminders stay at the mailbox default.
  */
-export function toGraphEvent(fields: EventFields, allDayZone = "UTC") {
+export function toGraphEvent(fields: EventFields, allDayZone: string) {
   return {
     subject: fields.subject,
     ...graphTimes(fields, allDayZone),
@@ -694,7 +713,7 @@ export function toGraphEvent(fields: EventFields, allDayZone = "UTC") {
 }
 
 /** Graph PATCH body for the changes of an update: only the fields that change. */
-export function graphEventChanges(changes: EventChanges, allDayZone = "UTC") {
+export function graphEventChanges(changes: EventChanges, allDayZone: string) {
   return {
     ...(changes.subject === undefined ? {} : { subject: changes.subject }),
     ...(changes.times === undefined ? {} : graphTimes(changes.times, allDayZone)),

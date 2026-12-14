@@ -25,6 +25,8 @@ import {
   type EventChanges,
   type EventFields,
   type EventSpan,
+  type OwnBlockCheck,
+  refuseOwnBlock,
   type WrittenEvent,
 } from "./event-write";
 import { cleanupWindow } from "../sync/rules";
@@ -94,13 +96,19 @@ const writeTargetSchema = z.object({
   status: z.optional(z.string()),
   recurrence: z.optional(z.array(z.string())),
   attendees: z.optional(z.array(z.object({ self: z.optional(z.boolean()) }))),
+  /** Google left the attendees out of the answer: the guard cannot see who they are. */
+  attendeesOmitted: z.optional(z.boolean()),
   extendedProperties: z.optional(
     z.object({ private: z.optional(z.record(z.string(), z.string())) }),
   ),
 });
 
 /** `fields` of that read. */
-const WRITE_TARGET_FIELDS = "id,status,recurrence,attendees(self),extendedProperties/private";
+const WRITE_TARGET_FIELDS =
+  "id,status,recurrence,attendees(self),attendeesOmitted,extendedProperties/private";
+
+/** What a create reads of the event that already holds its ID. */
+const existingSchema = z.object({ id: z.string(), status: z.optional(z.string()) });
 
 /** Writes of a user's event notify nobody; V1 writes no attendees anyway. */
 const NO_UPDATES = "sendUpdates=none";
@@ -339,6 +347,10 @@ export class GoogleCalendar implements CalendarClient {
    * timed out and is sent again meets the first event: Google answers 409 and the first event stands.
    * Google does not promise to detect every duplicate ID at creation, so the caller keeps its own
    * record of the request as well.
+   *
+   * On a 409 the client reads the event under this calendar's path. Only an event that this
+   * calendar holds and that is not cancelled counts as the first create. A deleted event keeps its
+   * ID at Google, so a repeat after a delete is refused, not reported as written.
    */
   async createEvent(
     calendarId: string,
@@ -360,7 +372,7 @@ export class GoogleCalendar implements CalendarClient {
     );
     if (response.status === 409) {
       const reason = errorReason(await response.json().catch(() => null));
-      if (reason === undefined || reason === "duplicate") return { id };
+      if (reason === undefined || reason === "duplicate") return this.firstCreate(calendarId, id);
       throw new GoogleApiError(
         409,
         providerErrorMessage("Google", "create", 409, reason),
@@ -377,8 +389,9 @@ export class GoogleCalendar implements CalendarClient {
     calendarId: string,
     eventId: string,
     changes: EventChanges,
+    isOwnBlock: OwnBlockCheck,
   ): Promise<WrittenEvent> {
-    await this.readWriteTarget(calendarId, eventId);
+    await this.readWriteTarget(calendarId, eventId, isOwnBlock);
     const response = await googleFetch(
       `${this.eventUrl(calendarId, eventId)}?${NO_UPDATES}`,
       {
@@ -402,8 +415,8 @@ export class GoogleCalendar implements CalendarClient {
    * Delete a single event or one occurrence, after the guard of `readWriteTarget`. An event that is
    * gone between the guard and the delete counts as deleted.
    */
-  async deleteEvent(calendarId: string, eventId: string): Promise<void> {
-    await this.readWriteTarget(calendarId, eventId);
+  async deleteEvent(calendarId: string, eventId: string, isOwnBlock: OwnBlockCheck): Promise<void> {
+    await this.readWriteTarget(calendarId, eventId, isOwnBlock);
     const response = await googleFetch(
       `${this.eventUrl(calendarId, eventId)}?${NO_UPDATES}`,
       { method: "DELETE", headers: { Authorization: `Bearer ${this.accessToken}` } },
@@ -417,9 +430,15 @@ export class GoogleCalendar implements CalendarClient {
   /**
    * Read the event that a write would change, and refuse a block, a series master, an event with
    * attendees and a cancelled one. An instance of a series has `recurringEventId` and no
-   * `recurrence`; only the series itself has `recurrence`.
+   * `recurrence`; only the series itself has `recurrence`. A block is known from `isOwnBlock` before
+   * the read, and from its marker after it.
    */
-  private async readWriteTarget(calendarId: string, eventId: string): Promise<void> {
+  private async readWriteTarget(
+    calendarId: string,
+    eventId: string,
+    isOwnBlock: OwnBlockCheck,
+  ): Promise<void> {
+    await refuseOwnBlock(isOwnBlock, eventId);
     const params = new URLSearchParams({ fields: WRITE_TARGET_FIELDS });
     let raw: unknown;
     try {
@@ -435,8 +454,27 @@ export class GoogleCalendar implements CalendarClient {
       cancelled: event.status === "cancelled",
       isBlock: hasGoogleMarker(event.extendedProperties?.private),
       isSeriesMaster: (event.recurrence ?? []).length > 0,
-      hasOtherAttendees: (event.attendees ?? []).some((attendee) => attendee.self !== true),
+      hasOtherAttendees:
+        event.attendeesOmitted === true ||
+        (event.attendees ?? []).some((attendee) => attendee.self !== true),
     });
+  }
+
+  /** The event of an earlier create with ID `id` in this calendar; see `createEvent`. */
+  private async firstCreate(calendarId: string, id: string): Promise<WrittenEvent> {
+    const params = new URLSearchParams({ fields: "id,status" });
+    let raw: unknown;
+    try {
+      raw = await this.get(`${this.eventUrl(calendarId, id)}?${params.toString()}`);
+    } catch (error) {
+      if (error instanceof GoogleApiError && (error.status === 404 || error.status === 410)) {
+        throw new EventWriteRefused("not_found");
+      }
+      throw error;
+    }
+    const event = existingSchema.parse(raw);
+    if (event.status === "cancelled") throw new EventWriteRefused("cancelled");
+    return { id: event.id };
   }
 
   private eventUrl(calendarId: string, eventId: string): string {

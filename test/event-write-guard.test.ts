@@ -64,9 +64,9 @@ describe("oneCallAtATime with event writes", () => {
     });
 
     const all = Promise.all([
-      queued.createEvent?.("cal", {} as never, "k"),
-      queued.updateEvent?.("cal", "ev", {}),
-      queued.deleteEvent?.("cal", "ev"),
+      queued.createEvent?.("cal", {} as never, "k", "UTC"),
+      queued.updateEvent?.("cal", "ev", {}, () => false, "UTC"),
+      queued.deleteEvent?.("cal", "ev", () => false),
     ]);
     await new Promise((resolve) => setTimeout(resolve, 10));
     expect(order).toEqual(["create start"]);

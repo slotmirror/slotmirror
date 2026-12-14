@@ -42,6 +42,9 @@ const marked = (id: string) => ({ singleValueExtendedProperties: [{ id, value: "
 
 const writes = (calls: ProviderCall[]) => calls.filter((call) => call.method !== "GET");
 
+/** The rule mappings of an account that wrote no blocks. */
+const NO_BLOCKS = () => false;
+
 afterEach(() => {
   vi.restoreAllMocks();
 });
@@ -50,7 +53,12 @@ describe("Graph createEvent", () => {
   it("posts a single event without attendees or recurrence into the calendar", async () => {
     const calls = providerCalls(() => Response.json({ id: "new1" }, { status: 201 }));
 
-    const written = await new GraphCalendar("token").createEvent("cal/1", FIELDS, "user\u0000r1");
+    const written = await new GraphCalendar("token").createEvent(
+      "cal/1",
+      FIELDS,
+      "user\u0000r1",
+      "UTC",
+    );
 
     expect(written).toEqual({ id: "new1" });
     expect(calls).toHaveLength(1);
@@ -75,9 +83,9 @@ describe("Graph createEvent", () => {
     const calls = providerCalls(() => Response.json({ id: "new1" }, { status: 201 }));
     const graph = new GraphCalendar("token");
 
-    await graph.createEvent("cal", FIELDS, "user\u0000r1");
-    await graph.createEvent("cal", FIELDS, "user\u0000r1");
-    await graph.createEvent("cal", FIELDS, "user\u0000r2");
+    await graph.createEvent("cal", FIELDS, "user\u0000r1", "UTC");
+    await graph.createEvent("cal", FIELDS, "user\u0000r1", "UTC");
+    await graph.createEvent("cal", FIELDS, "user\u0000r2", "UTC");
 
     const ids = calls.map((call) => (call.body as { transactionId: string }).transactionId);
     expect(ids[0]).toBe(ids[1]);
@@ -109,7 +117,7 @@ describe("Graph createEvent", () => {
       );
 
       const error = await new GraphCalendar("token")
-        .createEvent("cal", FIELDS, "k")
+        .createEvent("cal", FIELDS, "k", "UTC")
         .catch((caught: unknown) => caught);
 
       expect(error).toBeInstanceOf(GraphError);
@@ -134,7 +142,7 @@ describe("Graph createEvent", () => {
     );
 
     const error = await new GraphCalendar("token")
-      .createEvent("cal", FIELDS, "k")
+      .createEvent("cal", FIELDS, "k", "UTC")
       .catch((caught: unknown) => caught);
 
     expect(error).toBeInstanceOf(GraphError);
@@ -151,10 +159,16 @@ describe("Graph updateEvent", () => {
       call.method === "GET" ? Response.json(stored()) : Response.json({ id: "ev1" }),
     );
 
-    const written = await new GraphCalendar("token").updateEvent("cal", "ev/1", {
-      subject: "New title",
-      times: { start: "2026-12-16", end: "2026-12-17", allDay: true },
-    });
+    const written = await new GraphCalendar("token").updateEvent(
+      "cal",
+      "ev/1",
+      {
+        subject: "New title",
+        times: { start: "2026-12-16", end: "2026-12-17", allDay: true },
+      },
+      NO_BLOCKS,
+      "W. Europe Standard Time",
+    );
 
     expect(written).toEqual({ id: "ev1" });
     expect(calls.map((call) => call.method)).toEqual(["GET", "PATCH"]);
@@ -166,8 +180,8 @@ describe("Graph updateEvent", () => {
     expect(calls[1]?.url).toBe("https://graph.microsoft.com/v1.0/me/events/ev%2F1");
     expect(calls[1]?.body).toEqual({
       subject: "New title",
-      start: { dateTime: "2026-12-16T00:00:00", timeZone: "UTC" },
-      end: { dateTime: "2026-12-17T00:00:00", timeZone: "UTC" },
+      start: { dateTime: "2026-12-16T00:00:00", timeZone: "W. Europe Standard Time" },
+      end: { dateTime: "2026-12-17T00:00:00", timeZone: "W. Europe Standard Time" },
       isAllDay: true,
     });
   });
@@ -179,7 +193,13 @@ describe("Graph updateEvent", () => {
         : Response.json({ id: "ev1" }),
     );
 
-    await new GraphCalendar("token").updateEvent("cal", "ev1", { isPrivate: false });
+    await new GraphCalendar("token").updateEvent(
+      "cal",
+      "ev1",
+      { isPrivate: false },
+      NO_BLOCKS,
+      "UTC",
+    );
 
     expect(writes(calls).map((call) => call.body)).toEqual([{ sensitivity: "normal" }]);
   });
@@ -194,7 +214,7 @@ describe("Graph updateEvent", () => {
     const calls = providerCalls(() => Response.json(stored(overrides)));
 
     const error = await new GraphCalendar("token")
-      .updateEvent("cal", "ev1", { subject: "x" })
+      .updateEvent("cal", "ev1", { subject: "x" }, NO_BLOCKS, "UTC")
       .catch((caught: unknown) => caught);
 
     expect(error).toBeInstanceOf(EventWriteRefused);
@@ -202,11 +222,37 @@ describe("Graph updateEvent", () => {
     expect(writes(calls)).toEqual([]);
   });
 
+  it("refuses an event that the rule mappings name, also when Graph drops the marker", async () => {
+    // The answer has no marker property, as if Graph dropped the expansion.
+    const calls = providerCalls((call) =>
+      call.method === "GET" ? Response.json(stored()) : Response.json({ id: "ev1" }),
+    );
+    const asked: string[] = [];
+    const isOwnBlock = (id: string) => {
+      asked.push(id);
+      return Promise.resolve(id === "block1");
+    };
+    const graph = new GraphCalendar("token");
+
+    await expect(
+      graph.updateEvent("cal", "block1", { subject: "x" }, isOwnBlock, "UTC"),
+    ).rejects.toMatchObject({ code: "slotmirror_block" });
+    await expect(graph.deleteEvent("cal", "block1", isOwnBlock)).rejects.toMatchObject({
+      code: "slotmirror_block",
+    });
+    expect(writes(calls)).toEqual([]);
+
+    // Control: an event that the mappings do not name goes through with the same answer.
+    await graph.deleteEvent("cal", "ev1", isOwnBlock);
+    expect(asked).toEqual(["block1", "block1", "ev1"]);
+    expect(writes(calls).map((call) => call.method)).toEqual(["DELETE"]);
+  });
+
   it("answers not_found for an event that Graph does not find", async () => {
     providerCalls(() => Response.json({ error: { code: "ErrorItemNotFound" } }, { status: 404 }));
 
     await expect(
-      new GraphCalendar("token").updateEvent("cal", "ev1", { subject: "x" }),
+      new GraphCalendar("token").updateEvent("cal", "ev1", { subject: "x" }, NO_BLOCKS, "UTC"),
     ).rejects.toMatchObject({ code: "not_found" });
   });
 });
@@ -217,7 +263,7 @@ describe("Graph deleteEvent", () => {
       call.method === "GET" ? Response.json(stored()) : new Response(null, { status: 204 }),
     );
 
-    await new GraphCalendar("token").deleteEvent("cal", "ev1");
+    await new GraphCalendar("token").deleteEvent("cal", "ev1", NO_BLOCKS);
 
     expect(calls.map((call) => [call.method, new URL(call.url).pathname])).toEqual([
       ["GET", "/v1.0/me/events/ev1"],
@@ -228,7 +274,9 @@ describe("Graph deleteEvent", () => {
   it("refuses to delete a block", async () => {
     const calls = providerCalls(() => Response.json(stored(marked(MARKER_PROPERTY_ID))));
 
-    await expect(new GraphCalendar("token").deleteEvent("cal", "ev1")).rejects.toMatchObject({
+    await expect(
+      new GraphCalendar("token").deleteEvent("cal", "ev1", NO_BLOCKS),
+    ).rejects.toMatchObject({
       code: "slotmirror_block",
     });
     expect(writes(calls)).toEqual([]);
@@ -239,6 +287,8 @@ describe("Graph deleteEvent", () => {
       call.method === "GET" ? Response.json(stored()) : new Response(null, { status: 404 }),
     );
 
-    await expect(new GraphCalendar("token").deleteEvent("cal", "ev1")).resolves.toBeUndefined();
+    await expect(
+      new GraphCalendar("token").deleteEvent("cal", "ev1", NO_BLOCKS),
+    ).resolves.toBeUndefined();
   });
 });

@@ -90,6 +90,18 @@ export function writeRefusal(target: WriteTarget): EventRefusal | null {
   return null;
 }
 
+/**
+ * Whether a rule of this deployment wrote the event with this provider ID: the caller answers from
+ * the rule mappings that `AccountSync` keeps. It is the guard's second signal for a block, next to
+ * the marker on the event, so that a provider read that drops the marker cannot pass a block.
+ */
+export type OwnBlockCheck = (providerEventId: string) => boolean | Promise<boolean>;
+
+/** Throw `EventWriteRefused` if a rule wrote the event, before any provider call. */
+export async function refuseOwnBlock(isOwnBlock: OwnBlockCheck, eventId: string): Promise<void> {
+  if (await isOwnBlock(eventId)) throw new EventWriteRefused("slotmirror_block");
+}
+
 /** Throw `EventWriteRefused` if `target` may not change. */
 export function assertWritable(target: WriteTarget): void {
   const refusal = writeRefusal(target);
