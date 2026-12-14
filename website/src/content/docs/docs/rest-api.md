@@ -122,9 +122,11 @@ events. They are the MCP tools
 | `DELETE /api/v1/events/{eventId}` | `delete_event` | Deletes the event or the occurrence                        |
 
 Only a token or app that you allowed to write events gets an answer; others get 403. A calendar
-that you did not open for writes on **Calendars** gets 403 too. The body is a JSON object of at most
-32 KB; the path names the event, and the body must not name it again. `GET /api/v1/events` names the
-`eventId` of each event while event writes are on:
+that you did not open for writes on **Calendars** gets 403 too. `GET /api/v1/calendars` names
+`eventsWrite` for each calendar while event writes are on: `true` if the calendar accepts event
+writes, because its owner opened it and slotmirror may edit it. A client can pick one first.
+The body is a JSON object of at most 32 KB; the path names the event, and the body must not name it
+again. `GET /api/v1/events` names the `eventId` of each event while event writes are on:
 
 ```sh
 curl -X POST -H "Authorization: Bearer sm_pat_..." -H "Content-Type: application/json" \

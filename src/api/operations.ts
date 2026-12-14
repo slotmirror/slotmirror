@@ -38,6 +38,7 @@ import type { Action } from "../permissions";
 import {
   accountsAnswer,
   calendarsAnswer,
+  calendarsAnswerWithEventsWrite,
   createEventAnswer,
   deleteEventAnswer,
   eventsAnswer,
@@ -136,7 +137,8 @@ export interface Operation {
   output: z.ZodMiniType;
   /**
    * The answer shape and its JSON Schema while the deployment offers event writes, if they differ:
-   * `list_events` then names the `eventId` of each event that a write may address.
+   * `list_events` then names the `eventId` of each event that a write may address, and
+   * `list_calendars` says which calendars are open for writes.
    */
   withEventWrites?: { output: z.ZodMiniType; outputSchema: object };
   /**
@@ -180,7 +182,13 @@ export const OPERATIONS: readonly Operation[] = [
     inputSchema: NO_INPUT,
     output: calendarsAnswer,
     outputSchema: outputSchemas.list_calendars,
-    prepare: withoutInput((env, user) => readCalendars(env.DB, user.id)),
+    withEventWrites: {
+      output: calendarsAnswerWithEventsWrite,
+      outputSchema: eventWriteSchemas.list_calendars_with_events_write,
+    },
+    prepare: withoutInput((env, user) =>
+      readCalendars(env.DB, user.id, mcpEventsWriteEnabled(env)),
+    ),
   },
   {
     name: "list_rules",
