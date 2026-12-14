@@ -1564,7 +1564,7 @@
         }
       },
       "forbidden": {
-        "description": "The user or the credential may not use this resource: an admin turned the API off for members, or the credential was not allowed to read events or to change the sync.",
+        "description": "The user or the credential may not use this resource: an admin turned the API off for members, or the credential was not allowed to read events or free/busy times, or to change the sync.",
         "content": {
           "application/problem+json": {
             "schema": {

@@ -34,7 +34,7 @@ const WRITE_ERROR_DESCRIPTIONS: Readonly<Partial<Record<ErrorCode, string>>> = {
   invalid_arguments:
     "A query parameter or body argument is unknown or invalid, or the body is no JSON object. `detail` names the allowed ones.",
   forbidden:
-    "The user or the credential may not use this resource: an admin turned the API off for members, or the credential was not allowed to read events or to change the sync.",
+    "The user or the credential may not use this resource: an admin turned the API off for members, or the credential was not allowed to read events or free/busy times, or to change the sync.",
   not_found:
     "The API, or this resource, is not turned on for this deployment, or the rule is not one of the user's.",
   method_not_allowed: "A read answers GET only, a write POST only. `Allow` names the method.",
