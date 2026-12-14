@@ -157,6 +157,12 @@ describe("route needs", () => {
     // Each of these checks its own credential: a webhook signature, a token, an OAuth client.
     expect(before).toEqual(
       [
+        "GET /api/v1/accounts",
+        "GET /api/v1/calendars",
+        "GET /api/v1/events",
+        "GET /api/v1/openapi.json",
+        "GET /api/v1/rules",
+        "GET /api/v1/status",
         "GET /.well-known/oauth-authorization-server",
         "GET /.well-known/oauth-protected-resource",
         "GET /.well-known/oauth-protected-resource/mcp",
@@ -171,7 +177,17 @@ describe("route needs", () => {
       ].sort(),
     );
     const selfChecked = before.filter((route) => ROUTE_NEEDS[route] !== "public");
-    expect(selfChecked).toEqual(["POST /mcp", "POST /oauth/token"]);
+    expect(selfChecked.sort()).toEqual(
+      [
+        "GET /api/v1/accounts",
+        "GET /api/v1/calendars",
+        "GET /api/v1/events",
+        "GET /api/v1/rules",
+        "GET /api/v1/status",
+        "POST /mcp",
+        "POST /oauth/token",
+      ].sort(),
+    );
   });
 
   it("names only actions of the catalog", () => {

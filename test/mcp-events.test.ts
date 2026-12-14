@@ -188,11 +188,17 @@ describe("who may call list_events", () => {
     const { token, plainToken } = await user();
     expect(await toolNames(token)).toEqual([
       "list_accounts",
+      "list_calendars",
       "list_rules",
       "get_sync_status",
       "list_events",
     ]);
-    expect(await toolNames(plainToken)).toEqual(["list_accounts", "list_rules", "get_sync_status"]);
+    expect(await toolNames(plainToken)).toEqual([
+      "list_accounts",
+      "list_calendars",
+      "list_rules",
+      "get_sync_status",
+    ]);
     const refused = await callRaw(plainToken, {});
     expect(refused.error?.code).toBe(-32602);
     expect(refused.result).toBeUndefined();
@@ -536,7 +542,7 @@ describe("events", () => {
     ]);
   });
 
-  it("filters by account, calendar name and text", async () => {
+  it("filters by account, calendar name, calendar ID and text", async () => {
     const { token, userId } = await user();
     const a = await account(userId, "flt-a", { calendar: "Work", email: "work@example.com" });
     const b = await account(userId, "flt-b", { calendar: "Family" });
@@ -547,6 +553,7 @@ describe("events", () => {
     expect(await titles({ accounts: ["WORK@example.com"] })).toEqual(["Budget review"]);
     expect(await titles({ accounts: ["flt-b"] })).toEqual(["School play"]);
     expect(await titles({ calendars: ["family"] })).toEqual(["School play"]);
+    expect(await titles({ calendars: ["flt-b-main"] })).toEqual(["School play"]);
     expect(await titles({ query: "BUDGET" })).toEqual(["Budget review"]);
     expect(await titles({})).toEqual(["Budget review", "School play"]);
   });

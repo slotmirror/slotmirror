@@ -60,6 +60,64 @@ export async function readAccounts(
   };
 }
 
+/**
+ * Calendars in one answer. The sort reads all calendars of the user's accounts: 100 accounts with
+ * 50 calendars each read about 5,000 rows, within the reservation of one call.
+ */
+const MAX_LISTED_CALENDARS = 500;
+
+const calendarView = z.strictObject({
+  /** The ID that the `calendars` filter of `list_events` takes, besides the name. */
+  id: z.string(),
+  accountId: z.string(),
+  name: z.string(),
+  /** The account's default calendar at the provider. */
+  default: z.boolean(),
+  /** The user turned the calendar on as a source: `list_events` reads it. */
+  source: z.boolean(),
+  /** The account may write to the calendar, so a rule can mirror into it. */
+  writable: z.boolean(),
+});
+export type CalendarView = z.infer<typeof calendarView>;
+export const calendarsAnswer = z.strictObject({
+  calendars: z.array(calendarView),
+  truncated: z.boolean(),
+});
+
+/** The calendars of the user's accounts, in the order of the accounts, then by name. */
+export async function readCalendars(
+  db: D1Database,
+  userId: string,
+): Promise<z.infer<typeof calendarsAnswer>> {
+  const { results } = await db
+    .prepare(
+      `SELECT c.id, c.account_id AS accountId, c.name, c.is_default AS isDefault,
+              c.is_source AS isSource, c.can_edit AS canEdit
+       FROM accounts a JOIN calendars c ON c.account_id = a.id
+       WHERE a.user_id = ? ORDER BY a.created_at, a.id, c.name, c.id LIMIT ?`,
+    )
+    .bind(userId, MAX_LISTED_CALENDARS + 1)
+    .all<{
+      id: string;
+      accountId: string;
+      name: string;
+      isDefault: number;
+      isSource: number;
+      canEdit: number;
+    }>();
+  return {
+    truncated: results.length > MAX_LISTED_CALENDARS,
+    calendars: results.slice(0, MAX_LISTED_CALENDARS).map((row) => ({
+      id: row.id,
+      accountId: row.accountId,
+      name: row.name,
+      default: row.isDefault === 1,
+      source: row.isSource === 1,
+      writable: row.canEdit === 1,
+    })),
+  };
+}
+
 const calendarRef = z.strictObject({ accountId: z.string(), calendar: z.string() });
 
 const ruleView = z.strictObject({

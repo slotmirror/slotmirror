@@ -8,6 +8,8 @@
     ".release-please-manifest.json",
     "public/next/vendor/**",
     "dist/**",
-    "test/fixtures/mcp-golden/answers.json"
+    "test/fixtures/mcp-golden/answers.json",
+    "src/api/openapi.json",
+    "test/fixtures/rest-golden/answers.json"
   ]
 }
