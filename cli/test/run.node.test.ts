@@ -153,6 +153,33 @@ const EVENTS = JSON.stringify({
   calendarsTruncated: false,
 });
 
+const FREE_BUSY = JSON.stringify({
+  start: "2026-05-04T00:00:00+02:00",
+  end: "2026-05-05T00:00:00+02:00",
+  timeZone: "Europe/Vienna",
+  busy: [
+    { start: "2026-05-04T09:00:00+02:00", end: "2026-05-04T10:30:00+02:00" },
+    { start: "2026-05-04T13:00:00+02:00", end: "2026-05-04T14:00:00+02:00" },
+  ],
+  errors: [{ accountId: "acc-2", calendar: "Home", code: "reconnect" }],
+  truncated: false,
+  calendarsTruncated: true,
+});
+
+const FREE_TIME = JSON.stringify({
+  start: "2026-05-04T00:00:00+02:00",
+  end: "2026-05-05T00:00:00+02:00",
+  timeZone: "Europe/Vienna",
+  durationMinutes: 60,
+  free: [
+    { start: "2026-05-04T10:30:00+02:00", end: "2026-05-04T13:00:00+02:00" },
+    { start: "2026-05-04T14:00:00+02:00", end: "2026-05-04T17:00:00+02:00" },
+  ],
+  errors: [],
+  truncated: true,
+  calendarsTruncated: false,
+});
+
 describe("human output", () => {
   it("prints accounts as a table and names a truncated answer on stderr", async () => {
     const ran = await cli(["accounts"], answering(ACCOUNTS));
@@ -207,6 +234,47 @@ describe("human output", () => {
     expect(ran.stdout).not.toContain("\u001b");
     expect(ran.stderr).toBe(
       'Not read: calendar "Home" of account acc-2: throttled, retry in 30 s.\n',
+    );
+  });
+
+  it("prints busy times as a table, with the calendars not read on stderr", async () => {
+    const ran = await cli(["freebusy"], answering(FREE_BUSY));
+    expect(ran).toEqual({
+      code: 0,
+      stdout: [
+        "Busy from 2026-05-04T00:00:00+02:00 to 2026-05-05T00:00:00+02:00 (Europe/Vienna)",
+        "START             END",
+        "2026-05-04 09:00  2026-05-04 10:30",
+        "2026-05-04 13:00  2026-05-04 14:00",
+        "",
+      ].join("\n"),
+      stderr:
+        'Not read: calendar "Home" of account acc-2: reconnect.\nOnly the first calendars were read.\n',
+    });
+  });
+
+  it("prints free stretches as a table and names a truncated answer on stderr", async () => {
+    const ran = await cli(["free-time", "--duration", "60"], answering(FREE_TIME));
+    expect(ran).toEqual({
+      code: 0,
+      stdout: [
+        "Free time of at least 60 minutes from 2026-05-04T00:00:00+02:00 to 2026-05-05T00:00:00+02:00 (Europe/Vienna)",
+        "START             END",
+        "2026-05-04 10:30  2026-05-04 13:00",
+        "2026-05-04 14:00  2026-05-04 17:00",
+        "",
+      ].join("\n"),
+      stderr: "The answer lists the first times only; more exist.\n",
+    });
+  });
+
+  it("says so when no time is busy or free", async () => {
+    const none = { errors: [], truncated: false, calendarsTruncated: false };
+    const busy = JSON.stringify({ ...JSON.parse(FREE_BUSY), ...none, busy: [] });
+    const free = JSON.stringify({ ...JSON.parse(FREE_TIME), ...none, free: [] });
+    expect((await cli(["freebusy"], answering(busy))).stdout).toContain("\nNo busy time.\n");
+    expect((await cli(["free-time", "--duration", "60"], answering(free))).stdout).toContain(
+      "\nNo free time.\n",
     );
   });
 
@@ -276,6 +344,8 @@ describe("--json", () => {
       ["rules", RULES],
       ["status", STATUS],
       ["events", EVENTS],
+      ["freebusy", FREE_BUSY],
+      ["free-time", FREE_TIME],
       // Spacing and key order as sent: the CLI does not parse and print again.
       ["accounts", '{ "truncated": false,\n  "accounts": [] }\n'],
     ] as const) {
@@ -355,6 +425,155 @@ describe("events options", () => {
     const { fetch, requests } = fakeFetch(() => jsonAnswer(EVENTS));
     await cli(["events"], fetch);
     expect(requests[0]?.url).toBe("https://sync.example.com/api/v1/events");
+  });
+});
+
+describe("free/busy refusals", () => {
+  it("names the possible causes of a 403 for free and busy times", async () => {
+    const problem = problemAnswer("forbidden", 403, "This credential may not read this resource.");
+    for (const command of [["freebusy"], ["free-time", "--duration", "30"]]) {
+      const ran = await cli(command, fakeFetch(() => problem.clone()).fetch);
+      expect(ran).toEqual({
+        code: PROBLEM_EXIT.forbidden,
+        stdout: "",
+        stderr:
+          "slotmirror: This credential may not read this resource. " +
+          "The token may lack the free/busy grant, or an admin turned the API off for members.\n",
+      });
+    }
+  });
+
+  it("names a possible cause of a 404 for free and busy times", async () => {
+    const problem = problemAnswer("not_found", 404, "No such resource.");
+    for (const command of [["freebusy"], ["free-time", "--duration", "30"]]) {
+      const ran = await cli(command, fakeFetch(() => problem.clone()).fetch);
+      expect(ran).toEqual({
+        code: PROBLEM_EXIT.not_found,
+        stdout: "",
+        stderr:
+          "slotmirror: No such resource. " + "Free and busy times may be off on this deployment.\n",
+      });
+    }
+  });
+
+  it("adds no free/busy text to the refusal of another command", async () => {
+    const problem = problemAnswer("not_found", 404, "No such resource.");
+    const ran = await cli(["events"], fakeFetch(() => problem).fetch);
+    expect(ran.stderr).toBe("slotmirror: No such resource.\n");
+  });
+
+  it("adds no free/busy text to a 401 or a 429", async () => {
+    for (const [code, status] of [
+      ["unauthorized", 401],
+      ["limit", 429],
+    ] as const) {
+      const problem = problemAnswer(code, status, "Refused.");
+      for (const command of [["freebusy"], ["free-time", "--duration", "30"]]) {
+        const ran = await cli(command, fakeFetch(() => problem.clone()).fetch);
+        expect(ran.stderr).not.toMatch(/free\/busy|Free and busy/);
+      }
+    }
+  });
+});
+
+describe("free/busy options", () => {
+  it("passes the options of freebusy as the query parameters of /freebusy", async () => {
+    const { fetch, requests } = fakeFetch(() => jsonAnswer(FREE_BUSY));
+    const ran = await cli(
+      [
+        "freebusy",
+        "--from",
+        "2026-05-04",
+        "--to=2026-05-09",
+        "--calendar",
+        "Work",
+        "--calendar",
+        "Home",
+        "--account",
+        "me@example.com",
+        "--time-zone",
+        "Europe/Vienna",
+      ],
+      fetch,
+    );
+    expect(ran.code).toBe(0);
+    const query = new URL(requests[0]?.url ?? "").searchParams;
+    expect(new URL(requests[0]?.url ?? "").pathname).toBe("/api/v1/freebusy");
+    expect([...query]).toEqual([
+      ["start", "2026-05-04"],
+      ["end", "2026-05-09"],
+      ["timeZone", "Europe/Vienna"],
+      ["accounts", "me@example.com"],
+      ["calendars", "Work"],
+      ["calendars", "Home"],
+    ]);
+  });
+
+  it("passes the options of free-time as the query parameters of /free-time", async () => {
+    const { fetch, requests } = fakeFetch(() => jsonAnswer(FREE_TIME));
+    const ran = await cli(
+      [
+        "free-time",
+        "--duration",
+        "45",
+        "--from",
+        "2026-05-04",
+        "--to",
+        "2026-05-09",
+        "--time-zone",
+        "Europe/Vienna",
+        "--account",
+        "acc-1",
+        "--calendar",
+        "Work",
+        "--work-start",
+        "09:00",
+        "--work-end",
+        "17:00",
+        "--work-day",
+        "mon",
+        "--work-day",
+        "tue",
+      ],
+      fetch,
+    );
+    expect(ran.code).toBe(0);
+    expect(new URL(requests[0]?.url ?? "").pathname).toBe("/api/v1/free-time");
+    expect([...new URL(requests[0]?.url ?? "").searchParams]).toEqual([
+      ["start", "2026-05-04"],
+      ["end", "2026-05-09"],
+      ["timeZone", "Europe/Vienna"],
+      ["accounts", "acc-1"],
+      ["calendars", "Work"],
+      ["durationMinutes", "45"],
+      ["workStart", "09:00"],
+      ["workEnd", "17:00"],
+      ["workDays", "mon"],
+      ["workDays", "tue"],
+    ]);
+  });
+
+  it("sends no parameter of freebusy that was not given", async () => {
+    const { fetch, requests } = fakeFetch(() => jsonAnswer(FREE_BUSY));
+    await cli(["freebusy"], fetch);
+    expect(requests[0]?.url).toBe("https://sync.example.com/api/v1/freebusy");
+  });
+
+  it("sends --duration as typed and none when it is missing, for the API to check", async () => {
+    const problem = problemAnswer("invalid_arguments", 400, "durationMinutes must be 5 to 480.");
+    const { fetch, requests } = fakeFetch(() => problem.clone());
+    for (const argv of [
+      ["free-time"],
+      ["free-time", "--duration", "1e2"],
+      ["free-time", "--duration="],
+    ]) {
+      const ran = await cli(argv, fetch);
+      expect(ran.code).toBe(PROBLEM_EXIT.invalid_arguments);
+      expect(ran.stderr).toBe("slotmirror: durationMinutes must be 5 to 480.\n");
+    }
+    expect(
+      requests.map((request) => new URL(request.url).searchParams.get("durationMinutes")),
+    ).toEqual([null, "1e2", ""]);
   });
 });
 
@@ -486,13 +705,24 @@ describe("exit codes", () => {
     const help = await cli(["--help"], fetch, {});
     expect(help.code).toBe(0);
     expect(help.stdout).toMatch(/^Usage: slotmirror <command>/);
-    for (const command of ["accounts", "calendars", "rules", "status", "events"]) {
+    for (const command of [
+      "accounts",
+      "calendars",
+      "rules",
+      "status",
+      "events",
+      "freebusy",
+      "free-time",
+    ]) {
       expect(help.stdout).toContain(`  ${command} `);
     }
     const events = await cli(["events", "-h"], fetch, {});
     expect(events.stdout).toContain("--calendar CALENDAR");
     // The API matches a calendar by its name or its ID.
     expect(events.stdout).toContain("Only calendars with this name or ID. Repeat for more");
+    const freeTime = await cli(["free-time", "-h"], fetch, {});
+    expect(freeTime.stdout).toContain("--duration MINUTES");
+    expect(freeTime.stdout).toContain("--work-day DAY");
     expect((await cli(["--version"], fetch, {})).stdout).toMatch(/^\d+\.\d+\.\d+\n$/);
     expect(requests).toHaveLength(0);
   });

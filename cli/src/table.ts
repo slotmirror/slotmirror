@@ -47,3 +47,8 @@ export const yesNo = (value: boolean): string => (value ? "yes" : "no");
 
 export const orDash = (value: string | number | null | undefined): string =>
   value === null || value === undefined ? "-" : String(value);
+
+/** A time of an answer for a table: the date of an all-day time, else date and minutes. */
+export function shortTime(value: string): string {
+  return /^\d{4}-\d{2}-\d{2}$/.test(value) ? value : value.slice(0, 16).replace("T", " ");
+}
