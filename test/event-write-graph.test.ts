@@ -1,11 +1,7 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { EventWriteRefused, type EventFields } from "../src/providers/event-write";
 import { GraphCalendar, GraphError } from "../src/providers/graph-calendar";
-import {
-  GRAPH_EVENT_SELECT,
-  LEGACY_MARKER_PROPERTY_ID,
-  MARKER_PROPERTY_ID,
-} from "../src/sync/graph-events";
+import { LEGACY_MARKER_PROPERTY_ID, MARKER_PROPERTY_ID } from "../src/sync/graph-events";
 import { throttleDelayMs } from "../src/sync/throttle";
 import { providerCalls, type ProviderCall } from "./provider-calls";
 
@@ -174,7 +170,8 @@ describe("Graph updateEvent", () => {
     expect(calls.map((call) => call.method)).toEqual(["GET", "PATCH"]);
     const read = new URL(calls[0]?.url ?? "");
     expect(read.pathname).toBe("/v1.0/me/events/ev%2F1");
-    expect(read.searchParams.get("$select")).toBe(`${GRAPH_EVENT_SELECT},attendees`);
+    // Exactly the documented form of the marker read: no `$select` that could drop the expansion.
+    expect([...read.searchParams.keys()]).toEqual(["$expand"]);
     expect(read.searchParams.get("$expand")).toContain(MARKER_PROPERTY_ID);
     expect(read.searchParams.get("$expand")).toContain(LEGACY_MARKER_PROPERTY_ID);
     expect(calls[1]?.url).toBe("https://graph.microsoft.com/v1.0/me/events/ev%2F1");

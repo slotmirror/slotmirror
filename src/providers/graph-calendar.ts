@@ -1,7 +1,6 @@
 import * as z from "zod/mini";
 import {
   fromGraphEvent,
-  GRAPH_EVENT_SELECT,
   graphEventSelect,
   graphMarkerValue,
   graphSourceEvent,
@@ -524,21 +523,17 @@ export class GraphCalendar implements CalendarClient {
    * attendees and a cancelled one. Graph event IDs are unique in the mailbox, so the calendar is not
    * part of the path; the caller's event reference binds the ID to its calendar.
    *
-   * A block has two signals. `isOwnBlock` asks the recent writes of the rules first, without a
-   * provider call.
-   * Then the marker: `GET /me/events/{id}?$expand=singleValueExtendedProperties($filter=id eq ...)`
-   * is the documented way to read it
-   * (https://learn.microsoft.com/en-us/graph/api/singlevaluelegacyextendedproperty-get). The docs
-   * do not say that a top-level `$select` keeps the expansion; the sync measured it on
-   * `calendarView` only, with a short list dropping it. So the `$select` is the full list of the
-   * sync plus `attendees` (see `GRAPH_EVENT_SELECT`), and the recent writes do not depend on it.
+   * The event ID came from the API, which issues none for a block (see `encodeEventId`). Here
+   * `isOwnBlock` asks the recent writes of the rules first, without a provider call. Then the
+   * marker: the read is exactly the documented form
+   * `GET /me/events/{id}?$expand=singleValueExtendedProperties($filter=id eq ...)`
+   * (https://learn.microsoft.com/en-us/graph/api/singlevaluelegacyextendedproperty-get), without a
+   * `$select`, because the docs do not say that a `$select` keeps the expansion. The default
+   * properties hold `type`, `isCancelled` and `attendees`.
    */
   private async readWriteTarget(eventId: string, isOwnBlock: OwnBlockCheck): Promise<void> {
     await refuseOwnBlock(isOwnBlock, eventId);
-    const params = new URLSearchParams({
-      $select: `${GRAPH_EVENT_SELECT},attendees`,
-      $expand: MARKER_EXPAND,
-    });
+    const params = new URLSearchParams({ $expand: MARKER_EXPAND });
     let raw: unknown;
     try {
       raw = await this.get(

@@ -92,9 +92,12 @@ export function writeRefusal(target: WriteTarget): EventRefusal | null {
 
 /**
  * Whether a rule of this deployment wrote the event with this provider ID: `AccountSync` answers
- * from the IDs that its rules wrote in the last minutes (`recentWrites`). slotmirror keeps no
- * lasting map of block IDs, so the marker on the event stays the main signal; this check covers a
- * fresh block whose marker a provider read does not show yet.
+ * from the IDs that its rules wrote in the last minutes (`recentWrites`).
+ *
+ * A block meets three checks before a write. First, the API issues no event ID for a block (see
+ * `encodeEventId`). Then this check, for a fresh block that a rule wrote in the last minutes. Last,
+ * the marker that the provider read before the write shows. slotmirror keeps no lasting map of
+ * block IDs.
  */
 export type OwnBlockCheck = (providerEventId: string) => boolean | Promise<boolean>;
 

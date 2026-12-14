@@ -11,6 +11,15 @@ import { base64url, fromBase64url, hmacKey } from "./session";
  *
  * The key derives from `SESSION_SECRET`. If the operator rotates that secret, every event ID issued
  * before stops working: a client reads the events again to get new IDs. Sessions end the same way.
+ *
+ * Issuance is the first guard of the event writes: slotmirror issues an ID only for an event that
+ * is no block, read through the calendar view of a source calendar with its marker, or for an event
+ * that the API created. A block never gets an ID.
+ *
+ * The provider ID is Graph's default ID, which changes when someone moves the event to another
+ * calendar: the old ID then finds nothing. Graph's ImmutableId would keep it, and the ID would then
+ * name an event in a calendar that the opt-in check of `calendarId` never looked at. So a switch
+ * to ImmutableId breaks the binding of an ID to its calendar.
  */
 export interface EventRef {
   calendarId: string;
