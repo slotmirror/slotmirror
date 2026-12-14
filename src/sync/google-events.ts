@@ -181,6 +181,7 @@ export function googleSourceEvent(event: GoogleEvent): SourceEvent | null {
     location: event.location ?? "",
     body: event.description ?? "",
     isMirror: markerValue(event.extendedProperties?.private) !== undefined,
+    providerEventId: event.id,
   };
   return source;
 }

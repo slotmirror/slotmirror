@@ -524,13 +524,14 @@ export class GraphCalendar implements CalendarClient {
    * attendees and a cancelled one. Graph event IDs are unique in the mailbox, so the calendar is not
    * part of the path; the caller's event reference binds the ID to its calendar.
    *
-   * A block has two signals. `isOwnBlock` asks the rule mappings first, without a provider call.
+   * A block has two signals. `isOwnBlock` asks the recent writes of the rules first, without a
+   * provider call.
    * Then the marker: `GET /me/events/{id}?$expand=singleValueExtendedProperties($filter=id eq ...)`
    * is the documented way to read it
    * (https://learn.microsoft.com/en-us/graph/api/singlevaluelegacyextendedproperty-get). The docs
    * do not say that a top-level `$select` keeps the expansion; the sync measured it on
    * `calendarView` only, with a short list dropping it. So the `$select` is the full list of the
-   * sync plus `attendees` (see `GRAPH_EVENT_SELECT`), and the mappings do not depend on it.
+   * sync plus `attendees` (see `GRAPH_EVENT_SELECT`), and the recent writes do not depend on it.
    */
   private async readWriteTarget(eventId: string, isOwnBlock: OwnBlockCheck): Promise<void> {
     await refuseOwnBlock(isOwnBlock, eventId);

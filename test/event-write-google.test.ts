@@ -33,7 +33,7 @@ const stored = (overrides: Record<string, unknown> = {}) => ({
 
 const writes = (calls: ProviderCall[]) => calls.filter((call) => call.method !== "GET");
 
-/** The rule mappings of an account that wrote no blocks. */
+/** The recent writes of an account whose rules wrote no blocks. */
 const NO_BLOCKS = () => false;
 
 const DUPLICATE = () =>
@@ -260,7 +260,7 @@ describe("Google updateEvent", () => {
     expect(writes(calls)).toEqual([]);
   });
 
-  it("refuses an event that the rule mappings name, also without a marker", async () => {
+  it("refuses an event that the recent writes name, also without a marker", async () => {
     const calls = providerCalls((call) =>
       call.method === "GET" ? Response.json(stored()) : Response.json({ id: "ev1" }),
     );

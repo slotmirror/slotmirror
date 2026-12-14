@@ -91,9 +91,10 @@ export function writeRefusal(target: WriteTarget): EventRefusal | null {
 }
 
 /**
- * Whether a rule of this deployment wrote the event with this provider ID: the caller answers from
- * the rule mappings that `AccountSync` keeps. It is the guard's second signal for a block, next to
- * the marker on the event, so that a provider read that drops the marker cannot pass a block.
+ * Whether a rule of this deployment wrote the event with this provider ID: `AccountSync` answers
+ * from the IDs that its rules wrote in the last minutes (`recentWrites`). slotmirror keeps no
+ * lasting map of block IDs, so the marker on the event stays the main signal; this check covers a
+ * fresh block whose marker a provider read does not show yet.
  */
 export type OwnBlockCheck = (providerEventId: string) => boolean | Promise<boolean>;
 

@@ -42,7 +42,7 @@ const marked = (id: string) => ({ singleValueExtendedProperties: [{ id, value: "
 
 const writes = (calls: ProviderCall[]) => calls.filter((call) => call.method !== "GET");
 
-/** The rule mappings of an account that wrote no blocks. */
+/** The recent writes of an account whose rules wrote no blocks. */
 const NO_BLOCKS = () => false;
 
 afterEach(() => {
@@ -222,7 +222,7 @@ describe("Graph updateEvent", () => {
     expect(writes(calls)).toEqual([]);
   });
 
-  it("refuses an event that the rule mappings name, also when Graph drops the marker", async () => {
+  it("refuses an event that the recent writes name, also when Graph drops the marker", async () => {
     // The answer has no marker property, as if Graph dropped the expansion.
     const calls = providerCalls((call) =>
       call.method === "GET" ? Response.json(stored()) : Response.json({ id: "ev1" }),
