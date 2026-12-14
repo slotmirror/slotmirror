@@ -36,7 +36,7 @@
     "prepare": "husky"
   },
   "dependencies": {
-    "hono": "4.13.23",
+    "hono": "5.0.1",
     "permitkit": "0.1.0",
     "zod": "4.6.7"
   },
