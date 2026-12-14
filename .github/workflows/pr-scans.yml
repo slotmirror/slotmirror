@@ -226,7 +226,7 @@ jobs:
       # file, so that the next step can show it. The flag `--lockfile` reads one file only, so the
       # scan does not follow the workspace folders.
       - id: osv
-        uses: google/osv-scanner-action@32d3cd482bdadfb38b186c0ad1b031902d55d932 # v2.7.1
+        uses: google/osv-scanner-action/osv-scanner-action@32d3cd482bdadfb38b186c0ad1b031902d55d932 # v2.7.1
         continue-on-error: true
         with:
           scan-args: |-
