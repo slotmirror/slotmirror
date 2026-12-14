@@ -90,6 +90,8 @@ export const API_BASE_PATH = "/api/v1";
 const DEFAULT_TIMEOUT_MS = 30_000;
 /** The largest delay of a timer: 2^31 - 1 ms, about 24.8 days. */
 const MAX_TIMEOUT_MS = 2_147_483_647;
+/** Requests whose call has not ended yet, held so that their timeout abort can reach them. */
+const inFlight = new Set<Request>();
 const LOOPBACK_HOSTS = new Set(["localhost", "127.0.0.1", "[::1]"]);
 const KNOWN_CODES: ReadonlySet<string> = new Set(ERROR_CODES);
 /** Visible ASCII. Anything else is not a token, and a line break would end the header. */
@@ -199,10 +201,12 @@ export function createClient(options: ClientOptions): SlotmirrorClient {
     if (options.userAgent) headers["user-agent"] = options.userAgent;
     // Outside the try: only an error of the transport becomes a network error with its message.
     // "manual", not "error": workerd refuses "error". A redirect ends the call below.
-    // A timer of our own, not AbortSignal.timeout(): Node holds a timeout signal only weakly, and
-    // a Request follows its signal only weakly, so after a garbage collection the call never ends.
+    // A Request follows the controller's signal only through a weak reference (nodejs/node#55428).
+    // If nothing else holds the Request while the transport waits, a garbage collection drops it
+    // and the abort never arrives. `inFlight` holds it until the call ends.
     const controller = new AbortController();
     const request = new Request(url, { headers, redirect: "manual", signal: controller.signal });
+    inFlight.add(request);
     const timer = setTimeout(
       () => controller.abort(new DOMException("The call timed out.", "TimeoutError")),
       timeoutMs,
@@ -216,6 +220,7 @@ export function createClient(options: ClientOptions): SlotmirrorClient {
       return { ok: false, error: { kind: "network", message: networkMessage(error) } };
     } finally {
       clearTimeout(timer);
+      inFlight.delete(request);
     }
     // A browser hides a redirect as type "opaqueredirect"; workerd's types do not know it.
     const type: string = response.type;
