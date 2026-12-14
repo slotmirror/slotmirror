@@ -10,6 +10,7 @@ import {
   writeFile,
 } from "node:fs/promises";
 import { request } from "node:http";
+import { connect } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import process from "node:process";
@@ -18,6 +19,7 @@ import {
   browserCommand,
   macosKeychain,
   secretTool,
+  StoreDamaged,
   StoreFailed,
   StoreUnavailable,
   type ProcessResult,
@@ -103,14 +105,16 @@ describe("the credentials file", () => {
     expect(keychain.values.get("default")).toBe(ORIGIN);
   });
 
-  it("still fails a sign-in to the keychain when it cannot be read", async () => {
+  it("keeps the new keychain copy and names the leftover when the file cannot be changed", async () => {
     const keychain = memoryStore("the test keychain");
     const failing = memoryStore("the test file");
     failing.store.delete = () => Promise.reject(new StoreFailed("Could not read the test file"));
     const store = loginStore(keychain.store, failing.store);
-    await expect(store.write(newLogin, { insecure: false, makeDefault: false })).rejects.toThrow(
-      "Could not read the test file",
-    );
+    expect(await store.write(newLogin, { insecure: false, makeDefault: true })).toEqual({
+      leftover: "Could not read the test file",
+    });
+    expect(keychain.values.get(ORIGIN)).toContain("sm_oat_new");
+    expect(keychain.values.get("default")).toBe(ORIGIN);
   });
 
   it("writes nothing to it when the old keychain copy cannot be removed", async () => {
@@ -311,6 +315,11 @@ describe("the macOS keychain", () => {
     ]);
   });
 
+  it("reports a value that is not base64 as a damaged store", async () => {
+    const store = macosKeychain(fakeRunner([exited(0, "%%% not base64")]).run);
+    await expect(store.get(ORIGIN)).rejects.toThrow(StoreDamaged);
+  });
+
   it("fails a write whose message reached stderr, and a value over the line limit", async () => {
     const { run } = fakeRunner([
       exited(0, "", "security: SecKeychainItemCreateFromContent: denied"),
@@ -345,6 +354,32 @@ describe("secret-tool", () => {
     });
     expect(await store.get(ORIGIN)).toBe(SECRET);
     expect(await store.get(ORIGIN)).toBeUndefined();
+  });
+
+  it("treats only exit 1 with no output as a missing sign-in", async () => {
+    const { run } = fakeRunner([
+      exited(1),
+      exited(1, "", "Cannot autolaunch D-Bus without X11 $DISPLAY"),
+      exited(2),
+      exited(-1, "", "spawn failed: EACCES"),
+    ]);
+    const store = secretTool(run);
+    expect(await store.get(ORIGIN)).toBeUndefined();
+    await expect(store.get(ORIGIN)).rejects.toThrow("Cannot autolaunch D-Bus");
+    await expect(store.get(ORIGIN)).rejects.toThrow(StoreFailed);
+    await expect(store.get(ORIGIN)).rejects.toThrow("spawn failed");
+  });
+
+  it("reports a value that is not base64 as a damaged store, and still deletes it", async () => {
+    const { run, calls } = fakeRunner([
+      exited(0, "%%% not base64"),
+      exited(0, "%%% not base64"),
+      exited(0),
+    ]);
+    const store = secretTool(run);
+    await expect(store.get(ORIGIN)).rejects.toThrow(StoreDamaged);
+    expect(await store.delete(ORIGIN)).toBe(true);
+    expect(calls.at(-1)?.args[0]).toBe("clear");
   });
 
   it("is unavailable without secret-tool, and fails on a timeout", async () => {
@@ -419,6 +454,31 @@ describe("the loopback listener", () => {
       await server.close();
     }
     await expect(get(server.port, "/callback")).rejects.toThrow();
+  });
+
+  it("answers 400 to a request target that is no path, and keeps waiting", async () => {
+    const seen: string[] = [];
+    const server = await loopbackListener().listen("/callback", (query) => {
+      seen.push(query.toString());
+      return { status: 200, page: "<p>ok</p>" };
+    });
+    try {
+      const raw = await new Promise<string>((resolve, reject) => {
+        const socket = connect(server.port, "127.0.0.1", () => {
+          socket.write("GET http://a:b/callback HTTP/1.1\r\nHost: 127.0.0.1\r\n\r\n");
+        });
+        let text = "";
+        socket.setEncoding("utf8");
+        socket.on("data", (chunk: string) => (text += chunk));
+        socket.on("close", () => resolve(text));
+        socket.on("error", reject);
+      });
+      expect(raw).toMatch(/^HTTP\/1\.1 400 /);
+      expect(await get(server.port, "/callback?code=c&state=s")).toMatchObject({ status: 200 });
+      expect(seen).toEqual(["code=c&state=s"]);
+    } finally {
+      await server.close();
+    }
   });
 });
 

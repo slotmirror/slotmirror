@@ -8,6 +8,7 @@ export {
   type Found,
   type LoginStore,
   type StoredLogin,
+  type WriteResult,
 } from "./login-store.ts";
 export {
   StoreDamaged,

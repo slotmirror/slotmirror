@@ -104,7 +104,13 @@ export function storedLoginCredentials(
       expiresAt: new Date(renewed.value.expiresAt).toISOString(),
     };
     try {
-      await deps.store.write(next, { insecure: found.insecure, makeDefault: false });
+      const { leftover } = await deps.store.write(next, {
+        insecure: found.insecure,
+        makeDefault: false,
+      });
+      if (leftover !== undefined) {
+        deps.warn(`warning: an old copy of the sign-in for ${login.url} stays: ${leftover}`);
+      }
     } catch (error) {
       // The old refresh token is spent; without the new one the user must sign in again.
       if (error instanceof StoreFailed || error instanceof StoreUnavailable) {

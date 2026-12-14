@@ -1,5 +1,5 @@
 import { isTokenText } from "../client/index.ts";
-import { StoreDamaged, StoreUnavailable, type SecretStore } from "./ports.ts";
+import { StoreDamaged, StoreFailed, StoreUnavailable, type SecretStore } from "./ports.ts";
 
 /**
  * The sign-ins of `slotmirror login`: one JSON value per deployment, under the deployment's origin.
@@ -21,6 +21,11 @@ export interface StoredLogin {
   expiresAt: string;
 }
 
+export interface WriteResult {
+  /** A message about an old copy that stays in the credentials file, if one does. */
+  leftover?: string;
+}
+
 export const DEFAULT_KEY = "default";
 
 export interface Found {
@@ -34,7 +39,14 @@ export interface LoginStore {
   readonly keychainName: string | undefined;
   readonly fileName: string;
   read(origin: string): Promise<Found | undefined>;
-  write(login: StoredLogin, options: { insecure: boolean; makeDefault: boolean }): Promise<void>;
+  /**
+   * Stores the sign-in. If the new copy is stored but an old copy in the other store cannot be
+   * removed, the result names that leftover: the new sign-in is valid and the caller warns.
+   */
+  write(
+    login: StoredLogin,
+    options: { insecure: boolean; makeDefault: boolean },
+  ): Promise<WriteResult>;
   /** Deletes the sign-in from both stores, and the default if it named this origin. */
   delete(origin: string): Promise<boolean>;
   defaultOrigin(): Promise<string | undefined>;
@@ -95,11 +107,6 @@ async function quietDelete(store: SecretStore | undefined, key: string): Promise
   }
 }
 
-const ignoreDamage = (error: unknown) => {
-  if (error instanceof StoreDamaged) return false;
-  throw error;
-};
-
 /** `keychain` is undefined on a system without a supported keychain (Windows today). */
 export function loginStore(keychain: SecretStore | undefined, file: SecretStore): LoginStore {
   return {
@@ -124,24 +131,40 @@ export function loginStore(keychain: SecretStore | undefined, file: SecretStore)
         if (makeDefault) await quietDelete(keychain, DEFAULT_KEY);
         await file.set(login.url, serialize(login));
         if (makeDefault) await file.set(DEFAULT_KEY, login.url);
-        return;
+        return {};
       }
-      // An old copy in the file never shadows the keychain: a damaged file does not fail this.
-      const removeOld = (key: string) => quietDelete(file, key).catch(ignoreDamage);
+      // An old copy in the file never shadows the keychain. So a file that is damaged or cannot
+      // be changed does not fail a write that the keychain took: the new pair stays, and the
+      // leftover is named.
+      let leftover: string | undefined;
+      const removeOld = async (key: string) => {
+        try {
+          await quietDelete(file, key);
+        } catch (error) {
+          if (error instanceof StoreDamaged) return;
+          if (!(error instanceof StoreFailed)) throw error;
+          leftover ??= error.message;
+        }
+      };
       await target.set(login.url, serialize(login));
       await removeOld(login.url);
       if (makeDefault) {
         await target.set(DEFAULT_KEY, login.url);
         await removeOld(DEFAULT_KEY);
       }
+      return leftover === undefined ? {} : { leftover };
     },
     async delete(origin) {
       const fromKeychain = await quietDelete(keychain, origin);
       const fromFile = await file.delete(origin);
       for (const store of [keychain, file]) {
-        if (store && (await quietGet(store, DEFAULT_KEY)) === origin) {
-          await quietDelete(store, DEFAULT_KEY);
-        }
+        if (!store) continue;
+        // A default value that cannot be read names no origin; it goes with the sign-in.
+        const named = await quietGet(store, DEFAULT_KEY).catch((error: unknown) => {
+          if (error instanceof StoreDamaged) return origin;
+          throw error;
+        });
+        if (named === origin) await quietDelete(store, DEFAULT_KEY);
       }
       return fromKeychain || fromFile;
     },

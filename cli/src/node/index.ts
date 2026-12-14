@@ -40,12 +40,18 @@ export function nodeSession(
   warn: (text: string) => void,
 ): NodeSession {
   const dir = configDir(env, platform, homedir());
-  const store = loginStore(systemKeychain(platform), fileStore(dir));
+  const lock = fileLock(dir);
+  const store = loginStore(systemKeychain(platform), fileStore(dir, lock));
   return {
-    session: { store, listener: loopbackListener(), openBrowser: browserOpener(platform) },
+    session: {
+      store,
+      lock,
+      listener: loopbackListener(),
+      openBrowser: browserOpener(platform),
+    },
     storedLogin: storedLoginCredentials({
       store,
-      lock: fileLock(dir),
+      lock,
       fetch: (request) => globalThis.fetch(request),
       now: Date.now,
       warn,

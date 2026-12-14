@@ -1,12 +1,18 @@
 import { describe, expect, it } from "vitest";
 import { environmentCredentials } from "../src/credentials.ts";
 import { EXIT } from "../src/exit-codes.ts";
-import { loginStore, type BrowserOpener, type SessionPorts } from "../src/login/index.ts";
+import {
+  loginStore,
+  StoreFailed,
+  type BrowserOpener,
+  type SessionPorts,
+} from "../src/login/index.ts";
 import { browserOpener } from "../src/node/open-browser.ts";
 import { run } from "../src/run.ts";
 import {
   fakeListener,
   fakeServer,
+  memoryLock,
   memoryStore,
   ORIGIN,
   PORT,
@@ -43,8 +49,10 @@ function setUp(setup: Setup = {}) {
     }
     return Promise.resolve(true);
   };
+  const { lock } = memoryLock();
   const session: SessionPorts = {
     store,
+    lock,
     listener,
     openBrowser,
     fetch: server.fetch,
@@ -64,7 +72,7 @@ function setUp(setup: Setup = {}) {
     for (const token of server.issued) expect(stdout + stderr).not.toContain(token);
     return { code, stdout, stderr };
   }
-  return { server, keychain, file, store, state, opened, pages, session, cli };
+  return { server, keychain, file, store, lock, state, opened, pages, session, cli };
 }
 
 const sha256 = async (text: string) =>
@@ -76,7 +84,7 @@ describe("slotmirror login", () => {
   it("signs in with PKCE S256 and a fresh state, and stores the tokens in the keychain", async () => {
     const { server, keychain, opened, state, cli } = setUp();
 
-    const ran = await cli(["login", "--url", `${ORIGIN}/some/path`]);
+    const ran = await cli(["login", "--url", ORIGIN]);
 
     expect(ran.code).toBe(EXIT.ok);
     expect(ran.stdout).toBe(
@@ -108,6 +116,44 @@ describe("slotmirror login", () => {
     });
     expect(keychain.values.get("default")).toBe(ORIGIN);
     expect(ran.stderr).toContain(opened[0]);
+  });
+
+  for (const suffix of ["/some/path", "?a=1", "#top", "/api/"]) {
+    it(`refuses --url ${suffix} instead of stripping it`, async () => {
+      const { server, cli } = setUp();
+      const ran = await cli(["login", "--url", `${ORIGIN}${suffix}`]);
+      expect(ran.code).toBe(EXIT.usage);
+      expect(ran.stderr).toContain(
+        `--url takes the address of the deployment only, such as ${ORIGIN}.`,
+      );
+      expect(server.requests).toEqual([]);
+    });
+  }
+
+  it("writes the sign-in only when the refresh lock is free", async () => {
+    const { keychain, lock, cli } = setUp();
+    let release: () => void = () => {};
+    const held = lock.withLock(ORIGIN, () => new Promise<void>((done) => (release = done)));
+    const ran = cli(["login", "--url", ORIGIN]);
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    expect(keychain.values.get(ORIGIN)).toBeUndefined();
+    release();
+    await held;
+    expect((await ran).code).toBe(EXIT.ok);
+    expect(keychain.values.get(ORIGIN)).toBeDefined();
+  });
+
+  it("keeps the new sign-in and warns when an old file entry cannot be removed", async () => {
+    const { server, keychain, file, cli } = setUp();
+    file.store.delete = () =>
+      Promise.reject(new StoreFailed("Could not write the test file: EACCES"));
+    const ran = await cli(["login", "--url", ORIGIN]);
+    expect(ran.code).toBe(EXIT.ok);
+    expect(ran.stderr).toContain(
+      "an old sign-in stays in the test file: Could not write the test file",
+    );
+    expect(keychain.values.get(ORIGIN)).toContain("sm_oat_access-1");
+    expect(server.calls("/oauth/revoke")).toEqual([]);
   });
 
   it("uses a new state and verifier for each sign-in", async () => {
@@ -279,6 +325,15 @@ describe("slotmirror login", () => {
       ]);
     });
   }
+
+  it("refuses a metadata endpoint with userinfo like any other bad endpoint", async () => {
+    const to = "https://user:secret@sync.example.com/oauth/token";
+    const { server, cli } = setUp({ server: { moved: { endpoint: "token_endpoint", to } } });
+    const ran = await cli(["login", "--url", ORIGIN]);
+    expect(ran.code).toBe(EXIT.unexpected);
+    expect(ran.stderr).toContain("the metadata lacks an endpoint on the same address");
+    expect(server.calls("/oauth/register")).toEqual([]);
+  });
 
   it("names MCP_ENABLED and SLOTMIRROR_TOKEN when the deployment offers no sign-in", async () => {
     const { cli } = setUp({ server: { metadataStatus: 404 } });

@@ -41,6 +41,9 @@ prints a token and follows no redirect, so that the token goes only to the addre
 If `SLOTMIRROR_TOKEN` is set, the command uses it with `SLOTMIRROR_URL` and reads no keychain. Without
 it, the command uses the stored sign-in of the address in `SLOTMIRROR_URL`, or, if that is not set
 either, the sign-in of your last `slotmirror login`.
+So without `SLOTMIRROR_TOKEN`, every command reads the stored sign-in. If the keychain or the
+credentials file is locked or damaged, the command exits with 15. A locked macOS keychain can show
+an unlock prompt, and the command waits up to 20 seconds for it.
 
 ### Login
 
@@ -69,6 +72,10 @@ new login to the same deployment ends the grant of the earlier one.
 
 The browser and the command must run on the same machine, because the consent page sends its answer to
 `127.0.0.1`. Over SSH, use `SLOTMIRROR_TOKEN`.
+
+An answer on that port with the wrong `state` value, for example from a web page, is ignored and the
+command keeps waiting. `--url` takes the address of the deployment only; a path, query or fragment
+is refused with exit 2.
 
 Sign in only on a machine that you do not share with other users at the same time. While the browser
 opens, other users of the machine can see the sign-in address in the process list, and could send an
@@ -253,24 +260,24 @@ slotmirror status --json | jq '.rules[] | select(.state != "ok")'
 
 ## Exit codes
 
-| Code | Meaning                                                                                                                             |
-| ---- | ----------------------------------------------------------------------------------------------------------------------------------- |
-| 0    | The answer was printed                                                                                                              |
-| 1    | The address answered, but not as the slotmirror REST API, or redirected                                                             |
-| 2    | A wrong command, option or address, or no address: neither `SLOTMIRROR_URL` nor a sign-in                                           |
-| 3    | `invalid_arguments`: the API refused an option value, for example a wrong date                                                      |
-| 4    | `unauthorized`: no token, a token with a space or line break, an unknown token, or a sign-in that ended                             |
-| 5    | `forbidden`: an admin turned the API off for members, or the token may not read or write what the command needs                     |
-| 6    | `not_found`: the API or the resource is off on this deployment, a write is not offered, or the rule, calendar or event is not yours |
-| 7    | `method_not_allowed`: for a write, the deployment does not offer it                                                                 |
-| 8    | `limit`: a daily limit is reached. The message names the seconds to wait                                                            |
-| 9    | `failed`: the server failed. Try again later                                                                                        |
-| 10   | `not_ready`: the deployment has not finished its setup                                                                              |
-| 11   | No answer: the address did not resolve, refused the connection or timed out                                                         |
-| 12   | An error of the API with a code that this version of the CLI does not know yet                                                      |
-| 13   | `conflict`: an event write is refused, for example for an event with attendees. The message names the `reason`                      |
-| 14   | `login` did not finish: declined in the browser, no answer within 5 minutes, or an answer that does not belong to this sign-in      |
-| 15   | The keychain or the credentials file could not be read or written, or there is no keychain and no `--insecure-storage`              |
+| Code | Meaning                                                                                                                                                                          |
+| ---- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| 0    | The answer was printed                                                                                                                                                           |
+| 1    | The address answered, but not as the slotmirror REST API, or redirected                                                                                                          |
+| 2    | A wrong command, option or address, or no address: neither `SLOTMIRROR_URL` nor a sign-in                                                                                        |
+| 3    | `invalid_arguments`: the API refused an option value, for example a wrong date                                                                                                   |
+| 4    | `unauthorized`: no token, a token with a space or line break, an unknown token, or a sign-in that ended                                                                          |
+| 5    | `forbidden`: an admin turned the API off for members, or the token may not read or write what the command needs                                                                  |
+| 6    | `not_found`: the API or the resource is off on this deployment, a write is not offered, or the rule, calendar or event is not yours                                              |
+| 7    | `method_not_allowed`: for a write, the deployment does not offer it                                                                                                              |
+| 8    | `limit`: a daily limit is reached. The message names the seconds to wait                                                                                                         |
+| 9    | `failed`: the server failed. Try again later                                                                                                                                     |
+| 10   | `not_ready`: the deployment has not finished its setup                                                                                                                           |
+| 11   | No answer: the address did not resolve, refused the connection or timed out                                                                                                      |
+| 12   | An error of the API with a code that this version of the CLI does not know yet                                                                                                   |
+| 13   | `conflict`: an event write is refused, for example for an event with attendees. The message names the `reason`                                                                   |
+| 14   | `login` did not finish: declined in the browser, no answer within 5 minutes, an `iss` that names another server, or the deployment refused the registration or the code exchange |
+| 15   | The keychain or the credentials file could not be read or written, or there is no keychain and no `--insecure-storage`                                                           |
 
 Codes 3 to 10 and 13 are the codes of the [API's errors](/docs/rest-api/#errors). If the API adds a code,
 an older CLI exits with 12 and prints the error as it does for the other codes. New exit codes may

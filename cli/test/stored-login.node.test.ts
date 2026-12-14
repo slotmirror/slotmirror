@@ -1,7 +1,12 @@
 import { describe, expect, it } from "vitest";
 import { CredentialError, credentialsInOrder, environmentCredentials } from "../src/credentials.ts";
 import { EXIT, PROBLEM_EXIT } from "../src/exit-codes.ts";
-import { loginStore, storedLoginCredentials, type StoredLogin } from "../src/login/index.ts";
+import {
+  loginStore,
+  StoreFailed,
+  storedLoginCredentials,
+  type StoredLogin,
+} from "../src/login/index.ts";
 import { run } from "../src/run.ts";
 import { fakeListener, fakeServer, memoryLock, memoryStore, ORIGIN } from "./fake-oauth.ts";
 import { jsonAnswer, problemAnswer } from "./fake-fetch.ts";
@@ -42,6 +47,7 @@ function setUp(options: { insecure?: boolean } = {}) {
     keychain,
     file,
     store,
+    lock,
     held,
     warnings,
     stored,
@@ -130,6 +136,22 @@ describe("a stored sign-in", () => {
       refreshToken: "sm_ort_refresh-1",
       expiresAt: new Date(NOW + 3_600_000 - 59_000 + 3_600_000).toISOString(),
     });
+  });
+
+  it("keeps the refreshed pair and warns when an old file entry cannot be removed", async () => {
+    const { server, keychain, file, warnings, stored, save, serverKnows, setNow } = setUp();
+    const old = login();
+    await save(old);
+    serverKnows(old);
+    setNow(NOW + 3_600_000 - 59_000);
+    file.store.delete = () => Promise.reject(new StoreFailed("Could not write the test file"));
+
+    expect(await stored(ORIGIN)).toMatchObject({ token: "sm_oat_access-1" });
+    expect(keychain.values.get(ORIGIN)).toContain("sm_ort_refresh-1");
+    expect(warnings).toEqual([
+      `warning: an old copy of the sign-in for ${ORIGIN} stays: Could not write the test file`,
+    ]);
+    expect(server.calls("/oauth/token")).toHaveLength(1);
   });
 
   it("refreshes once when two commands find the token expiring at the same time", async () => {
@@ -253,6 +275,7 @@ describe("slotmirror logout", () => {
       credentials: environmentCredentials({}),
       session: {
         store: setup.store,
+        lock: setup.lock,
         listener: fakeListener().listener,
         openBrowser: () => Promise.resolve(false),
         fetch: setup.server.fetch,
@@ -276,6 +299,20 @@ describe("slotmirror logout", () => {
     });
     expect([...setup.keychain.values.keys()]).toEqual([]);
     expect(await logout([], setup)).toMatchObject({ code: EXIT.ok, stdout: "Not signed in.\n" });
+  });
+
+  it("deletes only when the refresh lock is free", async () => {
+    const setup = setUp();
+    await setup.save(login());
+    let release: () => void = () => {};
+    const held = setup.lock.withLock(ORIGIN, () => new Promise<void>((done) => (release = done)));
+    const ran = logout([], setup);
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    expect(setup.keychain.values.get(ORIGIN)).toBeDefined();
+    release();
+    await held;
+    expect((await ran).code).toBe(EXIT.ok);
+    expect(setup.keychain.values.size).toBe(0);
   });
 
   it("deletes the sign-in from the credentials file too", async () => {
