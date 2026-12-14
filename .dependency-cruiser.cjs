@@ -43,6 +43,16 @@ module.exports = {
       to: { path: "^(src|test|suite|scripts|website|waitlist)/" },
     },
     {
+      name: "cli-node-adapters-only-from-bin",
+      comment:
+        "cli/src/node/ holds the Node adapters of the CLI: keychain processes, files, loopback " +
+        "server, browser. Only the Node entry cli/src/bin.ts wires them, so that the commands " +
+        "keep running in the Workers test runtime.",
+      severity: "warn",
+      from: { path: "^cli/src/", pathNot: "^cli/src/(node/|bin[.]ts$)" },
+      to: { path: "^cli/src/node/" },
+    },
+    {
       name: "cli-client-standalone",
       comment:
         "The REST client in cli/src/client/ is the later SDK. It does not depend on the " +
