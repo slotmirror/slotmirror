@@ -8,6 +8,9 @@ import { base64url, fromBase64url, hmacKey } from "./session";
  *
  * The MAC proves that slotmirror issued the ID to this user. Whether the calendar still belongs to
  * the user, and allows writes, is a separate check in D1.
+ *
+ * The key derives from `SESSION_SECRET`. If the operator rotates that secret, every event ID issued
+ * before stops working: a client reads the events again to get new IDs. Sessions end the same way.
  */
 export interface EventRef {
   calendarId: string;
