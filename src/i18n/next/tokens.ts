@@ -57,6 +57,8 @@ export const tokensEn = {
   syncOff: "Sync control is not active.",
   /** Added to the access of a token or app that holds event access while the user cannot use it. */
   eventsReadOff: "Event reads are not active.",
+  /** Added to the access of a token or app that holds event access while both reads are off. */
+  eventsAndFreeBusyReadOff: "Event and free/busy reads are not active.",
   /** Added to the access of a token or app that holds free/busy access while the user cannot use it. */
   freeBusyReadOff: "Free/busy reads are not active.",
   /** The reads of a credential that also writes events, without the sync control. */
@@ -165,6 +167,7 @@ export const tokensDe: TokensMessages = {
     "Lesen, auch Kalendertermine, dazu Syncs starten, Regeln pausieren und fortsetzen",
   syncOff: "Die Sync-Steuerung ist nicht aktiv.",
   eventsReadOff: "Das Lesen von Terminen ist nicht aktiv.",
+  eventsAndFreeBusyReadOff: "Das Lesen von Terminen und Frei/Belegt ist nicht aktiv.",
   freeBusyReadOff: "Das Lesen von Frei/Belegt ist nicht aktiv.",
   read: "Lesen",
   readEvents: "Lesen, auch Kalendertermine",

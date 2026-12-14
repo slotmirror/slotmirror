@@ -2431,26 +2431,27 @@ export async function setCalendarEventsWrite(
   open: boolean,
   checked?: boolean,
 ): Promise<void> {
-  const updated = await env.DB.prepare(
-    `UPDATE calendars SET events_write = ?2
-     WHERE id = ?1 AND events_write <> ?2 AND (?2 = 0 OR can_edit = 1)
-       AND account_id IN (SELECT id FROM accounts WHERE user_id = ?3)
-     RETURNING account_id AS accountId`,
-  )
-    .bind(calendarId, open ? 1 : 0, user.id)
-    .first<{ accountId: string }>();
-  if (!updated) {
-    if (checked) throw new EditorConflict();
-    return;
-  }
-  // IDs only: the calendar name is the account's or the user's own label.
-  await recordAudit(env.DB, {
-    orgId: user.orgId,
-    userId: user.id,
-    accountId: updated.accountId,
-    kind: open ? "calendar_writes_opened" : "calendar_writes_closed",
-    detail: { calendarId },
-  });
+  // One batch, so that the change and its audit row stand or fall together. The row depends on
+  // the update through `changes()`: a no-op leaves none. A failed insert rolls the update back.
+  const [update] = await env.DB.batch([
+    env.DB.prepare(
+      `UPDATE calendars SET events_write = ?2
+       WHERE id = ?1 AND events_write <> ?2 AND (?2 = 0 OR can_edit = 1)
+         AND account_id IN (SELECT id FROM accounts WHERE user_id = ?3)`,
+    ).bind(calendarId, open ? 1 : 0, user.id),
+    // IDs only: the calendar name is the account's or the user's own label.
+    env.DB.prepare(
+      `INSERT INTO audit_events (org_id, user_id, account_id, kind, detail)
+       SELECT ?1, ?2, account_id, ?3, ?4 FROM calendars WHERE id = ?5 AND changes() > 0`,
+    ).bind(
+      user.orgId,
+      user.id,
+      open ? "calendar_writes_opened" : "calendar_writes_closed",
+      JSON.stringify({ calendarId }),
+      calendarId,
+    ),
+  ]);
+  if (!update?.meta.changes && checked) throw new EditorConflict();
 }
 
 /**

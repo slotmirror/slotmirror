@@ -219,6 +219,105 @@ describe("Graph updateEvent", () => {
     expect(writes(calls)).toEqual([]);
   });
 
+  describe("on the default properties of GET event", () => {
+    /** The default properties that Graph documents for GET event, plus the marker expansion. */
+    function defaults(overrides: Record<string, unknown> = {}, expansion = true) {
+      return {
+        "@odata.context": "https://graph.microsoft.com/v1.0/$metadata#users('u')/events/$entity",
+        "@odata.etag": 'W/"abc"',
+        id: "ev1",
+        createdDateTime: "2026-12-01T08:00:00.0000000Z",
+        lastModifiedDateTime: "2026-12-02T08:00:00.0000000Z",
+        changeKey: "abc",
+        categories: [],
+        transactionId: null,
+        originalStartTimeZone: "UTC",
+        originalEndTimeZone: "UTC",
+        iCalUId: "040000008200E00074C5B7101A82E008",
+        reminderMinutesBeforeStart: 15,
+        isReminderOn: true,
+        hasAttachments: false,
+        subject: "Planning",
+        bodyPreview: "",
+        importance: "normal",
+        sensitivity: "normal",
+        isAllDay: false,
+        isCancelled: false,
+        isOrganizer: true,
+        responseRequested: true,
+        seriesMasterId: null,
+        showAs: "busy",
+        type: "singleInstance",
+        webLink: "https://outlook.office.com/owa/?itemid=ev1",
+        isOnlineMeeting: false,
+        recurrence: null,
+        responseStatus: { response: "organizer", time: "0001-01-01T00:00:00Z" },
+        body: { contentType: "html", content: "" },
+        start: { dateTime: "2026-12-15T09:00:00.0000000", timeZone: "UTC" },
+        end: { dateTime: "2026-12-15T10:00:00.0000000", timeZone: "UTC" },
+        location: { displayName: "", locationType: "default" },
+        locations: [],
+        attendees: [],
+        organizer: { emailAddress: { name: "Me", address: "me@example.com" } },
+        ...(expansion ? { singleValueExtendedProperties: [] } : {}),
+        ...overrides,
+      };
+    }
+
+    const update = (answer: unknown) => {
+      const calls = providerCalls((call) =>
+        call.method === "GET" ? Response.json(answer) : Response.json({ id: "ev1" }),
+      );
+      const result = new GraphCalendar("token").updateEvent(
+        "cal",
+        "ev1",
+        { subject: "x" },
+        NO_BLOCKS,
+        "UTC",
+      );
+      return { calls, result };
+    };
+
+    it("lets a plain single event through", async () => {
+      const { calls, result } = update(defaults());
+      await expect(result).resolves.toEqual({ id: "ev1" });
+      expect(writes(calls)).toHaveLength(1);
+    });
+
+    it.each([
+      [
+        "a block with the current marker",
+        defaults({ ...marked(MARKER_PROPERTY_ID) }),
+        "slotmirror_block",
+      ],
+      [
+        "a block with the legacy marker",
+        defaults({ ...marked(LEGACY_MARKER_PROPERTY_ID) }),
+        "slotmirror_block",
+      ],
+      ["a series master", defaults({ type: "seriesMaster" }), "series_master"],
+      [
+        "an event with attendees",
+        defaults({ attendees: [{ type: "required", emailAddress: { address: "a@example.com" } }] }),
+        "has_attendees",
+      ],
+      ["a cancelled event", defaults({ isCancelled: true }), "cancelled"],
+    ])("refuses %s", async (_name, answer, code) => {
+      const { calls, result } = update(answer);
+      await expect(result).rejects.toMatchObject({ code });
+      expect(writes(calls)).toEqual([]);
+    });
+
+    it("treats an answer without the marker expansion as not a block", async () => {
+      // Today's behaviour: the guard reads the marker only from the expansion. If Graph drops it,
+      // the event counts as not a block. The issuance rule, which gives no ID for a block, is the
+      // main guard, and the recent writes of the rules catch a block before this read.
+      const { calls, result } = update(defaults({}, false));
+      await expect(result).resolves.toEqual({ id: "ev1" });
+      expect(writes(calls)).toHaveLength(1);
+    });
+  });
+
   it("refuses an event that the recent writes name, also when Graph drops the marker", async () => {
     // The answer has no marker property, as if Graph dropped the expansion.
     const calls = providerCalls((call) =>

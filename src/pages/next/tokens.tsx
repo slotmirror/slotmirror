@@ -155,8 +155,11 @@ function accessText(
   const events = access.events && active.events;
   const freebusy = !events && (access.events || access.freebusy) && active.freebusy;
   let reads = readsText(text, { ...access, events, freebusy }, active.sync, writes);
-  if (access.events && !active.events) reads = `${reads}. ${text.eventsReadOff}`;
-  else if (!access.events && access.freebusy && !active.freebusy) {
+  if (access.events && !active.events) {
+    // Event access includes free/busy: with its flag off too, the credential reads neither.
+    const off = active.freebusy ? text.eventsReadOff : text.eventsAndFreeBusyReadOff;
+    reads = `${reads}. ${off}`;
+  } else if (!access.events && access.freebusy && !active.freebusy) {
     reads = `${reads}. ${text.freeBusyReadOff}`;
   }
   if (!access.eventsWrite) return reads;

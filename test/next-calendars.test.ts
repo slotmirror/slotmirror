@@ -991,6 +991,24 @@ describe("opening calendars for event writes", () => {
     ]);
   });
 
+  it("keeps a calendar closed if its audit row cannot be written", async () => {
+    const { user, z } = await setup("ncal-w-atomic");
+    await env.DB.exec(
+      "CREATE TRIGGER fail_write_audit BEFORE INSERT ON audit_events " +
+        "WHEN NEW.kind = 'calendar_writes_opened' " +
+        "BEGIN SELECT RAISE(ABORT, 'audit refused'); END",
+    );
+    try {
+      await expect(setCalendarEventsWrite(env, user, `${z}-cal`, true)).rejects.toThrow();
+    } finally {
+      await env.DB.exec("DROP TRIGGER fail_write_audit");
+    }
+    expect(await opened(user.id)).toEqual([]);
+    // Control: without the failing trigger the same call opens the calendar.
+    await setCalendarEventsWrite(env, user, `${z}-cal`, true);
+    expect(await opened(user.id)).toEqual([`${z}-cal`]);
+  });
+
   it("never opens a read-only calendar, also when called past the page", async () => {
     const { user, z } = await setup("ncal-w-direct");
     await env.DB.prepare("UPDATE calendars SET can_edit = 0 WHERE id = ?").bind(`${z}-side`).run();

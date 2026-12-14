@@ -686,6 +686,8 @@ export class AccountSync extends DurableObject<Env> {
   private sourceCache = new Map<string, { at: number; events: Promise<SourceEvent[]> }>();
   /** The last queued provider call. See `client()`. */
   private providerQueue: Promise<unknown> = Promise.resolve();
+  /** The event writes that this instance runs now, by request key, with their input hash. */
+  private runningWrites = new Map<string, string>();
   /**
    * Provider reads of this instance so far. A step compares the count before and after its reads;
    * see `batchBudget`. Reads of a request during the step count too: they leave fewer batches.
@@ -1629,9 +1631,31 @@ export class AccountSync extends DurableObject<Env> {
         const seen = replayOf(records, requestKey, request.input);
         if (seen.kind === "replay") return { done: seen.done, replayed: true };
         if (seen.kind !== "new") return { conflict: seen.kind };
+        // A write that waits long in the provider queue outlives its stored record. This instance
+        // still runs it, and a record that stayed behind after a restart has no entry here.
+        const running = this.runningWrites.get(requestKey);
+        if (running !== undefined)
+          return { conflict: running === request.input ? "running" : "reused" };
         records[requestKey] = { input: request.input, at: now };
-        await this.ctx.storage.put(EVENT_WRITES_KEY, records);
+        this.runningWrites.set(requestKey, request.input);
+        try {
+          await this.ctx.storage.put(EVENT_WRITES_KEY, records);
+        } catch (error) {
+          this.runningWrites.delete(requestKey);
+          throw error;
+        }
       }
+      try {
+        return await this.writeClaimed(request, now);
+      } finally {
+        if (requestKey) this.runningWrites.delete(requestKey);
+      }
+    });
+  }
+
+  private async writeClaimed(request: EventWriteRequest, now: number): Promise<EventWriteOutcome> {
+    const { requestKey } = request;
+    {
       const day = new Date(now).toISOString().slice(0, 10);
       if (!(await claimEventWrite(this.env.DB, request.userId, day))) {
         await this.forgetWriteRecord(requestKey);
@@ -1657,7 +1681,7 @@ export class AccountSync extends DurableObject<Env> {
         await this.ctx.storage.put(EVENT_WRITES_KEY, records);
       }
       return { done, replayed: false };
-    });
+    }
   }
 
   private async forgetWriteRecord(requestKey: string | undefined): Promise<void> {
