@@ -650,6 +650,34 @@ describe("a credential that holds a read scope", () => {
     }
   });
 
+  it("says that event and free/busy reads are off while both flags are off", async () => {
+    const { cookie, id } = await withReadToken({ events: true });
+    const bothOff = { ...eventsOff, ...freeBusyOff };
+    for (const [language, messages] of [
+      ["en", en],
+      ["de", de],
+    ] as const) {
+      const panel = await pageOf(bothOff, `/tokens?k=${id}`, cookie, language);
+      expect(panel, language).toContain(messages.next.tokens.eventsAndFreeBusyReadOff);
+      expect(panel, language).not.toContain(messages.next.tokens.readOnlyEvents);
+      expect(panel, language).not.toContain(messages.next.tokens.readOnlyFreeBusy);
+    }
+    // Control: with only the events flag off, free/busy stays usable and the text says so.
+    const eventsOnlyOff = await pageOf(eventsOff, `/tokens?k=${id}`, cookie);
+    expect(eventsOnlyOff).toContain(text.eventsReadOff);
+    expect(eventsOnlyOff).not.toContain(text.eventsAndFreeBusyReadOff);
+  });
+
+  it("marks event access as off while the flag is on but the role cannot read events", async () => {
+    const { cookie, id } = await withReadToken({ events: true });
+    await env.DB.prepare("UPDATE orgs SET mcp_for_members = 'off' WHERE id = ?")
+      .bind(DEFAULT_ORG_ID)
+      .run();
+    const panel = await pageOf({}, `/tokens?k=${id}`, cookie);
+    expect(panel).not.toContain(text.readOnlyEvents);
+    expect(panel).toContain(text.eventsAndFreeBusyReadOff);
+  });
+
   it("keeps event access active while only the free/busy flag is off", async () => {
     const { cookie, id } = await withReadToken({ events: true });
     const list = await pageOf(freeBusyOff, "/tokens", cookie);
