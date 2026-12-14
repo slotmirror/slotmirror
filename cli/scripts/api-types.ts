@@ -93,6 +93,12 @@ function withFlagOnlyPropertiesOptional(full: Schema, readOnly: Schema, where: s
       ),
     };
   }
+  if (JSON.stringify(full.enum) !== JSON.stringify(readOnly.enum)) {
+    throw new Error(`${where}: the enum values of the two documents differ`);
+  }
+  if (JSON.stringify(full.const) !== JSON.stringify(readOnly.const)) {
+    throw new Error(`${where}: the const value of the two documents differs`);
+  }
   if (full.type !== readOnly.type) {
     throw new Error(`${where}: type ${full.type} differs from ${readOnly.type} in openapi.json`);
   }
@@ -115,7 +121,8 @@ function withFlagOnlyPropertiesOptional(full: Schema, readOnly: Schema, where: s
   for (const name of Object.keys(base)) {
     if (!(name in properties)) throw new Error(`${where}.${name}: only in openapi.json`);
   }
-  const required = (full.required ?? []).filter((name) => name in base);
+  const baseRequired = new Set(readOnly.required ?? []);
+  const required = (full.required ?? []).filter((name) => baseRequired.has(name));
   return { ...full, properties, required };
 }
 
