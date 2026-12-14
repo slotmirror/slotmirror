@@ -1,1 +1,7 @@
+# If SLOTMIRROR_HOOK_RUNNER names an executable, the checks run through it instead of on this machine,
+# for example on a build host. It gets the worktree path, then the package scripts, and must exit
+# non-zero if one of them fails.
+if [ -n "${SLOTMIRROR_HOOK_RUNNER:-}" ]; then
+  exec "$SLOTMIRROR_HOOK_RUNNER" "$(git rev-parse --show-toplevel)" format:check lint typecheck
+fi
 pnpm format:check && pnpm lint && pnpm typecheck
