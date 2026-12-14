@@ -178,8 +178,7 @@ export function createClient(options: ClientOptions): SlotmirrorClient {
   }
   const transport: Fetch = options.fetch ?? ((request) => globalThis.fetch(request));
   const timeoutMs = options.timeoutMs ?? DEFAULT_TIMEOUT_MS;
-  // AbortSignal.timeout() runs in each call. It throws for a fraction or a value above the
-  // maximum, and a timer would turn a larger value into 1 ms.
+  // A timer turns a fraction into a whole number and a value above the maximum into 1 ms.
   if (!Number.isInteger(timeoutMs) || timeoutMs < 0 || timeoutMs > MAX_TIMEOUT_MS) {
     throw new TypeError(
       `The timeout must be a whole number of milliseconds from 0 to ${MAX_TIMEOUT_MS}.`,
@@ -200,11 +199,14 @@ export function createClient(options: ClientOptions): SlotmirrorClient {
     if (options.userAgent) headers["user-agent"] = options.userAgent;
     // Outside the try: only an error of the transport becomes a network error with its message.
     // "manual", not "error": workerd refuses "error". A redirect ends the call below.
-    const request = new Request(url, {
-      headers,
-      redirect: "manual",
-      signal: AbortSignal.timeout(timeoutMs),
-    });
+    // A timer of our own, not AbortSignal.timeout(): Node holds a timeout signal only weakly, and
+    // a Request follows its signal only weakly, so after a garbage collection the call never ends.
+    const controller = new AbortController();
+    const request = new Request(url, { headers, redirect: "manual", signal: controller.signal });
+    const timer = setTimeout(
+      () => controller.abort(new DOMException("The call timed out.", "TimeoutError")),
+      timeoutMs,
+    );
     let response: Response;
     let body: string;
     try {
@@ -212,6 +214,8 @@ export function createClient(options: ClientOptions): SlotmirrorClient {
       body = await response.text();
     } catch (error) {
       return { ok: false, error: { kind: "network", message: networkMessage(error) } };
+    } finally {
+      clearTimeout(timer);
     }
     // A browser hides a redirect as type "opaqueredirect"; workerd's types do not know it.
     const type: string = response.type;
