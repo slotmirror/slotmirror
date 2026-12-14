@@ -8,8 +8,20 @@ import {
   type SlotmirrorClient,
 } from "./client/index.ts";
 import { COMMANDS, UsageError, type Command } from "./commands/index.ts";
-import { TOKEN_VARIABLE, URL_VARIABLE, type CredentialStore } from "./credentials.ts";
+import {
+  CredentialError,
+  TOKEN_VARIABLE,
+  URL_VARIABLE,
+  type Credentials,
+  type CredentialStore,
+} from "./credentials.ts";
 import { EXIT, PROBLEM_EXIT } from "./exit-codes.ts";
+import {
+  isSessionCommand,
+  runSession,
+  SESSION_COMMANDS,
+  type SessionPorts,
+} from "./login/index.ts";
 import { plain } from "./table.ts";
 import { VERSION } from "./version.ts";
 
@@ -28,6 +40,8 @@ export interface RunDependencies {
   readFile?(path: string): Promise<string>;
   /** The text of standard input, for `--body-file -`. */
   readStdin?(): Promise<string>;
+  /** The ports of `login` and `logout`. Without them, both exit 2. */
+  session?: SessionPorts;
 }
 
 const GLOBAL_OPTIONS: OptionSpecs = {
@@ -37,7 +51,8 @@ const GLOBAL_OPTIONS: OptionSpecs = {
 };
 
 function usage(): string[] {
-  const width = Math.max(...COMMANDS.map((command) => command.name.length));
+  const all = [...SESSION_COMMANDS, ...COMMANDS];
+  const width = Math.max(...all.map((command) => command.name.length));
   return [
     "Usage: slotmirror <command> [options]",
     "",
@@ -46,7 +61,7 @@ function usage(): string[] {
     "to write, and a deployment with the matching flag.",
     "",
     "Commands:",
-    ...COMMANDS.map((command) => `  ${command.name.padEnd(width)}  ${command.summary}`),
+    ...all.map((command) => `  ${command.name.padEnd(width)}  ${command.summary}`),
     "",
     "Options:",
     ...optionHelp(GLOBAL_OPTIONS),
@@ -54,6 +69,8 @@ function usage(): string[] {
     "Environment:",
     `  ${URL_VARIABLE}    Address of the deployment, for example https://sync.example.com`,
     `  ${TOKEN_VARIABLE}  Personal API token, from "API tokens" in slotmirror`,
+    "",
+    `Without ${TOKEN_VARIABLE}, the command uses the sign-in of \`slotmirror login\`.`,
     "",
     "Run `slotmirror <command> --help` for the options of a command.",
   ];
@@ -82,6 +99,7 @@ function report(
   error: ApiError,
   json: boolean,
   origin: string,
+  credentials: Credentials,
   command: Command,
   deps: RunDependencies,
 ): number {
@@ -94,7 +112,9 @@ function report(
       const refusal = isErrorCode(code) ? command.refusals[code] : undefined;
       const hint =
         code === "unauthorized"
-          ? ` Check ${TOKEN_VARIABLE}.`
+          ? credentials.source === "login"
+            ? ` Run \`slotmirror login --url ${origin}\` again.`
+            : ` Check ${TOKEN_VARIABLE}.`
           : refusal === undefined
             ? ""
             : ` ${refusal}`;
@@ -145,6 +165,7 @@ async function readSource(source: string, deps: RunDependencies): Promise<string
 
 export async function run(argv: readonly string[], deps: RunDependencies): Promise<number> {
   const [name] = argv;
+  if (isSessionCommand(name)) return runSession(name, argv.slice(1), deps.session, deps);
   const matched = commandOf(argv);
   if (!matched) {
     const global = parseArgs(argv, GLOBAL_OPTIONS);
@@ -184,14 +205,26 @@ export async function run(argv: readonly string[], deps: RunDependencies): Promi
     return EXIT.ok;
   }
 
-  const { url, token } = await deps.credentials.read();
+  let credentials: Credentials;
+  try {
+    credentials = await deps.credentials.read();
+  } catch (error) {
+    if (!(error instanceof CredentialError)) throw error;
+    deps.stderr(`slotmirror: ${plain(error.message)}\n`);
+    return error.exitCode;
+  }
+  const { url, token } = credentials;
   if (!url) {
-    deps.stderr(`slotmirror: set ${URL_VARIABLE} to the address of the deployment.\n`);
+    deps.stderr(
+      `slotmirror: set ${URL_VARIABLE} to the address of the deployment, or run ` +
+        "`slotmirror login --url <address>`.\n",
+    );
     return EXIT.usage;
   }
   if (!token) {
     deps.stderr(
-      `slotmirror: set ${TOKEN_VARIABLE} to a personal API token from "API tokens" in slotmirror.\n`,
+      `slotmirror: set ${TOKEN_VARIABLE} to a personal API token from "API tokens" in slotmirror, ` +
+        "or run `slotmirror login`.\n",
     );
     return PROBLEM_EXIT.unauthorized;
   }
@@ -228,7 +261,9 @@ export async function run(argv: readonly string[], deps: RunDependencies): Promi
     );
     return EXIT.usage;
   }
-  if (!outcome.ok) return report(outcome.error, json, new URL(url).origin, command, deps);
+  if (!outcome.ok) {
+    return report(outcome.error, json, new URL(url).origin, credentials, command, deps);
+  }
   if (json) {
     deps.stdout(withNewline(outcome.body));
     return EXIT.ok;

@@ -482,7 +482,7 @@
             "patterns": [
               {
                 "group": ["node:*"],
-                "message": "The REST client and the commands use web APIs only, so that they run in a Worker and a browser too. Only cli/src/bin.ts uses Node."
+                "message": "The REST client and the commands use web APIs only, so that they run in a Worker and a browser too. Node APIs go into cli/src/node/, which only cli/src/bin.ts imports."
               }
             ]
           }
@@ -491,17 +491,17 @@
           "error",
           {
             "name": "process",
-            "message": "The REST client and the commands use web APIs only, so that they run in a Worker and a browser too. Only cli/src/bin.ts uses Node."
+            "message": "The REST client and the commands use web APIs only, so that they run in a Worker and a browser too. Node APIs go into cli/src/node/, which only cli/src/bin.ts imports."
           },
           {
             "name": "Buffer",
-            "message": "The REST client and the commands use web APIs only, so that they run in a Worker and a browser too. Only cli/src/bin.ts uses Node."
+            "message": "The REST client and the commands use web APIs only, so that they run in a Worker and a browser too. Node APIs go into cli/src/node/, which only cli/src/bin.ts imports."
           }
         ]
       }
     },
     {
-      "files": ["cli/src/bin.ts"],
+      "files": ["cli/src/bin.ts", "cli/src/node/**"],
       "rules": {
         "no-restricted-imports": "off",
         "no-restricted-globals": "off"

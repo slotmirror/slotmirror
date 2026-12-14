@@ -22,7 +22,12 @@ node cli/dist/bin.js --help
 
 ## Sign in
 
-The command needs the address of your deployment and a personal token from **API tokens**:
+The command needs the address of your deployment and a token. There are two ways to give it one:
+
+- `slotmirror login` signs you in through the browser and keeps the sign-in in the system keychain.
+  Use it on your own computer.
+- `SLOTMIRROR_URL` and `SLOTMIRROR_TOKEN` hold the address and a personal token from **API tokens**.
+  Use them for scripts, CI, agents and machines without a browser, such as a server over SSH.
 
 ```sh
 export SLOTMIRROR_URL=https://sync.example.com
@@ -31,7 +36,73 @@ export SLOTMIRROR_TOKEN=sm_pat_...
 
 The API must be on for the deployment (`MCP_ENABLED=1`). The token goes over HTTPS only; plain HTTP
 works only for a deployment on your own machine, such as `http://localhost:8787`. The command never
-prints the token and follows no redirect, so that the token goes only to the address you set.
+prints a token and follows no redirect, so that the token goes only to the address you set.
+
+If `SLOTMIRROR_TOKEN` is set, the command uses it with `SLOTMIRROR_URL` and reads no keychain. Without
+it, the command uses the stored sign-in of the address in `SLOTMIRROR_URL`, or, if that is not set
+either, the sign-in of your last `slotmirror login`.
+
+### Login
+
+```sh
+slotmirror login --url https://sync.example.com
+```
+
+The command opens the consent page of the deployment in your browser and prints its address, in case
+no browser starts. It waits up to 5 minutes for your decision on `http://127.0.0.1` at a port that the
+system picks. The sign-in is an OAuth grant of the deployment: it shows as "slotmirror CLI" next to
+your API tokens, and you can end it there.
+
+| Option               | Meaning                                                                              |
+| -------------------- | ------------------------------------------------------------------------------------ |
+| `--url`              | Address of the deployment. Required                                                  |
+| `--write`            | Also ask for the write scopes that the deployment offers: sync control, event writes |
+| `--insecure-storage` | Store the sign-in in a file instead of the keychain, see [Storage](#storage)         |
+
+The consent page decides what the sign-in may do. Its boxes for free and busy times, events, sync
+control and event writes start unticked, also with `--write`. The command prints the scopes that the
+grant got.
+
+The access token lasts one hour. A command renews it when less than a minute is left, so you do not
+notice it. A grant lasts at most 90 days, or 30 days without use; then run `slotmirror login` again. A
+new login to the same deployment ends the grant of the earlier one.
+
+The browser and the command must run on the same machine, because the consent page sends its answer to
+`127.0.0.1`. Over SSH, use `SLOTMIRROR_TOKEN`.
+
+Sign in only on a machine that you do not share with other users at the same time. While the browser
+opens, other users of the machine can see the sign-in address in the process list, and could send an
+answer of their own account to the waiting command.
+
+### Storage
+
+| System  | Where the sign-in goes                                                                                |
+| ------- | ----------------------------------------------------------------------------------------------------- |
+| macOS   | The login keychain, service `slotmirror`, through `/usr/bin/security`                                 |
+| Linux   | The Secret Service (GNOME Keyring, KWallet) through `secret-tool`, from the package `libsecret-tools` |
+| Windows | No keychain yet. Use `--insecure-storage` or `SLOTMIRROR_TOKEN`                                       |
+
+Each deployment has one entry, named by its address. Programs that run as your user can read it, as
+with every keychain entry of a command-line tool. The token never stands in the argument list of a
+process: it goes to `security` and `secret-tool` on standard input. A keychain that does not answer
+within 20 seconds, such as a locked keyring without a desktop session, fails the command.
+
+`--insecure-storage` puts the sign-in in `$XDG_CONFIG_HOME/slotmirror/credentials.json` (by default
+`~/.config/slotmirror/credentials.json`; on Windows `%APPDATA%\slotmirror\credentials.json`). The
+folder is readable only by you (0700), the file too (0600), but the file is not encrypted: anyone who
+can read your files can use the sign-in. The command warns each time it uses the file. Without the
+option, a missing keychain fails the login; the command never falls back to the file by itself.
+
+### Logout
+
+```sh
+slotmirror logout                                   # the last sign-in
+slotmirror logout --url https://sync.example.com
+```
+
+The command ends the grant at the deployment (token revocation, RFC 7009) and deletes the sign-in from
+the keychain and from the credentials file. If the deployment cannot be reached, it deletes the sign-in
+anyway and says so; the grant then ends by itself, or you end it next to your API tokens.
 
 ## Commands
 
@@ -186,9 +257,9 @@ slotmirror status --json | jq '.rules[] | select(.state != "ok")'
 | ---- | ----------------------------------------------------------------------------------------------------------------------------------- |
 | 0    | The answer was printed                                                                                                              |
 | 1    | The address answered, but not as the slotmirror REST API, or redirected                                                             |
-| 2    | A wrong command, option or address, or `SLOTMIRROR_URL` is not set                                                                  |
+| 2    | A wrong command, option or address, or no address: neither `SLOTMIRROR_URL` nor a sign-in                                           |
 | 3    | `invalid_arguments`: the API refused an option value, for example a wrong date                                                      |
-| 4    | `unauthorized`: no token, a token with a space or line break, or an unknown token                                                   |
+| 4    | `unauthorized`: no token, a token with a space or line break, an unknown token, or a sign-in that ended                             |
 | 5    | `forbidden`: an admin turned the API off for members, or the token may not read or write what the command needs                     |
 | 6    | `not_found`: the API or the resource is off on this deployment, a write is not offered, or the rule, calendar or event is not yours |
 | 7    | `method_not_allowed`: for a write, the deployment does not offer it                                                                 |
@@ -198,6 +269,8 @@ slotmirror status --json | jq '.rules[] | select(.state != "ok")'
 | 11   | No answer: the address did not resolve, refused the connection or timed out                                                         |
 | 12   | An error of the API with a code that this version of the CLI does not know yet                                                      |
 | 13   | `conflict`: an event write is refused, for example for an event with attendees. The message names the `reason`                      |
+| 14   | `login` did not finish: declined in the browser, no answer within 5 minutes, or an answer that does not belong to this sign-in      |
+| 15   | The keychain or the credentials file could not be read or written, or there is no keychain and no `--insecure-storage`              |
 
 Codes 3 to 10 and 13 are the codes of the [API's errors](/docs/rest-api/#errors). If the API adds a code,
 an older CLI exits with 12 and prints the error as it does for the other codes. New exit codes may
