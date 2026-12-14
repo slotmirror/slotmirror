@@ -38,6 +38,7 @@ Local secrets live in `.dev.vars` (copy `.dev.vars.example`). Never commit `.dev
 | `src/api/openapi.ts`              | OpenAPI 3.1 document from the catalog; `openapi:generate` writes `openapi.json`   |
 | `cli/`                            | The `slotmirror` CLI on the REST API; `cli/src/client/` is the typed client (SDK) |
 | `src/mcp.ts`, `src/read-model.ts` | MCP endpoint: protocol, and the fields that tools may show                        |
+| `src/mcp-sync-control.ts`         | MCP tools that change the sync: trigger_sync, pause_rule, resume_rule             |
 | `src/rule-control.ts`             | Pause, resume and sync requests, for the rules page and the sync control tools    |
 | `src/permissions.ts`              | Actions, roles and credentials as a permitkit policy; `can` decides through it    |
 | `src/availability.ts`             | Free/busy and free time from event times: pure, no I/O                            |

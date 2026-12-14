@@ -345,6 +345,7 @@ export const en = {
     readsFreeBusy: "Reads free/busy",
     sync: "Also start syncs, and pause or resume my rules. A pause can remove the blocks that a rule wrote.",
     controlsSync: "Controls sync",
+    controlsSyncOff: "Sync control off",
     name: "Name",
     lifetime: "Valid for",
     days: (count: number) => `${count} days`,
@@ -377,6 +378,8 @@ export const en = {
     readsLabel: "Can read",
     notYou: "Not you?",
     asks: (name: string) => `“${name}” wants to read your slotmirror data.`,
+    /** The lead while the page offers a box that lets the app change the sync. */
+    asksWithSync: (name: string) => `“${name}” wants to connect to your slotmirror data.`,
     can: [
       "Your connected accounts and whether one needs reconnecting.",
       "Your rules, with their detail level and which filters are on.",

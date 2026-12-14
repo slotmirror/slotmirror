@@ -82,7 +82,7 @@ export function ConsentPage(props: {
   return (
     <PublicLayout
       title={t.consent.title}
-      lead={t.consent.asks(name)}
+      lead={props.offerSync ? t.consent.asksWithSync(name) : t.consent.asks(name)}
       mark={<AppPair appName={props.appName} />}
       // The page has no account menu, so the footer carries the language switch. Its links reload
       // this request with ?lang=, as on the sign-in page.
@@ -96,7 +96,7 @@ export function ConsentPage(props: {
       </dl>
       <h2 class="pub-subtitle pub-can-title">
         {t.consent.readsLabel}
-        <Tag>{t.consent.readOnly}</Tag>
+        {props.offerSync ? null : <Tag>{t.consent.readOnly}</Tag>}
       </h2>
       <ul class="pub-checks">
         {text.can.map((line) => (

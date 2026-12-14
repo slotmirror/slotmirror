@@ -382,6 +382,32 @@ describe("pages outside the app, in the new design", () => {
     }
   });
 
+  it("does not call the grant read only while the consent offers the sync box", async () => {
+    for (const locale of LOCALES) {
+      const { t } = i18nFor(locale);
+      const render = (offerSync: boolean) =>
+        html(
+          <ConsentPage
+            user={USER}
+            appName="A"
+            returnsTo="h.example"
+            resume="/oauth/authorize?x=1"
+            ticket="t"
+            offerSync={offerSync}
+          />,
+          locale,
+        );
+      const without = await render(false);
+      expect(without, locale).toContain(escaped(t.consent.readOnly));
+      expect(without, locale).toContain(escaped(t.consent.asks("A")));
+      const withSync = await render(true);
+      expect(withSync, locale).toContain(escaped(t.consent.sync));
+      expect(withSync, locale).not.toContain(escaped(t.consent.readOnly));
+      expect(withSync, locale).not.toContain(escaped(t.consent.asks("A")));
+      expect(withSync, locale).toContain(escaped(t.consent.asksWithSync("A")));
+    }
+  });
+
   it("shows the setup names as code to copy, not as fields to type into", async () => {
     const out = await html(previewPage("setup", "", USER));
     const fields = [...out.matchAll(/<input\b[^>]*readonly[^>]*>/g)].map((match) => match[0]);
