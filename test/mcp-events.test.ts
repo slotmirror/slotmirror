@@ -192,6 +192,8 @@ describe("who may call list_events", () => {
       "list_rules",
       "get_sync_status",
       "list_events",
+      "get_free_busy",
+      "find_free_time",
     ]);
     expect(await toolNames(plainToken)).toEqual([
       "list_accounts",

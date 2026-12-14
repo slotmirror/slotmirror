@@ -92,7 +92,7 @@ import {
   type BatchResult,
 } from "./sync/throttle";
 import { carrier, log, resumeRequest, startRequest, type Carrier } from "./telemetry";
-import type { ExistingBlock, SourceEvent, SyncPlan } from "./sync/types";
+import type { EventTimes, ExistingBlock, SourceEvent, SyncPlan } from "./sync/types";
 import { decryptJson, encryptJson } from "./token-crypto";
 import { detailLevelFor } from "./detail-policy";
 import { accountSync } from "./durable";
@@ -358,6 +358,11 @@ export type CompareRead =
   | { kind: "events"; events: SourceEvent[] }
   | { kind: "throttled"; retryAfterMs: number }
   | { kind: "unavailable" };
+
+/** A comparison read reduced to the times of its events, see `readEventTimes`. */
+export type TimesRead =
+  | { kind: "events"; events: EventTimes[] }
+  | Exclude<CompareRead, { kind: "events" }>;
 
 /**
  * Durable Object storage prefix of start markers, `runStarted:<ruleId>:<runId>`. A real run writes
@@ -1497,6 +1502,30 @@ export class AccountSync extends DurableObject<Env> {
         throw error;
       }
     });
+  }
+
+  /**
+   * The comparison read, reduced to the times of the events, for `get_free_busy` and
+   * `find_free_time`. Subject, location, body and categories stay in this instance.
+   */
+  async readEventTimes(
+    remoteCalendarId: string,
+    window: { start: Date; end: Date },
+    from?: Carrier,
+  ): Promise<TimesRead> {
+    const read = await this.readCompareEvents(remoteCalendarId, window, from);
+    if (read.kind !== "events") return read;
+    return {
+      kind: "events",
+      events: read.events.map(({ start, end, allDay, showAs, declined, isMirror }) => ({
+        start,
+        end,
+        allDay,
+        showAs,
+        declined,
+        isMirror,
+      })),
+    };
   }
 
   /** Milliseconds left of the current provider penalty, or 0. */

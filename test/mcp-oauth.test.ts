@@ -205,7 +205,7 @@ describe("discovery", () => {
       expect(await response.json()).toMatchObject({
         resource,
         authorization_servers: [BASE],
-        scopes_supported: ["mcp:read", "mcp:events"],
+        scopes_supported: ["mcp:read", "mcp:freebusy", "mcp:events"],
         bearer_methods_supported: ["header"],
       });
     }
@@ -249,7 +249,7 @@ describe("discovery", () => {
       response_types_supported: ["code"],
       grant_types_supported: ["authorization_code", "refresh_token"],
       code_challenge_methods_supported: ["S256"],
-      scopes_supported: ["mcp:read", "mcp:events"],
+      scopes_supported: ["mcp:read", "mcp:freebusy", "mcp:events"],
       authorization_response_iss_parameter_supported: true,
     });
   });
@@ -1527,6 +1527,59 @@ describe("event access", () => {
     expect(await toolsOf(tokens.access_token)).not.toContain("list_events");
   });
 
+  it("offers an unticked free/busy box, also while the deployment does not offer events", async () => {
+    const { cookie } = await signIn("owner@example.com");
+    const client = await registeredClient();
+    const flow: Flow = {
+      clientId: client.client_id,
+      verifier: newVerifier(),
+      redirectUri: LOOPBACK,
+    };
+    const { html } = await consent(cookie, flow);
+    expect(html.match(/type="checkbox" name="freebusy" value="1"/g)?.length).toBe(2);
+    expect(html).not.toMatch(/name="freebusy"[^>]*checked/);
+    const query = authorizeQuery(flow, await challengeOf(flow.verifier));
+    const off = await fetchWith({ MCP_EVENTS_ENABLED: "" }, `/oauth/authorize?${query}`, {
+      headers: { cookie },
+    });
+    expect(await off.text()).toContain('name="freebusy"');
+  });
+
+  it("offers no free/busy box and grants none without MCP_FREEBUSY_ENABLED=1", async () => {
+    const { cookie } = await signIn("owner@example.com");
+    const client = await registeredClient();
+    const flow: Flow = {
+      clientId: client.client_id,
+      verifier: newVerifier(),
+      redirectUri: LOOPBACK,
+    };
+    const query = authorizeQuery(flow, await challengeOf(flow.verifier));
+    const off = await fetchWith({ MCP_FREEBUSY_ENABLED: "" }, `/oauth/authorize?${query}`, {
+      headers: { cookie },
+    });
+    const html = await off.text();
+    expect(html).not.toContain('name="freebusy"');
+    expect(html).toContain('name="events"');
+    const forced = await allow({ freebusy: "1" }, { MCP_FREEBUSY_ENABLED: "" });
+    expect(forced.tokens.scope).toBe("mcp:read");
+  });
+
+  it("grants free/busy only if the user ticks its box, without the events flag", async () => {
+    const times = await allow({ freebusy: "1" }, { MCP_EVENTS_ENABLED: "" });
+    expect(times.tokens.scope).toBe("mcp:read mcp:freebusy");
+    const tools = await toolsOf(times.tokens.access_token);
+    expect(tools).toContain("get_free_busy");
+    expect(tools).toContain("find_free_time");
+    expect(tools).not.toContain("list_events");
+    const odd = await allow({ freebusy: "on" });
+    expect(odd.tokens.scope).toBe("mcp:read");
+    expect(await toolsOf(odd.tokens.access_token)).not.toContain("get_free_busy");
+    const both = await allow({ freebusy: "1", events: "1" });
+    expect(both.tokens.scope).toBe("mcp:read mcp:freebusy mcp:events");
+    const renewed = (await (await refresh(both.flow, both.tokens.refresh_token)).json()) as Tokens;
+    expect(renewed.scope).toBe("mcp:read mcp:freebusy mcp:events");
+  });
+
   it("ignores the scope a client asks for: only the box grants events", async () => {
     const { cookie } = await signIn("owner@example.com");
     const client = await registeredClient();
@@ -1535,7 +1588,9 @@ describe("event access", () => {
       verifier: newVerifier(),
       redirectUri: LOOPBACK,
     };
-    const { ticket } = await consent(cookie, flow, { scope: "mcp:read mcp:events" });
+    const { ticket } = await consent(cookie, flow, {
+      scope: "mcp:read mcp:freebusy mcp:events",
+    });
     if (!ticket) throw new Error("no ticket");
     const decided = await postForm(
       "/oauth/authorize",

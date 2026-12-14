@@ -3,7 +3,7 @@
   "info": {
     "title": "slotmirror REST API",
     "version": "1",
-    "description": "Read-only access to the data of one user of a slotmirror deployment: accounts, calendars, sync rules, sync status and, if allowed, calendar events. Each resource answers as the MCP tool named by its `operationId`, with the same fields and limits.",
+    "description": "Read-only access to the data of one user of a slotmirror deployment: accounts, calendars, sync rules, sync status and, if allowed, free/busy times and calendar events. Each resource answers as the MCP tool named by its `operationId`, with the same fields and limits.",
     "license": {
       "name": "AGPL-3.0-only",
       "identifier": "AGPL-3.0-only"
@@ -785,6 +785,421 @@
         }
       }
     },
+    "/freebusy": {
+      "get": {
+        "operationId": "get_free_busy",
+        "summary": "Busy times",
+        "description": "Show when the user is busy across all source calendars of all connected accounts, for a window of up to 31 days (default: today). `busy` joins the events of all calendars where they overlap or touch; times carry the offset of `timeZone`, and each `end` is exclusive. Events shown as free and declined events do not count. Every other event counts as busy, also a tentative, out-of-office or working-elsewhere one. An all-day event counts by how it shows, from midnight to midnight in `timeZone`. Blocks that slotmirror wrote count too. The answer holds times only, no titles. A calendar that cannot be read is named in `errors`, and its busy time is missing.",
+        "parameters": [
+          {
+            "name": "start",
+            "in": "query",
+            "required": false,
+            "description": "Start of the window: a date (YYYY-MM-DD, midnight in timeZone) or a date and time with an offset. Default: today 00:00 in timeZone.",
+            "schema": {
+              "type": "string",
+              "maxLength": 40
+            }
+          },
+          {
+            "name": "end",
+            "in": "query",
+            "required": false,
+            "description": "End of the window, exclusive, in the same forms. Default: one day after start. At most 31 days after start.",
+            "schema": {
+              "type": "string",
+              "maxLength": 40
+            }
+          },
+          {
+            "name": "timeZone",
+            "in": "query",
+            "required": false,
+            "description": "IANA time zone for dates, working hours and the times in the answer, for example Europe/Vienna. Default: the zone of the user's working hours, else UTC.",
+            "schema": {
+              "type": "string",
+              "maxLength": 64
+            }
+          },
+          {
+            "name": "accounts",
+            "in": "query",
+            "required": false,
+            "description": "Only these accounts, by ID or email address, as list_accounts names them.",
+            "schema": {
+              "type": "array",
+              "maxItems": 25,
+              "items": {
+                "type": "string",
+                "maxLength": 320
+              }
+            }
+          },
+          {
+            "name": "calendars",
+            "in": "query",
+            "required": false,
+            "description": "Only these calendars, by name or ID.",
+            "schema": {
+              "type": "array",
+              "maxItems": 25,
+              "items": {
+                "type": "string",
+                "maxLength": 320
+              }
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Busy times",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$schema": "https://json-schema.org/draft/2020-12/schema",
+                  "type": "object",
+                  "properties": {
+                    "start": {
+                      "type": "string"
+                    },
+                    "end": {
+                      "type": "string"
+                    },
+                    "timeZone": {
+                      "type": "string"
+                    },
+                    "busy": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "start": {
+                            "type": "string"
+                          },
+                          "end": {
+                            "type": "string"
+                          }
+                        },
+                        "required": [
+                          "start",
+                          "end"
+                        ],
+                        "additionalProperties": false
+                      }
+                    },
+                    "errors": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "accountId": {
+                            "type": "string"
+                          },
+                          "calendar": {
+                            "type": "string"
+                          },
+                          "code": {
+                            "type": "string",
+                            "enum": [
+                              "reconnect",
+                              "throttled",
+                              "gone",
+                              "failed"
+                            ]
+                          },
+                          "retryAfterSeconds": {
+                            "type": "number"
+                          }
+                        },
+                        "required": [
+                          "accountId",
+                          "calendar",
+                          "code"
+                        ],
+                        "additionalProperties": false
+                      }
+                    },
+                    "truncated": {
+                      "type": "boolean"
+                    },
+                    "calendarsTruncated": {
+                      "type": "boolean"
+                    }
+                  },
+                  "required": [
+                    "start",
+                    "end",
+                    "timeZone",
+                    "busy",
+                    "errors",
+                    "truncated",
+                    "calendarsTruncated"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/invalid_arguments"
+          },
+          "401": {
+            "$ref": "#/components/responses/unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/not_found"
+          },
+          "429": {
+            "$ref": "#/components/responses/limit"
+          },
+          "500": {
+            "$ref": "#/components/responses/failed"
+          },
+          "503": {
+            "$ref": "#/components/responses/not_ready"
+          }
+        }
+      }
+    },
+    "/free-time": {
+      "get": {
+        "operationId": "find_free_time",
+        "summary": "Free time",
+        "description": "Find free time of at least `durationMinutes` (5 to 480) across all source calendars of all connected accounts, for a window of up to 31 days (default: today). Give `workStart` and `workEnd` (HH:MM in `timeZone`) and `workDays` to search only within working hours. Each entry in `free` is a whole free stretch, sorted by start: a meeting fits anywhere inside it. Busy time counts as for `get_free_busy`. A calendar that cannot be read is named in `errors`; its busy time is missing, so `free` may hold it.",
+        "parameters": [
+          {
+            "name": "start",
+            "in": "query",
+            "required": false,
+            "description": "Start of the window: a date (YYYY-MM-DD, midnight in timeZone) or a date and time with an offset. Default: today 00:00 in timeZone.",
+            "schema": {
+              "type": "string",
+              "maxLength": 40
+            }
+          },
+          {
+            "name": "end",
+            "in": "query",
+            "required": false,
+            "description": "End of the window, exclusive, in the same forms. Default: one day after start. At most 31 days after start.",
+            "schema": {
+              "type": "string",
+              "maxLength": 40
+            }
+          },
+          {
+            "name": "timeZone",
+            "in": "query",
+            "required": false,
+            "description": "IANA time zone for dates, working hours and the times in the answer, for example Europe/Vienna. Default: the zone of the user's working hours, else UTC.",
+            "schema": {
+              "type": "string",
+              "maxLength": 64
+            }
+          },
+          {
+            "name": "accounts",
+            "in": "query",
+            "required": false,
+            "description": "Only these accounts, by ID or email address, as list_accounts names them.",
+            "schema": {
+              "type": "array",
+              "maxItems": 25,
+              "items": {
+                "type": "string",
+                "maxLength": 320
+              }
+            }
+          },
+          {
+            "name": "calendars",
+            "in": "query",
+            "required": false,
+            "description": "Only these calendars, by name or ID.",
+            "schema": {
+              "type": "array",
+              "maxItems": 25,
+              "items": {
+                "type": "string",
+                "maxLength": 320
+              }
+            }
+          },
+          {
+            "name": "durationMinutes",
+            "in": "query",
+            "required": true,
+            "description": "The length of the meeting in minutes. Each free stretch is at least this long.",
+            "schema": {
+              "type": "integer",
+              "minimum": 5,
+              "maximum": 480
+            }
+          },
+          {
+            "name": "workStart",
+            "in": "query",
+            "required": false,
+            "description": "Start of the working hours in timeZone, HH:MM. Together with workEnd. Without both, free time can lie at any hour.",
+            "schema": {
+              "type": "string",
+              "maxLength": 5
+            }
+          },
+          {
+            "name": "workEnd",
+            "in": "query",
+            "required": false,
+            "description": "End of the working hours in timeZone, HH:MM, or 24:00. After workStart.",
+            "schema": {
+              "type": "string",
+              "maxLength": 5
+            }
+          },
+          {
+            "name": "workDays",
+            "in": "query",
+            "required": false,
+            "description": "Only these weekdays, for example mon to fri. Default: every day.",
+            "schema": {
+              "type": "array",
+              "maxItems": 7,
+              "items": {
+                "type": "string",
+                "enum": [
+                  "mon",
+                  "tue",
+                  "wed",
+                  "thu",
+                  "fri",
+                  "sat",
+                  "sun"
+                ]
+              }
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Free time",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$schema": "https://json-schema.org/draft/2020-12/schema",
+                  "type": "object",
+                  "properties": {
+                    "start": {
+                      "type": "string"
+                    },
+                    "end": {
+                      "type": "string"
+                    },
+                    "timeZone": {
+                      "type": "string"
+                    },
+                    "durationMinutes": {
+                      "type": "number"
+                    },
+                    "free": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "start": {
+                            "type": "string"
+                          },
+                          "end": {
+                            "type": "string"
+                          }
+                        },
+                        "required": [
+                          "start",
+                          "end"
+                        ],
+                        "additionalProperties": false
+                      }
+                    },
+                    "errors": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "accountId": {
+                            "type": "string"
+                          },
+                          "calendar": {
+                            "type": "string"
+                          },
+                          "code": {
+                            "type": "string",
+                            "enum": [
+                              "reconnect",
+                              "throttled",
+                              "gone",
+                              "failed"
+                            ]
+                          },
+                          "retryAfterSeconds": {
+                            "type": "number"
+                          }
+                        },
+                        "required": [
+                          "accountId",
+                          "calendar",
+                          "code"
+                        ],
+                        "additionalProperties": false
+                      }
+                    },
+                    "truncated": {
+                      "type": "boolean"
+                    },
+                    "calendarsTruncated": {
+                      "type": "boolean"
+                    }
+                  },
+                  "required": [
+                    "start",
+                    "end",
+                    "timeZone",
+                    "durationMinutes",
+                    "free",
+                    "errors",
+                    "truncated",
+                    "calendarsTruncated"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/invalid_arguments"
+          },
+          "401": {
+            "$ref": "#/components/responses/unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/not_found"
+          },
+          "429": {
+            "$ref": "#/components/responses/limit"
+          },
+          "500": {
+            "$ref": "#/components/responses/failed"
+          },
+          "503": {
+            "$ref": "#/components/responses/not_ready"
+          }
+        }
+      }
+    },
     "/openapi.json": {
       "get": {
         "operationId": "get_openapi_document",
@@ -889,7 +1304,7 @@
         }
       },
       "forbidden": {
-        "description": "The user or the credential may not read this resource: an admin turned the API off for members, or the credential was not allowed to read events.",
+        "description": "The user or the credential may not read this resource: an admin turned the API off for members, or the credential was not allowed to read events or free/busy times.",
         "content": {
           "application/problem+json": {
             "schema": {

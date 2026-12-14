@@ -3,7 +3,7 @@ import { bodyLimit } from "hono/body-limit";
 import { setCookie } from "hono/cookie";
 import { cors } from "hono/cors";
 import type { AppEnv } from "../app-env";
-import { mcpEnabled, mcpEventsEnabled, setupStatus } from "../config";
+import { mcpEnabled, mcpEventsEnabled, mcpFreeBusyEnabled, setupStatus } from "../config";
 import { i18nFromContext } from "../i18n";
 import {
   addressKey,
@@ -11,12 +11,11 @@ import {
   authorizationServerMetadata,
   checkAuthorizeRequest,
   clientRedirect,
-  EVENTS_GRANT_SCOPE,
   exchangeCode,
   findClient,
+  grantScope,
   issueCode,
   MAX_GRANTS_PER_USER,
-  OAUTH_SCOPE,
   oauthIssuer,
   otherGrantCount,
   protectedResourceMetadata,
@@ -161,6 +160,11 @@ function offersEvents(c: Context<AppEnv>, user: SignedInUser): boolean {
   return mcpEventsEnabled(c.env) && can(user, "events:read");
 }
 
+/** Whether the consent page offers to let the app read busy and free times. */
+function offersFreeBusy(c: Context<AppEnv>, user: SignedInUser): boolean {
+  return mcpFreeBusyEnabled(c.env) && can(user, "freebusy:read");
+}
+
 function problem(c: Context<AppEnv>, status: 400 | 409, message: string) {
   const { t } = i18nFromContext(c);
   return render(
@@ -216,6 +220,7 @@ oauthPages.get("/authorize", async (c) => {
       resume={path}
       ticket={await signConsentTicket(c.env, user.id, request)}
       offerEvents={offersEvents(c, user)}
+      offerFreeBusy={offersFreeBusy(c, user)}
     />,
   );
 });
@@ -242,6 +247,7 @@ oauthPages.post("/authorize", async (c) => {
   // Events only on the user's own choice, never because the client asked for the scope: the box
   // starts unticked, and the deployment must offer it now, not only when the page was shown.
   const events = form.events === "1" && offersEvents(c, user);
-  const code = await issueCode(c.env.DB, user, ticket, events ? EVENTS_GRANT_SCOPE : OAUTH_SCOPE);
+  const freebusy = form.freebusy === "1" && offersFreeBusy(c, user);
+  const code = await issueCode(c.env.DB, user, ticket, grantScope({ freebusy, events }));
   return c.redirect(clientRedirect(ticket.redirect, issuer, { code, state: ticket.state }));
 });

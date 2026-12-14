@@ -440,3 +440,81 @@ describe("tokens and apps that read events", () => {
     });
   });
 });
+
+describe("tokens and apps that read free/busy times", () => {
+  it("offers the box unticked, also while the deployment does not offer events", async () => {
+    const { cookie } = await signIn(MEMBER);
+    for (const [language, messages] of [
+      ["en", en],
+      ["de", de],
+    ] as const) {
+      const html = await (await get("/tokens?new=1", cookie, language)).text();
+      expect(html).toContain(messages.tokens.freebusy);
+      expect(html.match(/type="checkbox" name="freebusy" value="1"/g)).toHaveLength(1);
+      expect(html).not.toMatch(/name="freebusy"[^>]*checked/);
+    }
+    const off = await fetchWith({ MCP_EVENTS_ENABLED: "" }, "/tokens?new=1", {
+      headers: { cookie },
+    });
+    const offHtml = await off.text();
+    expect(offHtml).toContain(en.tokens.freebusy);
+    expect(offHtml).not.toContain(en.tokens.events);
+  });
+
+  it("offers no box and grants no free/busy without MCP_FREEBUSY_ENABLED=1", async () => {
+    const { cookie, user } = await signIn(MEMBER);
+    const off = { MCP_FREEBUSY_ENABLED: "" };
+    const html = await (await fetchWith(off, "/tokens?new=1", { headers: { cookie } })).text();
+    expect(html).not.toContain('name="freebusy"');
+    expect(html).toContain('name="events"');
+    await fetchWith(off, "/tokens", {
+      method: "POST",
+      headers: { cookie, origin: BASE, "content-type": "application/x-www-form-urlencoded" },
+      body: new URLSearchParams({ name: "forced", days: "30", freebusy: "1" }),
+    });
+    const listed = await listApiTokens(env.DB, user.id);
+    expect(listed.map((token) => [token.name, token.freebusy])).toEqual([["forced", false]]);
+  });
+
+  it("grants free/busy only on the exact tick, and marks the token in its row and panel", async () => {
+    const { cookie, user } = await signIn(MEMBER);
+    await post("/tokens", cookie, { name: "times", days: "30", freebusy: "1" });
+    await post("/tokens", cookie, { name: "odd value", days: "30", freebusy: "on" });
+    await post("/tokens", cookie, { name: "plain", days: "30" });
+    const listed = await listApiTokens(env.DB, user.id);
+    expect(
+      Object.fromEntries(listed.map((token) => [token.name, [token.freebusy, token.events]])),
+    ).toEqual({ times: [true, false], "odd value": [false, false], plain: [false, false] });
+    const scope = await env.DB.prepare("SELECT scope FROM api_tokens WHERE name = 'times'").first<{
+      scope: string;
+    }>();
+    expect(scope?.scope).toBe("read freebusy");
+    for (const token of listed) {
+      const query = `k=${token.id}`;
+      const html = await (await get(`/tokens?${query}`, cookie)).text();
+      const open = html.indexOf(`href="/tokens?${query}"`);
+      const row = html.slice(open, html.indexOf("</li>", open));
+      expect(row.includes(en.tokens.readsFreeBusy), token.name).toBe(token.name === "times");
+      expect(html.includes(text.readOnlyFreeBusy), token.name).toBe(token.name === "times");
+    }
+  });
+
+  it("marks an app with event access as reading events, which includes free/busy", async () => {
+    const { cookie, user } = await signIn(MEMBER);
+    const both = await connectApp(user.id, "Both");
+    const times = await connectApp(user.id, "Times");
+    await env.DB.batch([
+      env.DB.prepare(
+        "UPDATE oauth_grants SET scope = 'mcp:read mcp:freebusy mcp:events' WHERE id = ?",
+      ).bind(both),
+      env.DB.prepare("UPDATE oauth_grants SET scope = 'mcp:read mcp:freebusy' WHERE id = ?").bind(
+        times,
+      ),
+    ]);
+    const bothHtml = await (await get(`/tokens?a=${both}`, cookie)).text();
+    expect(bothHtml).toContain(text.readOnlyEvents);
+    const timesHtml = await (await get(`/tokens?a=${times}`, cookie)).text();
+    expect(timesHtml).toContain(text.readOnlyFreeBusy);
+    expect(timesHtml).not.toContain(text.readOnlyEvents);
+  });
+});

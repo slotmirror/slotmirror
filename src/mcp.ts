@@ -5,7 +5,7 @@ import { apiMessages, authenticate, callErrorText, invokeOperation, OPERATIONS }
 import type { Operation } from "./api";
 import type { AppEnv } from "./app-env";
 import { APP_NAME } from "./brand";
-import { mcpEnabled, mcpEventsEnabled, setupStatus } from "./config";
+import { mcpEnabled, permissionOffered, setupStatus } from "./config";
 import { OAUTH_SCOPE, oauthIssuer, resourceMetadataUrl } from "./mcp-oauth";
 import type { Messages } from "./i18n";
 import { can } from "./permissions";
@@ -55,7 +55,8 @@ const SERVER_INFO = () => ({ name: APP_NAME, version: buildVersionLabel() ?? "de
 /**
  * The tools the request may see and call. A tool the user may not call does not exist. Both the
  * user's role and the credential decide: a token or app that the user did not allow to read events
- * does not see `list_events`, and neither does any credential without MCP_EVENTS_ENABLED=1.
+ * does not see `list_events`, and neither does any credential without MCP_EVENTS_ENABLED=1. The same
+ * holds for the free/busy tools and MCP_FREEBUSY_ENABLED=1.
  */
 function toolsOf(c: Context<AppEnv>): Operation[] {
   return OPERATIONS.filter((tool) => mayCall(c, tool));
@@ -66,7 +67,7 @@ function mayCall(c: Context<AppEnv>, tool: Operation): boolean {
   const user = c.get("user");
   const credential = c.get("credential");
   if (!user || !credential) throw new Error("the MCP route requires a user and a credential");
-  if (tool.permission === "events:read" && !mcpEventsEnabled(c.env)) return false;
+  if (!permissionOffered(c.env, tool.permission)) return false;
   return can(user, tool.permission, credential);
 }
 

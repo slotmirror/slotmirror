@@ -29,6 +29,7 @@ export const TEST_BINDINGS = {
   DEV_SIGN_IN_AS: "",
   MCP_ENABLED: "1",
   MCP_EVENTS_ENABLED: "1",
+  MCP_FREEBUSY_ENABLED: "1",
   MAX_DETAIL_TO_EXTERNAL: "title",
   MAX_DETAIL_FROM_EXTERNAL: "busy",
   SESSION_SECRET: "test-session-secret-at-least-32-characters",

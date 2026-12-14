@@ -189,6 +189,30 @@ export function mcpEventsEnabled(
   return mcpEnabled(env) && env?.MCP_EVENTS_ENABLED === "1";
 }
 
+/**
+ * The MCP tools `get_free_busy` and `find_free_time` and the choice to allow them exist only with
+ * MCP_FREEBUSY_ENABLED=1 and MCP_ENABLED=1. Without it, no credential reads free/busy times, also
+ * one that a user allowed while it was on, or one with event access.
+ */
+export function mcpFreeBusyEnabled(
+  env: { MCP_ENABLED?: string; MCP_FREEBUSY_ENABLED?: string } | undefined,
+): boolean {
+  return mcpEnabled(env) && env?.MCP_FREEBUSY_ENABLED === "1";
+}
+
+/**
+ * Whether the deployment offers the tools that need `permission`. Event and free/busy reads have
+ * their own flag; every other tool exists whenever MCP does.
+ */
+export function permissionOffered(
+  env: { MCP_ENABLED?: string; MCP_EVENTS_ENABLED?: string; MCP_FREEBUSY_ENABLED?: string },
+  permission: string,
+): boolean {
+  if (permission === "events:read") return mcpEventsEnabled(env);
+  if (permission === "freebusy:read") return mcpFreeBusyEnabled(env);
+  return true;
+}
+
 export type Provider = "microsoft" | "google";
 
 /** Product names stay untranslated. */

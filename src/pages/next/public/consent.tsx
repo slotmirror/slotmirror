@@ -57,6 +57,8 @@ export function ConsentPage(props: {
   ticket: string;
   /** Offer a box that also lets the app read calendar events. It starts unticked. */
   offerEvents?: boolean;
+  /** Offer a box that also lets the app read busy and free times. It starts unticked. */
+  offerFreeBusy?: boolean;
 }) {
   const { t } = useI18n();
   const text = t.next.auth.consent;
@@ -64,6 +66,7 @@ export function ConsentPage(props: {
   const decision = (held: boolean) => (
     <>
       <input type="hidden" name="ticket" value={props.ticket} />
+      {props.offerFreeBusy ? <FreeBusyChoice /> : null}
       {props.offerEvents ? <EventsChoice /> : null}
       <button type="submit" name="decision" value="allow" class="btn btn-primary" disabled={held}>
         {t.consent.allow}
@@ -126,6 +129,17 @@ export function ConsentPage(props: {
         </form>
       </noscript>
     </PublicLayout>
+  );
+}
+
+/** The box that also lets the app read busy and free times. Each of the two forms carries its own. */
+function FreeBusyChoice() {
+  const { t } = useI18n();
+  return (
+    <label class="pub-opt-in">
+      <input type="checkbox" name="freebusy" value="1" />
+      <span>{t.consent.freebusy}</span>
+    </label>
   );
 }
 

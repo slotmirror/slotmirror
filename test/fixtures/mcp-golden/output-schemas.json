@@ -415,5 +415,141 @@
     },
     "required": ["start", "end", "timeZone", "events", "errors", "truncated", "calendarsTruncated"],
     "additionalProperties": false
+  },
+  "get_free_busy": {
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "type": "object",
+    "properties": {
+      "start": {
+        "type": "string"
+      },
+      "end": {
+        "type": "string"
+      },
+      "timeZone": {
+        "type": "string"
+      },
+      "busy": {
+        "type": "array",
+        "items": {
+          "type": "object",
+          "properties": {
+            "start": {
+              "type": "string"
+            },
+            "end": {
+              "type": "string"
+            }
+          },
+          "required": ["start", "end"],
+          "additionalProperties": false
+        }
+      },
+      "errors": {
+        "type": "array",
+        "items": {
+          "type": "object",
+          "properties": {
+            "accountId": {
+              "type": "string"
+            },
+            "calendar": {
+              "type": "string"
+            },
+            "code": {
+              "type": "string",
+              "enum": ["reconnect", "throttled", "gone", "failed"]
+            },
+            "retryAfterSeconds": {
+              "type": "number"
+            }
+          },
+          "required": ["accountId", "calendar", "code"],
+          "additionalProperties": false
+        }
+      },
+      "truncated": {
+        "type": "boolean"
+      },
+      "calendarsTruncated": {
+        "type": "boolean"
+      }
+    },
+    "required": ["start", "end", "timeZone", "busy", "errors", "truncated", "calendarsTruncated"],
+    "additionalProperties": false
+  },
+  "find_free_time": {
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "type": "object",
+    "properties": {
+      "start": {
+        "type": "string"
+      },
+      "end": {
+        "type": "string"
+      },
+      "timeZone": {
+        "type": "string"
+      },
+      "durationMinutes": {
+        "type": "number"
+      },
+      "free": {
+        "type": "array",
+        "items": {
+          "type": "object",
+          "properties": {
+            "start": {
+              "type": "string"
+            },
+            "end": {
+              "type": "string"
+            }
+          },
+          "required": ["start", "end"],
+          "additionalProperties": false
+        }
+      },
+      "errors": {
+        "type": "array",
+        "items": {
+          "type": "object",
+          "properties": {
+            "accountId": {
+              "type": "string"
+            },
+            "calendar": {
+              "type": "string"
+            },
+            "code": {
+              "type": "string",
+              "enum": ["reconnect", "throttled", "gone", "failed"]
+            },
+            "retryAfterSeconds": {
+              "type": "number"
+            }
+          },
+          "required": ["accountId", "calendar", "code"],
+          "additionalProperties": false
+        }
+      },
+      "truncated": {
+        "type": "boolean"
+      },
+      "calendarsTruncated": {
+        "type": "boolean"
+      }
+    },
+    "required": [
+      "start",
+      "end",
+      "timeZone",
+      "durationMinutes",
+      "free",
+      "errors",
+      "truncated",
+      "calendarsTruncated"
+    ],
+    "additionalProperties": false
   }
 }

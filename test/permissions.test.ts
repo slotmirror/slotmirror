@@ -32,6 +32,8 @@ const EXPECTED: Record<Action, [boolean, boolean, boolean]> = {
   "mcp:write": [false, false, false],
   // The role allows it; the credential and MCP_EVENTS_ENABLED decide too (`scopePermissions`).
   "events:read": [false, true, true],
+  // The role allows it; the credential decides too. No deployment flag: answers hold times only.
+  "freebusy:read": [false, true, true],
   "users:read": [false, false, true],
   "users:manage": [false, false, true],
   "org:audit": [false, false, true],
@@ -79,6 +81,11 @@ describe("can", () => {
     expect(allows("admin", "off", "read", "events:read")).toBe(false);
     expect(allows("admin", "off", "read events", "events:read")).toBe(true);
     expect(allows("member", "off", "read events", "mcp:read")).toBe(false);
+    expect(allows("admin", "off", "read", "freebusy:read")).toBe(false);
+    expect(allows("admin", "off", "read freebusy", "freebusy:read")).toBe(true);
+    expect(allows("admin", "off", "read freebusy", "events:read")).toBe(false);
+    expect(allows("admin", "off", "read events", "freebusy:read")).toBe(true);
+    expect(allows("member", "off", "read freebusy", "freebusy:read")).toBe(false);
     // A credential carries only MCP actions, also for an admin.
     expect(allows("admin", "all", "read events", "users:read")).toBe(false);
     expect(allows("admin", "all", "read events", "mcp:write")).toBe(false);
@@ -86,8 +93,23 @@ describe("can", () => {
 
   it("reads the permissions of a stored scope", () => {
     expect(scopePermissions(["read"])).toEqual(["mcp:read"]);
-    expect(scopePermissions(["read", "events"])).toEqual(["mcp:read", "events:read"]);
-    expect(scopePermissions(["mcp:read", "mcp:events"])).toEqual(["mcp:read", "events:read"]);
+    expect(scopePermissions(["read", "events"])).toEqual([
+      "mcp:read",
+      "events:read",
+      "freebusy:read",
+    ]);
+    expect(scopePermissions(["mcp:read", "mcp:events"])).toEqual([
+      "mcp:read",
+      "events:read",
+      "freebusy:read",
+    ]);
+    expect(scopePermissions(["read", "freebusy"])).toEqual(["mcp:read", "freebusy:read"]);
+    expect(scopePermissions(["mcp:read", "mcp:freebusy"])).toEqual(["mcp:read", "freebusy:read"]);
+    expect(scopePermissions(["read", "freebusy", "events"])).toEqual([
+      "mcp:read",
+      "events:read",
+      "freebusy:read",
+    ]);
     expect(scopePermissions(["write"])).toEqual([]);
   });
 
@@ -160,6 +182,8 @@ describe("route needs", () => {
         "GET /api/v1/accounts",
         "GET /api/v1/calendars",
         "GET /api/v1/events",
+        "GET /api/v1/free-time",
+        "GET /api/v1/freebusy",
         "GET /api/v1/openapi.json",
         "GET /api/v1/rules",
         "GET /api/v1/status",
@@ -182,6 +206,8 @@ describe("route needs", () => {
         "GET /api/v1/accounts",
         "GET /api/v1/calendars",
         "GET /api/v1/events",
+        "GET /api/v1/free-time",
+        "GET /api/v1/freebusy",
         "GET /api/v1/rules",
         "GET /api/v1/status",
         "POST /mcp",

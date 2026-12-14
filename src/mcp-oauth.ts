@@ -1,6 +1,6 @@
 import { recordAudit } from "./audit";
 import { base64url, signPayload, verifyPayload } from "./session";
-import { can, EVENTS_SCOPE, READ_SCOPE, scopePermissions } from "./permissions";
+import { can, EVENTS_SCOPE, FREEBUSY_SCOPE, READ_SCOPE, scopePermissions } from "./permissions";
 import { loadUser, type SignedInUser } from "./users";
 
 /**
@@ -15,8 +15,17 @@ import { loadUser, type SignedInUser } from "./users";
 
 /** The scope that every grant has, and that a client without a choice asks for. */
 export const OAUTH_SCOPE = READ_SCOPE;
-/** The scope of a grant whose user also allowed `list_events` on the consent page. */
-export const EVENTS_GRANT_SCOPE = `${READ_SCOPE} ${EVENTS_SCOPE}`;
+/**
+ * The scope of a grant from the boxes that its user ticked on the consent page: the read scope,
+ * then free/busy and events. Never from the scope that the client asked for.
+ */
+export function grantScope(choice: { freebusy: boolean; events: boolean }): string {
+  return [
+    READ_SCOPE,
+    ...(choice.freebusy ? [FREEBUSY_SCOPE] : []),
+    ...(choice.events ? [EVENTS_SCOPE] : []),
+  ].join(" ");
+}
 export const ACCESS_TOKEN_SECONDS = 3600;
 export const MAX_GRANTS_PER_USER = 10;
 /** New clients per UTC day for the whole deployment. Registration needs no account. */
@@ -92,7 +101,7 @@ export function protectedResourceMetadata(issuer: string, resource: string) {
   return {
     resource,
     authorization_servers: [issuer],
-    scopes_supported: [OAUTH_SCOPE, EVENTS_SCOPE],
+    scopes_supported: [OAUTH_SCOPE, FREEBUSY_SCOPE, EVENTS_SCOPE],
     bearer_methods_supported: ["header"],
     resource_name: "slotmirror",
   };
@@ -111,7 +120,7 @@ export function authorizationServerMetadata(issuer: string) {
     code_challenge_methods_supported: ["S256"],
     token_endpoint_auth_methods_supported: [...AUTH_METHODS],
     revocation_endpoint_auth_methods_supported: [...AUTH_METHODS],
-    scopes_supported: [OAUTH_SCOPE, EVENTS_SCOPE],
+    scopes_supported: [OAUTH_SCOPE, FREEBUSY_SCOPE, EVENTS_SCOPE],
     authorization_response_iss_parameter_supported: true,
   };
 }
@@ -539,7 +548,7 @@ export async function issueCode(
   db: D1Database,
   user: SignedInUser,
   ticket: ConsentTicket,
-  scope: typeof OAUTH_SCOPE | typeof EVENTS_GRANT_SCOPE = OAUTH_SCOPE,
+  scope: string = OAUTH_SCOPE,
   now = Date.now(),
 ): Promise<string> {
   const code = randomValue(CODE_PREFIX);
@@ -1025,6 +1034,8 @@ export interface ConnectedApp {
   refreshedAt: string | null;
   /** The user allowed the app to call `list_events`. */
   events: boolean;
+  /** The app may call `get_free_busy` and `find_free_time`: its user allowed free/busy or events. */
+  freebusy: boolean;
 }
 
 export async function listConnectedApps(
@@ -1032,7 +1043,7 @@ export async function listConnectedApps(
   userId: string,
   now = Date.now(),
 ): Promise<ConnectedApp[]> {
-  const [, listed] = await db.batch<Omit<ConnectedApp, "events"> & { scope: string }>([
+  const [, listed] = await db.batch<Omit<ConnectedApp, "events" | "freebusy"> & { scope: string }>([
     deadGrants(db, userId, now),
     db
       .prepare(
@@ -1042,10 +1053,14 @@ export async function listConnectedApps(
       )
       .bind(userId, MAX_GRANTS_PER_USER),
   ]);
-  return (listed?.results ?? []).map(({ scope, ...app }) => ({
-    ...app,
-    events: scopePermissions(scope.split(" ")).includes("events:read"),
-  }));
+  return (listed?.results ?? []).map(({ scope, ...app }) => {
+    const permissions = scopePermissions(scope.split(" "));
+    return {
+      ...app,
+      events: permissions.includes("events:read"),
+      freebusy: permissions.includes("freebusy:read"),
+    };
+  });
 }
 
 /** End one connection of the user. Return false if the user has no such grant. */

@@ -31,6 +31,8 @@ export const ROUTE_NEEDS: Readonly<Record<string, RouteNeed>> = {
   "GET /api/v1/rules": "mcp:read",
   "GET /api/v1/status": "mcp:read",
   "GET /api/v1/events": "events:read",
+  "GET /api/v1/freebusy": "freebusy:read",
+  "GET /api/v1/free-time": "freebusy:read",
   "GET /.well-known/oauth-protected-resource": "public",
   "GET /.well-known/oauth-protected-resource/mcp": "public",
   "GET /.well-known/oauth-authorization-server": "public",

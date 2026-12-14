@@ -108,6 +108,7 @@ export function previewPage(page: string, variant: string, user: CurrentUser): C
           returnsTo={variant === "long" ? "127.0.0.1:33418" : "claude.ai"}
           resume="/oauth/authorize?client_id=preview"
           offerEvents={variant === "events" || variant === "long"}
+          offerFreeBusy
           ticket="preview-ticket"
         />
       );

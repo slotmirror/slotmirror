@@ -60,21 +60,34 @@ export interface TokensProps {
   problem?: string;
   /** Offer a box that lets a new token read calendar events. It starts unticked. */
   offerEvents?: boolean;
+  /** Offer a box that lets a new token read busy and free times. It starts unticked. */
+  offerFreeBusy?: boolean;
   /** What the user typed into the form after a refusal. */
   draft?: { name: string; days: number };
 }
 
 /**
- * The mark of a token or app that reads events. It stands in the meta, not in the tags: a narrow
- * list hides its tags, and the list of this page is narrow whenever a panel is open.
+ * The mark of a token or app that reads events, or only free/busy times. It stands in the meta,
+ * not in the tags: a narrow list hides its tags, and the list of this page is narrow whenever a
+ * panel is open.
  */
-function ReadsEvents() {
+function ReadsMark(props: { access: { events: boolean; freebusy: boolean } }) {
   const { t } = useI18n();
+  if (!props.access.events && !props.access.freebusy) return null;
   return (
     <span class="adm-scope">
-      <Tag>{t.tokens.readsEvents}</Tag>
+      <Tag>{props.access.events ? t.tokens.readsEvents : t.tokens.readsFreeBusy}</Tag>
     </span>
   );
+}
+
+/** The access row of a token or app panel. Event access includes free/busy. */
+function accessText(
+  text: { readOnly: string; readOnlyEvents: string; readOnlyFreeBusy: string },
+  access: { events: boolean; freebusy: boolean },
+): string {
+  if (access.events) return text.readOnlyEvents;
+  return access.freebusy ? text.readOnlyFreeBusy : text.readOnly;
 }
 
 function Plus() {
@@ -165,7 +178,7 @@ export function TokensPage(props: TokensProps) {
                     }
                     meta={
                       <>
-                        {token.events ? <ReadsEvents /> : null}
+                        <ReadsMark access={token} />
                         <code>{`…${token.lastFour}`}</code>
                       </>
                     }
@@ -213,7 +226,7 @@ export function TokensPage(props: TokensProps) {
                   }
                   meta={
                     <>
-                      {app.events ? <ReadsEvents /> : null}
+                      <ReadsMark access={app} />
                       {text.connectedAt(formatDate(app.createdAt))}
                     </>
                   }
@@ -302,12 +315,20 @@ function NewPanel(props: TokensProps) {
             }))}
           />
         </PropertyRow>
-        {props.offerEvents ? (
+        {props.offerFreeBusy || props.offerEvents ? (
           <PropertyRow label={text.access} stacked>
-            <label class="adm-opt-in">
-              <input type="checkbox" name="events" value="1" />
-              <span>{t.tokens.events}</span>
-            </label>
+            {props.offerFreeBusy ? (
+              <label class="adm-opt-in">
+                <input type="checkbox" name="freebusy" value="1" />
+                <span>{t.tokens.freebusy}</span>
+              </label>
+            ) : null}
+            {props.offerEvents ? (
+              <label class="adm-opt-in">
+                <input type="checkbox" name="events" value="1" />
+                <span>{t.tokens.events}</span>
+              </label>
+            ) : null}
           </PropertyRow>
         ) : null}
         <p class="prop-hint adm-hint">{text.limitsHint(MAX_TOKENS_PER_USER, DAILY_TOOL_CALLS)}</p>
@@ -383,9 +404,7 @@ function TokenPanel(props: TokensProps & { token: ApiToken }) {
         <PropertyRow label={text.endsInLabel}>
           <code>{`…${token.lastFour}`}</code>
         </PropertyRow>
-        <PropertyRow label={text.access}>
-          {token.events ? text.readOnlyEvents : text.readOnly}
-        </PropertyRow>
+        <PropertyRow label={text.access}>{accessText(text, token)}</PropertyRow>
         <PropertyRow label={text.created}>
           <span class="num">{formatDate(token.createdAt)}</span>
         </PropertyRow>
@@ -437,9 +456,7 @@ function AppPanel(props: TokensProps & { app: ConnectedApp }) {
     <Panel title={name} closeHref={tokensHref()}>
       <Section title={text.sectionApp}>
         <PropertyRow label={text.app}>{name}</PropertyRow>
-        <PropertyRow label={text.access}>
-          {app.events ? text.readOnlyEvents : text.readOnly}
-        </PropertyRow>
+        <PropertyRow label={text.access}>{accessText(text, app)}</PropertyRow>
         <PropertyRow label={text.connected}>
           <span class="num">{formatTimestamp(app.createdAt)}</span>
         </PropertyRow>
