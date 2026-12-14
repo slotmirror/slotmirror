@@ -1,5 +1,6 @@
 /**
- * Builds the TypeScript types of the REST API from its OpenAPI document (`src/api/openapi.json`).
+ * Builds the TypeScript types of the REST API from its OpenAPI document with every write
+ * (`src/api/openapi-all-writes.json`).
  * The client in `cli/src/client/` imports the result, `api.gen.ts`, so its types cannot drift from
  * the answers that the Worker serves: `cli/test/api-types.node.test.ts` fails if the file and this
  * function differ, and `pnpm cli:types` rewrites the file.
@@ -13,6 +14,7 @@ interface Schema {
   properties?: Record<string, Schema>;
   required?: string[];
   additionalProperties?: boolean;
+  minLength?: number;
   items?: Schema;
   enum?: unknown[];
   const?: unknown;
@@ -31,20 +33,26 @@ interface Parameter {
 interface OperationObject {
   operationId: string;
   parameters?: Parameter[];
+  requestBody?: { required: boolean; content: Record<string, { schema: Schema }> };
   responses: Record<string, { content?: Record<string, { schema: Schema }> }>;
 }
 
 export interface OpenApiDocument {
-  paths: Record<string, { get: OperationObject }>;
+  paths: Record<string, Partial<Record<Method, OperationObject>>>;
   components: { schemas: { Problem: Schema } };
 }
+
+const METHODS = ["get", "post", "patch", "delete"] as const;
+type Method = (typeof METHODS)[number];
 
 /** Keywords that only annotate or limit a value. They do not change its TypeScript type. */
 const ANNOTATIONS = new Set([
   "$schema",
   "description",
   "title",
+  "minLength",
   "maxLength",
+  "pattern",
   "maxItems",
   "minimum",
   "maximum",
@@ -124,10 +132,19 @@ function objectType(schema: Schema, indent: string, where: string): string {
   return lines.length === 0 ? "Record<string, never>" : `{\n${lines.join("\n")}\n${indent}}`;
 }
 
-function parametersType(parameters: readonly Parameter[], where: string): string {
-  if (parameters.length === 0) return "Record<string, never>";
-  const lines = parameters.map((parameter) => {
-    if (parameter.in !== "query") throw new Error(`${where}: parameter in ${parameter.in}`);
+function parametersType(
+  parameters: readonly Parameter[],
+  location: "query" | "path",
+  where: string,
+): string {
+  const own = parameters.filter((parameter) => {
+    if (parameter.in !== "query" && parameter.in !== "path") {
+      throw new Error(`${where}: parameter in ${parameter.in}`);
+    }
+    return parameter.in === location;
+  });
+  if (own.length === 0) return "Record<string, never>";
+  const lines = own.map((parameter) => {
     const optional = parameter.required ? "" : "?";
     const type = typeOf(parameter.schema, "  ", `${where}.${parameter.name}`);
     return `${comment(parameter.description, "  ")}  ${propertyKey(parameter.name)}${optional}: ${type};`;
@@ -152,32 +169,65 @@ export function generateApiTypes(document: OpenApiDocument): string {
     "/** The codes of the error catalog. Codes are added, never renamed. */",
     `export const ERROR_CODES: readonly Problem["code"][] = ${JSON.stringify(errorCodes(document))};`,
   ];
-  const operations: { name: string; path: string; type: string }[] = [];
+  const operations: {
+    name: string;
+    method: Method;
+    path: string;
+    type: string;
+    body: boolean;
+  }[] = [];
   for (const [path, item] of Object.entries(document.paths)) {
-    const operation = item.get;
-    if (operation.operationId === OPENAPI_OPERATION) continue;
-    const name = operation.operationId;
-    const type = pascalCase(name);
-    const answer = operation.responses["200"]?.content?.["application/json"]?.schema;
-    if (!answer) throw new Error(`${name}: no JSON answer for 200`);
-    blocks.push(
-      "",
-      `/** The query parameters of \`GET ${path}\` (\`${name}\`). */`,
-      `export type ${type}Parameters = ${parametersType(operation.parameters ?? [], name)};`,
-      "",
-      `/** The answer of \`GET ${path}\` (\`${name}\`). */`,
-      `export type ${type}Answer = ${typeOf(answer, "", name)};`,
-    );
-    operations.push({ name, path, type });
+    for (const method of METHODS) {
+      const operation = item[method];
+      if (!operation || operation.operationId === OPENAPI_OPERATION) continue;
+      const name = operation.operationId;
+      const type = pascalCase(name);
+      const verb = `${method.toUpperCase()} ${path}`;
+      const answer = operation.responses["200"]?.content?.["application/json"]?.schema;
+      if (!answer) throw new Error(`${name}: no JSON answer for 200`);
+      const parameters = operation.parameters ?? [];
+      const bodySchema = operation.requestBody?.content["application/json"]?.schema;
+      if (operation.requestBody && !bodySchema) throw new Error(`${name}: no JSON request body`);
+      blocks.push(
+        "",
+        `/** The query parameters of \`${verb}\` (\`${name}\`). */`,
+        `export type ${type}Parameters = ${parametersType(parameters, "query", name)};`,
+        "",
+        `/** The path parameters of \`${verb}\` (\`${name}\`). */`,
+        `export type ${type}PathParameters = ${parametersType(parameters, "path", name)};`,
+      );
+      if (bodySchema) {
+        blocks.push(
+          "",
+          `/** The JSON body of \`${verb}\` (\`${name}\`). */`,
+          `export type ${type}Body = ${typeOf(bodySchema, "", `${name}.body`)};`,
+        );
+      }
+      blocks.push(
+        "",
+        `/** The answer of \`${verb}\` (\`${name}\`). */`,
+        `export type ${type}Answer = ${typeOf(answer, "", name)};`,
+      );
+      operations.push({
+        name,
+        method,
+        path,
+        type,
+        body: bodySchema !== undefined,
+      });
+    }
   }
   blocks.push(
     "",
-    "/** Each operation of the REST API: its path below `/api/v1`, its parameters and its answer. */",
+    "/** Each operation of the REST API: its method and path, its parameters, body and answer. */",
     "export interface Operations {",
-    ...operations.flatMap(({ name, path, type }) => [
+    ...operations.flatMap(({ name, method, path, type, body }) => [
       `  ${name}: {`,
+      `    method: ${JSON.stringify(method.toUpperCase())};`,
       `    path: ${JSON.stringify(path)};`,
       `    parameters: ${type}Parameters;`,
+      `    pathParameters: ${type}PathParameters;`,
+      `    body: ${body ? `${type}Body` : "undefined"};`,
       `    answer: ${type}Answer;`,
       "  };",
     ]),
@@ -185,9 +235,14 @@ export function generateApiTypes(document: OpenApiDocument): string {
     "",
     "export type OperationName = keyof Operations;",
     "",
-    "/** The path of each operation below `/api/v1`. */",
+    "/** The path of each operation below `/api/v1`. `{name}` marks a path parameter. */",
     'export const OPERATION_PATHS: { readonly [N in OperationName]: Operations[N]["path"] } = {',
     ...operations.map(({ name, path }) => `  ${name}: ${JSON.stringify(path)},`),
+    "};",
+    "",
+    "/** The HTTP method of each operation. */",
+    'export const OPERATION_METHODS: { readonly [N in OperationName]: Operations[N]["method"] } = {',
+    ...operations.map(({ name, method }) => `  ${name}: ${JSON.stringify(method.toUpperCase())},`),
     "};",
     "",
   );
