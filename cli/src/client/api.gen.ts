@@ -111,7 +111,7 @@ export type ListEventsParameters = {
   timeZone?: string;
   /** Only these accounts, by ID or email address, as list_accounts names them. */
   accounts?: Array<string>;
-  /** Only calendars with these names. */
+  /** Only these calendars, by name or ID. */
   calendars?: Array<string>;
   /** Only events whose shown title or location contains this text, ignoring case. */
   query?: string;
