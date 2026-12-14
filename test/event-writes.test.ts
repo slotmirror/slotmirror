@@ -14,6 +14,7 @@ import type { AccountSync } from "../src/account-sync";
 import { createApiToken } from "../src/api-tokens";
 import { EVENT_WRITES_PER_DAY } from "../src/config";
 import { encodeEventId } from "../src/event-id";
+import { en } from "../src/i18n/en";
 import {
   CREATE_EVENT_INPUT_SCHEMA,
   createEventInput,
@@ -406,6 +407,40 @@ describe("creating, changing and deleting an event", () => {
     expect(mailbox.writes().map((call) => call.method)).toEqual(["POST", "PATCH", "DELETE"]);
     expect(mailbox.events.size).toBe(0);
     expect((await usage(user.id))?.writes).toBe(3);
+  });
+
+  it("takes the longest texts that the arguments allow, also sent as JSON escapes", async () => {
+    const { writer } = await setUp();
+    graphMailbox();
+    const longest = created({
+      title: "漢".repeat(255),
+      location: "漢".repeat(255),
+      body: "漢".repeat(2_000),
+    });
+    const escaped = JSON.stringify(longest).replace(
+      /[^\x00-\x7f]/g,
+      (char) => `\\u${char.charCodeAt(0).toString(16).padStart(4, "0")}`,
+    );
+    expect(escaped.length).toBeGreaterThan(15_000);
+    const response = await fetchWorker(
+      new Request(`${BASE}/api/v1/events`, {
+        method: "POST",
+        headers: { authorization: `Bearer ${writer}`, "content-type": "application/json" },
+        body: escaped,
+      }),
+      ON,
+    );
+    expect(response.status).toBe(200);
+
+    const tooLarge = await rest(writer, "POST", "/events", {
+      ...created({ requestId: "request-0002" }),
+      padding: " ".repeat(33 * 1024),
+    });
+    expect(tooLarge.status).toBe(400);
+    expect(await tooLarge.json()).toMatchObject({
+      code: "invalid_arguments",
+      detail: en.api.errors.body,
+    });
   });
 
   it("runs through MCP with the same answers", async () => {

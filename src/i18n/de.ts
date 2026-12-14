@@ -380,7 +380,7 @@ export const de: Messages = {
       methodsAllowed: (methods: string) => `Erlaubte Methoden hier: ${methods}.`,
       forbidden: "Diese Zugangsdaten dürfen diese Ressource nicht lesen.",
       forbiddenWrite: "Diese Zugangsdaten dürfen diese Ressource nicht ändern.",
-      body: "Der Body muss leer sein oder ein JSON-Objekt der Argumente, höchstens 4 KB. Er darf kein Argument des Pfads wiederholen.",
+      body: "Der Body muss leer sein oder ein JSON-Objekt der Argumente, höchstens 32 KB. Er darf kein Argument des Pfads wiederholen.",
     },
   },
   tokens: {

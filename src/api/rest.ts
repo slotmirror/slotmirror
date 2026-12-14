@@ -37,8 +37,11 @@ export const REST_BASE = "/api/v1";
 
 const OPENAPI_PATH = "/openapi.json";
 const DAY_MS = 86_400_000;
-/** The body of a write: a few arguments, never more. */
-const MAX_WRITE_BODY_BYTES = 4096;
+/**
+ * The body of a write. The largest event write, with every character of its texts sent as a JSON
+ * `\u` escape, is about 15 KB.
+ */
+const MAX_WRITE_BODY_BYTES = 32 * 1024;
 
 /** The HTTP reason phrase of each code: the `title` of a problem with type `about:blank`. */
 const TITLES: Readonly<Record<ErrorCode, string>> = {

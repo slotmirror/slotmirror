@@ -382,7 +382,7 @@ export const en = {
       methodsAllowed: (methods: string) => `Allowed methods here: ${methods}.`,
       forbidden: "This credential may not read this resource.",
       forbiddenWrite: "This credential may not change this resource.",
-      body: "The body must be empty or a JSON object of the arguments, at most 4 KB. It must not repeat an argument of the path.",
+      body: "The body must be empty or a JSON object of the arguments, at most 32 KB. It must not repeat an argument of the path.",
     },
   },
   tokens: {
