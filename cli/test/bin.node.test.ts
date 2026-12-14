@@ -12,7 +12,8 @@ import { TOKEN } from "./fake-fetch.ts";
 
 const run = promisify(execFile);
 const CLI_DIR = fileURLToPath(new URL("..", import.meta.url));
-const TSC = fileURLToPath(new URL("../../node_modules/.bin/tsc", import.meta.url));
+// The compiler's own script, run by this Node: `.bin/tsc` is a shell shim on Windows.
+const TSC = fileURLToPath(new URL("../../node_modules/typescript/bin/tsc", import.meta.url));
 const BODY = '{"accounts":[],"truncated":false}';
 
 let address = "";
@@ -72,7 +73,13 @@ describe("the slotmirror process", () => {
   it("runs as the JavaScript that the package ships", async () => {
     const out = await mkdtemp(join(tmpdir(), "slotmirror-cli-"));
     try {
-      await run(TSC, ["-p", join(CLI_DIR, "tsconfig.build.json"), "--outDir", out]);
+      await run(process.execPath, [
+        TSC,
+        "-p",
+        join(CLI_DIR, "tsconfig.build.json"),
+        "--outDir",
+        out,
+      ]);
       const ran = await slotmirror(join(out, "bin.js"), ["accounts", "--json"]);
       expect(ran).toEqual({ code: 0, stdout: `${BODY}\n`, stderr: "" });
     } finally {
