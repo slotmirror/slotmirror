@@ -22,6 +22,11 @@ function markerValue(properties: Record<string, string> | undefined): string | u
   return properties?.[GOOGLE_MARKER_KEY] ?? properties?.[LEGACY_GOOGLE_MARKER_KEY];
 }
 
+/** True if the private properties of an event carry a marker: the event is a block. */
+export function hasGoogleMarker(properties: Record<string, string> | undefined): boolean {
+  return markerValue(properties) !== undefined;
+}
+
 const eventTime = z.object({
   date: z.optional(z.string()),
   dateTime: z.optional(z.string()),

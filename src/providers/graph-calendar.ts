@@ -1,6 +1,7 @@
 import * as z from "zod/mini";
 import {
   fromGraphEvent,
+  GRAPH_EVENT_SELECT,
   graphEventSelect,
   graphMarkerValue,
   graphSourceEvent,
@@ -30,6 +31,15 @@ import {
 import { parseEach } from "../schema-issues";
 import { ProviderApiError } from "./provider-error";
 import { outlookCategoryName } from "../sync/category-values";
+import {
+  assertWritable,
+  EventWriteRefused,
+  providerIdempotencyKey,
+  type EventChanges,
+  type EventFields,
+  type EventSpan,
+  type WrittenEvent,
+} from "./event-write";
 import type {
   CalendarClient,
   CalendarInfo,
@@ -88,6 +98,17 @@ const subscriptionListSchema = z.object({
 });
 
 const mailSchema = z.object({ mail: z.optional(z.nullable(z.string())) });
+
+/** The answer of a create or an update: the event, of which only the ID is read. */
+const writtenSchema = z.object({ id: z.string() });
+
+/** The attendees of an event that a write reads first; their content is not read. */
+const attendeesSchema = z.object({
+  attendees: z.optional(z.nullable(z.array(z.unknown()))),
+});
+
+/** `$expand` for the marker and dedup properties of an event. */
+const MARKER_EXPAND = `singleValueExtendedProperties($filter=id eq '${MARKER_PROPERTY_ID}' or id eq '${LEGACY_MARKER_PROPERTY_ID}' or id eq '${DEDUP_PROPERTY_ID}')`;
 
 const scheduleSchema = z.object({
   value: z.array(
@@ -418,6 +439,106 @@ export class GraphCalendar implements CalendarClient {
     return Promise.resolve(null);
   }
 
+  /**
+   * Create a single event in the calendar. Graph keeps `transactionId` and refuses to create a second
+   * event with it, so a create that timed out can be sent again. Without attendees, Graph sends no
+   * invitation.
+   */
+  async createEvent(
+    calendarId: string,
+    fields: EventFields,
+    idempotencyKey: string,
+    allDayZone = "UTC",
+  ): Promise<WrittenEvent> {
+    const response = await graphFetch(
+      `${GRAPH}/me/calendars/${encodeURIComponent(calendarId)}/events`,
+      {
+        method: "POST",
+        headers: { ...this.headers(), "Content-Type": "application/json" },
+        body: JSON.stringify({
+          ...toGraphEvent(fields, allDayZone),
+          transactionId: await providerIdempotencyKey(idempotencyKey),
+        }),
+      },
+      "create",
+    );
+    if (!response.ok) throw await graphError(response, "create");
+    return { id: writtenSchema.parse(await response.json()).id };
+  }
+
+  /** Change a single event or one occurrence, after the guard of `readWriteTarget`. */
+  async updateEvent(
+    _calendarId: string,
+    eventId: string,
+    changes: EventChanges,
+    allDayZone = "UTC",
+  ): Promise<WrittenEvent> {
+    await this.readWriteTarget(eventId);
+    const response = await graphFetch(
+      `${GRAPH}/me/events/${encodeURIComponent(eventId)}`,
+      {
+        method: "PATCH",
+        headers: { ...this.headers(), "Content-Type": "application/json" },
+        body: JSON.stringify(graphEventChanges(changes, allDayZone)),
+      },
+      "update",
+    );
+    if (response.status === 404 || response.status === 410) {
+      throw new EventWriteRefused("not_found");
+    }
+    if (!response.ok) throw await graphError(response, "update");
+    return { id: writtenSchema.parse(await response.json()).id };
+  }
+
+  /**
+   * Delete a single event or one occurrence, after the guard of `readWriteTarget`. An event that is
+   * gone between the guard and the delete counts as deleted.
+   */
+  async deleteEvent(_calendarId: string, eventId: string): Promise<void> {
+    await this.readWriteTarget(eventId);
+    const response = await graphFetch(
+      `${GRAPH}/me/events/${encodeURIComponent(eventId)}`,
+      { method: "DELETE", headers: this.headers() },
+      "delete",
+    );
+    if (!response.ok && response.status !== 404 && response.status !== 410) {
+      throw await graphError(response, "delete");
+    }
+  }
+
+  /**
+   * Read the event that a write would change, and refuse a block, a series master, an event with
+   * attendees and a cancelled one. Graph event IDs are unique in the mailbox, so the calendar is not
+   * part of the path; the caller's event reference binds the ID to its calendar.
+   *
+   * The `$select` is the full list of the sync plus `attendees`: with a short list Graph omits the
+   * expanded marker property, and a block would pass as a user event (see `GRAPH_EVENT_SELECT`).
+   */
+  private async readWriteTarget(eventId: string): Promise<void> {
+    const params = new URLSearchParams({
+      $select: `${GRAPH_EVENT_SELECT},attendees`,
+      $expand: MARKER_EXPAND,
+    });
+    let raw: unknown;
+    try {
+      raw = await this.get(
+        `${GRAPH}/me/events/${encodeURIComponent(eventId)}?${params.toString()}`,
+      );
+    } catch (error) {
+      if (error instanceof GraphError && (error.status === 404 || error.status === 410)) {
+        throw new EventWriteRefused("not_found");
+      }
+      throw error;
+    }
+    const event = parseGraphEvent(raw);
+    assertWritable({
+      cancelled: event.isCancelled === true,
+      isBlock: graphMarkerValue(event.singleValueExtendedProperties) !== undefined,
+      isSeriesMaster: event.type === "seriesMaster",
+      hasOtherAttendees: (attendeesSchema.parse(raw).attendees ?? []).length > 0,
+    });
+  }
+
   private async calendarView(
     calendarId: string,
     window: TimeWindow,
@@ -427,7 +548,7 @@ export class GraphCalendar implements CalendarClient {
       startDateTime: window.start.toISOString(),
       endDateTime: window.end.toISOString(),
       $select: graphEventSelect(fields),
-      $expand: `singleValueExtendedProperties($filter=id eq '${MARKER_PROPERTY_ID}' or id eq '${LEGACY_MARKER_PROPERTY_ID}' or id eq '${DEDUP_PROPERTY_ID}')`,
+      $expand: MARKER_EXPAND,
       $top: String(PAGE_SIZE),
     });
     let url: string | undefined =
@@ -517,10 +638,7 @@ function graphCategories(block: DesiredBlock): string[] {
  * mailbox lies beside the local day. A read under UTC returns the same dates for each zone.
  */
 export function toGraphBlock(block: DesiredBlock, ruleTag: string, allDayZone = "UTC") {
-  const time = (value: string) =>
-    block.allDay
-      ? { dateTime: `${value}T00:00:00`, timeZone: allDayZone }
-      : { dateTime: value.replace(/Z$/, "").replace(/\.\d{3}$/, ""), timeZone: "UTC" };
+  const time = (value: string) => graphTime(value, block.allDay, allDayZone);
   return {
     subject: block.subject,
     start: time(block.start),
@@ -538,5 +656,53 @@ export function toGraphBlock(block: DesiredBlock, ruleTag: string, allDayZone = 
       { id: MARKER_PROPERTY_ID, value: markerValueFor(ruleTag, block) },
       { id: DEDUP_PROPERTY_ID, value: block.dedupKey },
     ],
+  };
+}
+
+/**
+ * A Graph time: midnight in `allDayZone` for an all-day value (`YYYY-MM-DD`), else the UTC instant
+ * without its zone letter and milliseconds, in the zone "UTC".
+ */
+function graphTime(value: string, allDay: boolean, allDayZone: string) {
+  return allDay
+    ? { dateTime: `${value}T00:00:00`, timeZone: allDayZone }
+    : { dateTime: value.replace(/Z$/, "").replace(/\.\d{3}$/, ""), timeZone: "UTC" };
+}
+
+/** Start, end and all-day flag of an event write. */
+function graphTimes(times: EventSpan, allDayZone: string) {
+  return {
+    start: graphTime(times.start, times.allDay, allDayZone),
+    end: graphTime(times.end, times.allDay, allDayZone),
+    isAllDay: times.allDay,
+  };
+}
+
+/**
+ * Graph event body for a user's event. No attendees, so that no invitation goes out, and no
+ * recurrence, so that it is a single event. Reminders stay at the mailbox default.
+ */
+export function toGraphEvent(fields: EventFields, allDayZone = "UTC") {
+  return {
+    subject: fields.subject,
+    ...graphTimes(fields, allDayZone),
+    showAs: fields.showAs,
+    sensitivity: fields.isPrivate ? "private" : "normal",
+    location: { displayName: fields.location },
+    body: { contentType: "text", content: fields.body },
+  };
+}
+
+/** Graph PATCH body for the changes of an update: only the fields that change. */
+export function graphEventChanges(changes: EventChanges, allDayZone = "UTC") {
+  return {
+    ...(changes.subject === undefined ? {} : { subject: changes.subject }),
+    ...(changes.times === undefined ? {} : graphTimes(changes.times, allDayZone)),
+    ...(changes.showAs === undefined ? {} : { showAs: changes.showAs }),
+    ...(changes.isPrivate === undefined
+      ? {}
+      : { sensitivity: changes.isPrivate ? "private" : "normal" }),
+    ...(changes.location === undefined ? {} : { location: { displayName: changes.location } }),
+    ...(changes.body === undefined ? {} : { body: { contentType: "text", content: changes.body } }),
   };
 }

@@ -1,0 +1,244 @@
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { EventWriteRefused, type EventFields } from "../src/providers/event-write";
+import { GraphCalendar, GraphError } from "../src/providers/graph-calendar";
+import {
+  GRAPH_EVENT_SELECT,
+  LEGACY_MARKER_PROPERTY_ID,
+  MARKER_PROPERTY_ID,
+} from "../src/sync/graph-events";
+import { throttleDelayMs } from "../src/sync/throttle";
+import { providerCalls, type ProviderCall } from "./provider-calls";
+
+const TITLE = "Secret board meeting";
+const BODY = "Agenda: layoffs";
+
+const FIELDS: EventFields = {
+  subject: TITLE,
+  start: "2026-12-15T09:00:00.000Z",
+  end: "2026-12-15T10:30:00.000Z",
+  allDay: false,
+  timeZone: "Europe/Vienna",
+  location: "Room 4",
+  body: BODY,
+  showAs: "busy",
+  isPrivate: true,
+};
+
+/** A Graph event as the guard reads it; `overrides` change it. */
+function stored(overrides: Record<string, unknown> = {}) {
+  return {
+    id: "ev1",
+    type: "singleInstance",
+    start: { dateTime: "2026-12-15T09:00:00.0000000", timeZone: "UTC" },
+    end: { dateTime: "2026-12-15T10:00:00.0000000", timeZone: "UTC" },
+    isAllDay: false,
+    isCancelled: false,
+    attendees: [],
+    ...overrides,
+  };
+}
+
+const marked = (id: string) => ({ singleValueExtendedProperties: [{ id, value: "tag.m.h" }] });
+
+const writes = (calls: ProviderCall[]) => calls.filter((call) => call.method !== "GET");
+
+afterEach(() => {
+  vi.restoreAllMocks();
+});
+
+describe("Graph createEvent", () => {
+  it("posts a single event without attendees or recurrence into the calendar", async () => {
+    const calls = providerCalls(() => Response.json({ id: "new1" }, { status: 201 }));
+
+    const written = await new GraphCalendar("token").createEvent("cal/1", FIELDS, "user\u0000r1");
+
+    expect(written).toEqual({ id: "new1" });
+    expect(calls).toHaveLength(1);
+    const [call] = calls;
+    expect(call?.method).toBe("POST");
+    expect(call?.url).toBe("https://graph.microsoft.com/v1.0/me/calendars/cal%2F1/events");
+    expect(call?.headers.authorization).toBe("Bearer token");
+    expect(call?.body).toEqual({
+      subject: TITLE,
+      start: { dateTime: "2026-12-15T09:00:00", timeZone: "UTC" },
+      end: { dateTime: "2026-12-15T10:30:00", timeZone: "UTC" },
+      isAllDay: false,
+      showAs: "busy",
+      sensitivity: "private",
+      location: { displayName: "Room 4" },
+      body: { contentType: "text", content: BODY },
+      transactionId: expect.stringMatching(/^[0-9a-f]{64}$/),
+    });
+  });
+
+  it("sends the same transaction ID for the same key, and another for another key", async () => {
+    const calls = providerCalls(() => Response.json({ id: "new1" }, { status: 201 }));
+    const graph = new GraphCalendar("token");
+
+    await graph.createEvent("cal", FIELDS, "user\u0000r1");
+    await graph.createEvent("cal", FIELDS, "user\u0000r1");
+    await graph.createEvent("cal", FIELDS, "user\u0000r2");
+
+    const ids = calls.map((call) => (call.body as { transactionId: string }).transactionId);
+    expect(ids[0]).toBe(ids[1]);
+    expect(ids[2]).not.toBe(ids[0]);
+  });
+
+  it("writes an all-day event from midnight to midnight in the mailbox zone", async () => {
+    const calls = providerCalls(() => Response.json({ id: "new1" }, { status: 201 }));
+    const allDay = { ...FIELDS, start: "2026-12-15", end: "2026-12-16", allDay: true };
+
+    await new GraphCalendar("token").createEvent("cal", allDay, "k", "W. Europe Standard Time");
+
+    expect(calls[0]?.body).toMatchObject({
+      start: { dateTime: "2026-12-15T00:00:00", timeZone: "W. Europe Standard Time" },
+      end: { dateTime: "2026-12-16T00:00:00", timeZone: "W. Europe Standard Time" },
+      isAllDay: true,
+    });
+  });
+
+  it("throws a throttled GraphError with the wait of Retry-After and makes no second call", async () => {
+    for (const status of [429, 503]) {
+      vi.restoreAllMocks();
+      const calls = providerCalls(
+        () =>
+          new Response(JSON.stringify({ error: { code: "ApplicationThrottled" } }), {
+            status,
+            headers: { "Retry-After": "7" },
+          }),
+      );
+
+      const error = await new GraphCalendar("token")
+        .createEvent("cal", FIELDS, "k")
+        .catch((caught: unknown) => caught);
+
+      expect(error).toBeInstanceOf(GraphError);
+      expect(error).toMatchObject({ status, retryAfterMs: 7000 });
+      expect(throttleDelayMs(error)).toBe(7000);
+      expect(calls).toHaveLength(1);
+    }
+  });
+
+  it("keeps title and body out of the error and the console when the write fails", async () => {
+    const console_ = [
+      vi.spyOn(console, "log").mockImplementation(() => {}),
+      vi.spyOn(console, "warn").mockImplementation(() => {}),
+      vi.spyOn(console, "error").mockImplementation(() => {}),
+    ];
+    // Graph echoes input in some error messages.
+    providerCalls(() =>
+      Response.json(
+        { error: { code: "ErrorInvalidRequest", message: `Bad subject ${TITLE} ${BODY}` } },
+        { status: 400 },
+      ),
+    );
+
+    const error = await new GraphCalendar("token")
+      .createEvent("cal", FIELDS, "k")
+      .catch((caught: unknown) => caught);
+
+    expect(error).toBeInstanceOf(GraphError);
+    expect((error as Error).message).toBe("Graph create failed: 400 ErrorInvalidRequest");
+    const logged = JSON.stringify(console_.map((spy) => spy.mock.calls));
+    expect(logged).not.toContain(TITLE);
+    expect(logged).not.toContain(BODY);
+  });
+});
+
+describe("Graph updateEvent", () => {
+  it("reads the event with the marker and attendees, then patches only the changed fields", async () => {
+    const calls = providerCalls((call) =>
+      call.method === "GET" ? Response.json(stored()) : Response.json({ id: "ev1" }),
+    );
+
+    const written = await new GraphCalendar("token").updateEvent("cal", "ev/1", {
+      subject: "New title",
+      times: { start: "2026-12-16", end: "2026-12-17", allDay: true },
+    });
+
+    expect(written).toEqual({ id: "ev1" });
+    expect(calls.map((call) => call.method)).toEqual(["GET", "PATCH"]);
+    const read = new URL(calls[0]?.url ?? "");
+    expect(read.pathname).toBe("/v1.0/me/events/ev%2F1");
+    expect(read.searchParams.get("$select")).toBe(`${GRAPH_EVENT_SELECT},attendees`);
+    expect(read.searchParams.get("$expand")).toContain(MARKER_PROPERTY_ID);
+    expect(read.searchParams.get("$expand")).toContain(LEGACY_MARKER_PROPERTY_ID);
+    expect(calls[1]?.url).toBe("https://graph.microsoft.com/v1.0/me/events/ev%2F1");
+    expect(calls[1]?.body).toEqual({
+      subject: "New title",
+      start: { dateTime: "2026-12-16T00:00:00", timeZone: "UTC" },
+      end: { dateTime: "2026-12-17T00:00:00", timeZone: "UTC" },
+      isAllDay: true,
+    });
+  });
+
+  it("changes one occurrence of a series", async () => {
+    const calls = providerCalls((call) =>
+      call.method === "GET"
+        ? Response.json(stored({ type: "occurrence", seriesMasterId: "master" }))
+        : Response.json({ id: "ev1" }),
+    );
+
+    await new GraphCalendar("token").updateEvent("cal", "ev1", { isPrivate: false });
+
+    expect(writes(calls).map((call) => call.body)).toEqual([{ sensitivity: "normal" }]);
+  });
+
+  it.each([
+    ["a block with the current marker", marked(MARKER_PROPERTY_ID), "slotmirror_block"],
+    ["a block with the legacy marker", marked(LEGACY_MARKER_PROPERTY_ID), "slotmirror_block"],
+    ["a series master", { type: "seriesMaster" }, "series_master"],
+    ["an event with attendees", { attendees: [{ emailAddress: {} }] }, "has_attendees"],
+    ["a cancelled event", { isCancelled: true }, "cancelled"],
+  ])("refuses %s and writes nothing", async (_name, overrides, code) => {
+    const calls = providerCalls(() => Response.json(stored(overrides)));
+
+    const error = await new GraphCalendar("token")
+      .updateEvent("cal", "ev1", { subject: "x" })
+      .catch((caught: unknown) => caught);
+
+    expect(error).toBeInstanceOf(EventWriteRefused);
+    expect(error).toMatchObject({ code });
+    expect(writes(calls)).toEqual([]);
+  });
+
+  it("answers not_found for an event that Graph does not find", async () => {
+    providerCalls(() => Response.json({ error: { code: "ErrorItemNotFound" } }, { status: 404 }));
+
+    await expect(
+      new GraphCalendar("token").updateEvent("cal", "ev1", { subject: "x" }),
+    ).rejects.toMatchObject({ code: "not_found" });
+  });
+});
+
+describe("Graph deleteEvent", () => {
+  it("reads the event first, then deletes it", async () => {
+    const calls = providerCalls((call) =>
+      call.method === "GET" ? Response.json(stored()) : new Response(null, { status: 204 }),
+    );
+
+    await new GraphCalendar("token").deleteEvent("cal", "ev1");
+
+    expect(calls.map((call) => [call.method, new URL(call.url).pathname])).toEqual([
+      ["GET", "/v1.0/me/events/ev1"],
+      ["DELETE", "/v1.0/me/events/ev1"],
+    ]);
+  });
+
+  it("refuses to delete a block", async () => {
+    const calls = providerCalls(() => Response.json(stored(marked(MARKER_PROPERTY_ID))));
+
+    await expect(new GraphCalendar("token").deleteEvent("cal", "ev1")).rejects.toMatchObject({
+      code: "slotmirror_block",
+    });
+    expect(writes(calls)).toEqual([]);
+  });
+
+  it("counts an event that went away after the guard as deleted", async () => {
+    providerCalls((call) =>
+      call.method === "GET" ? Response.json(stored()) : new Response(null, { status: 404 }),
+    );
+
+    await expect(new GraphCalendar("token").deleteEvent("cal", "ev1")).resolves.toBeUndefined();
+  });
+});
