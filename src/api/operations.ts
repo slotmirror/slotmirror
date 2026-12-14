@@ -1,4 +1,16 @@
 import type * as z from "zod/mini";
+import { mcpEventsWriteEnabled } from "../config";
+import {
+  CREATE_EVENT_INPUT_SCHEMA,
+  createEvent,
+  DELETE_EVENT_INPUT_SCHEMA,
+  deleteEvent,
+  parseCreateEventInput,
+  parseDeleteEventInput,
+  parseUpdateEventInput,
+  UPDATE_EVENT_INPUT_SCHEMA,
+  updateEvent,
+} from "../event-writes";
 import type { Messages } from "../i18n";
 import {
   findFreeTime,
@@ -9,6 +21,7 @@ import {
   parseFreeTimeInput,
 } from "../mcp-availability";
 import { LIST_EVENTS_INPUT_SCHEMA, listEvents, parseListEventsInput } from "../mcp-events";
+import eventWriteSchemas from "../mcp-event-write-schemas.json";
 import outputSchemas from "../mcp-output-schemas.json";
 import {
   parsePauseRuleInput,
@@ -25,7 +38,10 @@ import type { Action } from "../permissions";
 import {
   accountsAnswer,
   calendarsAnswer,
+  createEventAnswer,
+  deleteEventAnswer,
   eventsAnswer,
+  eventsAnswerWithIds,
   freeBusyAnswer,
   freeTimeAnswer,
   pauseRuleAnswer,
@@ -37,6 +53,7 @@ import {
   rulesAnswer,
   statusAnswer,
   syncRequestAnswer,
+  updateEventAnswer,
 } from "../read-model";
 import type { CurrentUser } from "../users";
 import type { CallError, Problem } from "./errors";
@@ -45,10 +62,12 @@ import type { CallError, Problem } from "./errors";
  * The operations of the API, each once. MCP builds `tools/list` and dispatches `tools/call` from
  * this list, REST its routes below `/api/v1`, and the OpenAPI document its paths. An operation
  * reads, unless it names a `write`: the sync control operations start syncs and pause or resume
- * rules, and exist only with MCP_SYNC_WRITE_ENABLED=1.
+ * rules, and exist only with MCP_SYNC_WRITE_ENABLED=1; the event writes create, change and delete
+ * events, and exist only with MCP_EVENTS_WRITE_ENABLED=1.
  *
- * Each handler calls a view function or a function of `src/rule-control.ts`. The field allowlist
- * of each answer stays in `src/read-model.ts`, and no handler holds SQL.
+ * Each handler calls a view function, a function of `src/rule-control.ts` or one of
+ * `src/event-writes.ts`. The field allowlist of each answer stays in `src/read-model.ts`, and no
+ * handler holds SQL.
  */
 
 export type OperationName = keyof Messages["mcp"]["tools"];
@@ -58,9 +77,10 @@ export type OperationName = keyof Messages["mcp"]["tools"];
  * - "d1": only the deployment's database;
  * - "account-read": the calendars at the providers, through each account's `AccountSync`;
  * - "account-write": the deployment's database and the queues of the accounts' `AccountSync`,
- *   which change the calendars at the providers later, in their alarms.
+ *   which change the calendars at the providers later, in their alarms;
+ * - "event-write": one calendar at its provider, at once, through the account's `AccountSync`.
  */
-export type DataSource = "d1" | "account-read" | "account-write";
+export type DataSource = "d1" | "account-read" | "account-write" | "event-write";
 
 export type OperationRun = (
   env: Env,
@@ -80,14 +100,16 @@ export interface InputSchema {
 }
 
 /**
- * What a writing operation does, for the MCP tool annotations and the HTTP method. REST takes a
- * write with POST: its path parameters and a JSON body are the arguments.
+ * What a writing operation does, for the MCP tool annotations and the HTTP method. Its path
+ * parameters and a JSON body are the arguments.
  */
 export interface WriteEffect {
-  /** It can remove blocks that slotmirror wrote. */
+  /** It can remove blocks that slotmirror wrote, or events of the user. */
   destructive: boolean;
   /** A second call with the same arguments changes nothing more. */
   idempotent: boolean;
+  /** The HTTP method of the REST route. Default: POST. */
+  method?: "POST" | "PATCH" | "DELETE";
 }
 
 export interface Operation {
@@ -112,6 +134,11 @@ export interface Operation {
   inputSchema: InputSchema;
   /** The strict answer shape in `src/read-model.ts`. */
   output: z.ZodMiniType;
+  /**
+   * The answer shape and its JSON Schema while the deployment offers event writes, if they differ:
+   * `list_events` then names the `eventId` of each event that a write may address.
+   */
+  withEventWrites?: { output: z.ZodMiniType; outputSchema: object };
   /**
    * JSON Schema 2020-12 of `output`, as served. The file is static, because `z.toJSONSchema` adds
    * 10 KB gzip and CPU to every isolate. A test fails if the file and the shapes differ.
@@ -183,12 +210,17 @@ export const OPERATIONS: readonly Operation[] = [
     inputSchema: LIST_EVENTS_INPUT_SCHEMA,
     output: eventsAnswer,
     outputSchema: outputSchemas.list_events,
+    withEventWrites: {
+      output: eventsAnswerWithIds,
+      outputSchema: eventWriteSchemas.list_events_with_ids,
+    },
     prepare: (args) => {
       const parsed = parseListEventsInput(args ?? {});
       if ("problem" in parsed) return parsed;
       return {
         run: async (env, user) => {
-          const result = await listEvents(env, user.id, parsed.ok);
+          const withIds = mcpEventsWriteEnabled(env);
+          const result = await listEvents(env, user.id, parsed.ok, Date.now(), withIds);
           return "problem" in result ? result : { data: result.ok };
         },
       };
@@ -279,6 +311,51 @@ export const OPERATIONS: readonly Operation[] = [
       return "problem" in parsed
         ? parsed
         : { run: (env, user) => resumeRule(env, user, parsed.ok) };
+    },
+  },
+  {
+    name: "create_event",
+    path: "/events",
+    permission: "events:write",
+    source: "event-write",
+    write: { destructive: false, idempotent: false, method: "POST" },
+    inputSchema: CREATE_EVENT_INPUT_SCHEMA,
+    output: createEventAnswer,
+    outputSchema: eventWriteSchemas.create_event,
+    prepare: (args) => {
+      const parsed = parseCreateEventInput(args);
+      if ("problem" in parsed) return parsed;
+      return { run: (env, user) => createEvent(env, user, parsed.ok) };
+    },
+  },
+  {
+    name: "update_event",
+    path: "/events/{eventId}",
+    permission: "events:write",
+    source: "event-write",
+    write: { destructive: false, idempotent: true, method: "PATCH" },
+    inputSchema: UPDATE_EVENT_INPUT_SCHEMA,
+    output: updateEventAnswer,
+    outputSchema: eventWriteSchemas.update_event,
+    prepare: (args) => {
+      const parsed = parseUpdateEventInput(args);
+      if ("problem" in parsed) return parsed;
+      return { run: (env, user) => updateEvent(env, user, parsed.ok) };
+    },
+  },
+  {
+    name: "delete_event",
+    path: "/events/{eventId}",
+    permission: "events:write",
+    source: "event-write",
+    write: { destructive: true, idempotent: true, method: "DELETE" },
+    inputSchema: DELETE_EVENT_INPUT_SCHEMA,
+    output: deleteEventAnswer,
+    outputSchema: eventWriteSchemas.delete_event,
+    prepare: (args) => {
+      const parsed = parseDeleteEventInput(args);
+      if ("problem" in parsed) return parsed;
+      return { run: (env, user) => deleteEvent(env, user, parsed.ok) };
     },
   },
 ];

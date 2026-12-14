@@ -11,6 +11,9 @@
     "test/fixtures/mcp-golden/answers.json",
     "src/api/openapi.json",
     "src/api/openapi-sync-write.json",
+    "src/api/openapi-events-write.json",
+    "src/api/openapi-all-writes.json",
+    "src/mcp-event-write-schemas.json",
     "cli/src/client/api.gen.ts",
     "test/fixtures/rest-golden/answers.json"
   ]

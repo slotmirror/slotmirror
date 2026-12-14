@@ -40,7 +40,11 @@ export type AuditKind =
   | "api_token_revoked"
   | "mcp_app_connected"
   | "mcp_app_disconnected"
-  | "mcp_policy_changed";
+  | "mcp_policy_changed"
+  | "event_created"
+  | "event_updated"
+  | "event_deleted"
+  | "event_write_refused";
 
 /** How the removal of an offboarding ended. */
 export type CleanupResult =

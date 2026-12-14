@@ -95,6 +95,9 @@ describe("event IDs", () => {
       remoteId: "eid-owner@work.example",
       provider: "microsoft",
       canEdit: true,
+      eventsWrite: false,
+      email: "eid-owner@work.example",
+      needsReconnect: false,
     });
 
     // Another user cannot use the owner's ID.

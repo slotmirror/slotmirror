@@ -38,7 +38,7 @@ const SCOPES = [
  * Actions that came after the oracle. The oracle does not know them, so the parity matrix leaves
  * them out; `test/permissions.test.ts` pins their grants.
  */
-const AFTER_ORACLE: readonly Action[] = ["freebusy:read", "sync:write"];
+const AFTER_ORACLE: readonly Action[] = ["freebusy:read", "sync:write", "events:write"];
 const ORACLE_ACTIONS = ACTIONS.filter((action) => !AFTER_ORACLE.includes(action));
 const ORACLE_OPERATIONS = OPERATIONS.filter((op) => !AFTER_ORACLE.includes(op.permission));
 const NOW = Date.parse("2026-11-27T12:00:00.000Z");

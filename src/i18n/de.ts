@@ -242,6 +242,8 @@ export const de: Messages = {
       "Lesende Sicht auf die slotmirror-Instanz des Nutzers. Eine Regel spiegelt eine Richtung, von einem Quellkalender in einen Zielkalender. Blockzahlen stammen aus dem letzten Sync-Lauf, nicht aus dem Kalender. `list_events` liest, falls angeboten, die Kalender; private Termine zeigen keinen Titel, und Blöcke, die slotmirror geschrieben hat, fehlen, außer sie werden verlangt.",
     instructionsWithSync:
       "Lesende Sicht auf die slotmirror-Instanz des Nutzers, dazu Sync-Steuerung, falls angeboten. Eine Regel spiegelt eine Richtung, von einem Quellkalender in einen Zielkalender. Blockzahlen stammen aus dem letzten Sync-Lauf, nicht aus dem Kalender. `list_events` liest, falls angeboten, die Kalender; private Termine zeigen keinen Titel, und Blöcke, die slotmirror geschrieben hat, fehlen, außer sie werden verlangt. `trigger_sync`, `pause_rule` und `resume_rule` ändern, falls angeboten, den Sync. Frag den Nutzer, bevor du eine Regel pausierst: Eine Pause entfernt die Blöcke, die die Regel geschrieben hat, außer `keepCopies` ist true.",
+    instructionsWithEventWrites:
+      "Sicht auf die slotmirror-Instanz des Nutzers, dazu die Schreibzugriffe, die sie anbietet. Eine Regel spiegelt eine Richtung, von einem Quellkalender in einen Zielkalender. Blockzahlen stammen aus dem letzten Sync-Lauf, nicht aus dem Kalender. `list_events` liest, falls angeboten, die Kalender; private Termine zeigen keinen Titel, und Blöcke, die slotmirror geschrieben hat, fehlen, außer sie werden verlangt. `trigger_sync`, `pause_rule` und `resume_rule` ändern, falls angeboten, den Sync. Frag den Nutzer, bevor du eine Regel pausierst: Eine Pause entfernt die Blöcke, die die Regel geschrieben hat, außer `keepCopies` ist true. `create_event`, `update_event` und `delete_event` schreiben, falls angeboten, Termine, nur in Kalendern, die der Nutzer dafür geöffnet hat. Frag den Nutzer, bevor du schreibst: Ein Schreibzugriff ändert sofort den echten Kalender, und ein Löschen lässt sich hier nicht rückgängig machen. Sie laden niemanden ein und lehnen Termine mit anderen Teilnehmenden, ganze Serien und slotmirror-Blöcke ab.",
     titles: {
       list_accounts: "Verbundene Konten",
       list_calendars: "Kalender",
@@ -253,6 +255,9 @@ export const de: Messages = {
       trigger_sync: "Sync starten",
       pause_rule: "Regel pausieren",
       resume_rule: "Regel fortsetzen",
+      create_event: "Termin anlegen",
+      update_event: "Termin ändern",
+      delete_event: "Termin löschen",
     },
     tools: {
       list_accounts:
@@ -275,6 +280,12 @@ export const de: Messages = {
         "Pausiert eine Regel, sodass sie keine Termine mehr in ihren Zielkalender kopiert. Mit `keepCopies` false (Standard) entfernt slotmirror auch die Blöcke, die diese Regel geschrieben hat, im Hintergrund; wird die Regel fortgesetzt, schreibt sie sie wieder. Mit `keepCopies` true bleiben die Blöcke im Zielkalender und zeigen weiter belegt, folgen aber keinen Änderungen in der Quelle mehr. Eine schon pausierte Regel bleibt pausiert; mit `keepCopies` false werden ihre Blöcke ebenfalls entfernt.",
       resume_rule:
         "Setzt eine pausierte Regel fort, sodass sie wieder Termine in ihren Zielkalender kopiert, und bittet ihr Zielkonto um einen Sync. Eine Regel, die schon läuft, bleibt, wie sie ist.",
+      create_event:
+        "Legt einen Termin an, ohne Teilnehmende und ohne Wiederholung, in einem Kalender, den der Nutzer auf der Seite Kalender zum Schreiben von Terminen geöffnet hat. Gib zwei Daten für einen ganztägigen Termin an oder zwei Uhrzeiten mit Offset. Schick pro Termin eine neue `requestId`: Eine Wiederholung mit demselben Wert und denselben Argumenten innerhalb von 24 Stunden gibt die erste Antwort zurück und schreibt nichts. Die `eventId` der Antwort nehmen update_event und delete_event an. Höchstens 100 Schreibzugriffe auf Termine pro Nutzer und Tag.",
+      update_event:
+        "Ändert einen Termin oder ein Vorkommen einer Serie, über seine `eventId` aus list_events oder create_event. Nur die gesendeten Felder ändern sich; `start` und `end` ändern sich gemeinsam. Lehnt Termine mit anderen Teilnehmenden, ganze Serien und Blöcke ab, die slotmirror geschrieben hat, und schreibt nur in Kalender, die der Nutzer zum Schreiben von Terminen geöffnet hat. Schickt niemandem eine Aktualisierung.",
+      delete_event:
+        "Löscht einen Termin oder ein Vorkommen einer Serie, über seine `eventId` aus list_events oder create_event. Das Löschen erreicht sofort den echten Kalender. Lehnt Termine mit anderen Teilnehmenden, ganze Serien und Blöcke ab, die slotmirror geschrieben hat, und löscht nur in Kalendern, die der Nutzer zum Schreiben von Terminen geöffnet hat. Schickt niemandem eine Absage.",
     },
     errors: {
       unauthorized: "Ein gültiger API-Token als Bearer-Token ist nötig.",
@@ -286,6 +297,42 @@ export const de: Messages = {
       unknownMethod: "Methode nicht gefunden.",
       unknownTool: "Unbekanntes Tool.",
       unknownRule: "Keine Regel mit dieser ID. list_rules nennt die Regeln des Nutzers.",
+      unknownEvent:
+        "Kein Termin mit dieser ID. Lies die Termine mit list_events neu: Eine ID gilt nur für den Nutzer, dem sie ausgestellt wurde, und der Termin kann weg oder in einen anderen Kalender verschoben sein.",
+      unknownCalendar:
+        "Kein Kalender mit dieser ID. list_calendars nennt die Kalender des Nutzers.",
+      calendarClosed:
+        "Dieser Kalender ist nicht zum Schreiben von Terminen geöffnet. Der Nutzer kann ihn auf der Seite Kalender von slotmirror öffnen, wenn das Konto in ihn schreiben kann.",
+      writeConflicts: {
+        request_reused:
+          "Diese requestId wurde in den letzten 24 Stunden für einen Aufruf mit anderen Argumenten verwendet. Schick eine neue requestId.",
+        request_running:
+          "Ein Aufruf mit dieser requestId läuft noch. Warte auf seine Antwort und ruf dann mit denselben Argumenten erneut auf, um sie zu bekommen.",
+        reconnect:
+          "Das Konto dieses Kalenders muss neu verbunden werden. Der Nutzer kann es auf der Seite Kalender neu verbinden.",
+        not_found: "Der Termin ist weg. Lies die Termine mit list_events neu.",
+        cancelled: "Der Termin ist abgesagt und kann sich nicht ändern.",
+        slotmirror_block:
+          "Dieser Termin ist ein Block, den slotmirror für eine Regel geschrieben hat. Ändere stattdessen den Quelltermin; die Regel folgt ihm.",
+        series_master:
+          "Das ist eine ganze Serie. Ändere oder lösche stattdessen ein Vorkommen, über seine eventId aus list_events.",
+        has_attendees:
+          "Dieser Termin hat andere Teilnehmende. Eine Änderung würde ihnen eine Aktualisierung schicken, deshalb lehnt slotmirror sie ab. Der Nutzer kann ihn in seiner Kalender-App ändern.",
+      },
+      providerThrottled: (seconds: number) =>
+        `Der Kalenderanbieter bittet zu warten. Es wurde nichts geschrieben. Versuch es in ${seconds} Sekunden erneut.`,
+      eventWriteLimit: (count: number) =>
+        `Dein Tageslimit von ${count} Schreibzugriffen auf Termine ist erreicht. Es beginnt um 00:00 UTC neu.`,
+      createArguments:
+        "Unbekanntes oder ungültiges Argument. Nötig: calendarId, title, start, end, requestId (8 bis 64 Buchstaben, Ziffern, - oder _). Optional: timeZone, location, body, showAs, private.",
+      updateArguments:
+        "Unbekanntes oder ungültiges Argument. Nötig: eventId. Optional: title, start und end gemeinsam, timeZone, location, body, showAs, private, requestId.",
+      deleteArguments: "Unbekanntes oder ungültiges Argument. Nötig: eventId. Optional: requestId.",
+      writeTimes:
+        "start und end nehmen dieselbe Form: zwei Daten (YYYY-MM-DD) für einen ganztägigen Termin oder zweimal Datum und Uhrzeit mit Offset, etwa 2026-05-04T09:00:00+02:00. timeZone muss eine IANA-Zeitzone sein und geht nur mit Uhrzeiten.",
+      writeSpan: (days: number) =>
+        `end muss nach start liegen, der Termin darf höchstens ${days} Tage dauern, und sein Beginn muss innerhalb eines Jahres zurück und zweier Jahre voraus liegen.`,
+      noChanges: "Schick mindestens ein Feld, das sich ändern soll.",
       syncThrottled: (seconds: number) =>
         `Vor weniger als einer Minute wurde schon ein Sync angefordert. Versuch es in ${seconds} Sekunden erneut.`,
       syncArguments:
@@ -330,6 +377,7 @@ export const de: Messages = {
       notFound: "Diese Ressource gibt es nicht.",
       methodNotAllowed: "Hier ist nur GET erlaubt.",
       postOnly: "Hier ist nur POST erlaubt.",
+      methodsAllowed: (methods: string) => `Erlaubte Methoden hier: ${methods}.`,
       forbidden: "Diese Zugangsdaten dürfen diese Ressource nicht lesen.",
       forbiddenWrite: "Diese Zugangsdaten dürfen diese Ressource nicht ändern.",
       body: "Der Body muss leer sein oder ein JSON-Objekt der Argumente, höchstens 4 KB. Er darf kein Argument des Pfads wiederholen.",
@@ -558,6 +606,10 @@ export const de: Messages = {
       mcp_app_connected: "App verbunden",
       mcp_app_disconnected: "App getrennt",
       mcp_policy_changed: "MCP für Mitglieder geändert",
+      event_created: "Termin über die API angelegt",
+      event_updated: "Termin über die API geändert",
+      event_deleted: "Termin über die API gelöscht",
+      event_write_refused: "Terminschreiben abgelehnt",
     },
     changes: (create: number, update: number, remove: number) =>
       `${create} neu, ${update} geändert, ${remove} entfernt`,
