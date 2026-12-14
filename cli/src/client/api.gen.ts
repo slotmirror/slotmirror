@@ -1,4 +1,5 @@
-// Generated from src/api/openapi.json by cli/scripts/api-types.ts. Do not edit: `pnpm cli:types`
+// Generated from src/api/openapi-all-writes.json and src/api/openapi.json by
+// cli/scripts/api-types.ts. Do not edit: `pnpm cli:types`
 // rewrites this file, and cli/test/api-types.node.test.ts fails if it differs.
 
 /** An RFC 9457 problem: the body of every error answer. */
@@ -51,7 +52,7 @@ export type ListCalendarsAnswer = {
     default: boolean;
     source: boolean;
     writable: boolean;
-    eventsWrite: boolean;
+    eventsWrite?: boolean;
   }>;
   truncated: boolean;
 };

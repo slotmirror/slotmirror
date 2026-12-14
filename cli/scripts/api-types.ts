@@ -1,6 +1,9 @@
 /**
- * Builds the TypeScript types of the REST API from its OpenAPI document with every write
- * (`src/api/openapi-all-writes.json`).
+ * Builds the TypeScript types of the REST API from its OpenAPI document with every write flag on
+ * (`src/api/openapi-all-writes.json`) and the document with every write flag off
+ * (`src/api/openapi.json`).
+ * A property that an answer has only in the all-writes document is served only if a write flag is
+ * on, so the type marks it optional.
  * The client in `cli/src/client/` imports the result, `api.gen.ts`, so its types cannot drift from
  * the answers that the Worker serves: `cli/test/api-types.node.test.ts` fails if the file and this
  * function differ, and `pnpm cli:types` rewrites the file.
@@ -67,6 +70,54 @@ const STRUCTURE = new Set([
   "const",
   "anyOf",
 ]);
+
+/**
+ * The answer schema of the all-writes document, with every property that the read-only schema of
+ * the same operation lacks removed from `required`. The two schemas must have the same shape
+ * otherwise; any other difference throws, so that it fails here instead of turning into a wrong type.
+ */
+function withFlagOnlyPropertiesOptional(full: Schema, readOnly: Schema, where: string): Schema {
+  if (full.anyOf || readOnly.anyOf) {
+    if (!full.anyOf || !readOnly.anyOf || full.anyOf.length !== readOnly.anyOf.length) {
+      throw new Error(`${where}: the anyOf options of the two documents differ`);
+    }
+    const options = readOnly.anyOf;
+    return {
+      ...full,
+      anyOf: full.anyOf.map((option, index) =>
+        withFlagOnlyPropertiesOptional(
+          option,
+          options[index] as Schema,
+          `${where}.anyOf[${index}]`,
+        ),
+      ),
+    };
+  }
+  if (full.type !== readOnly.type) {
+    throw new Error(`${where}: type ${full.type} differs from ${readOnly.type} in openapi.json`);
+  }
+  if (full.type === "array") {
+    if (!full.items || !readOnly.items) throw new Error(`${where}: an array without items`);
+    return {
+      ...full,
+      items: withFlagOnlyPropertiesOptional(full.items, readOnly.items, `${where}.items`),
+    };
+  }
+  if (full.type !== "object") return full;
+  const base = readOnly.properties ?? {};
+  const properties: Record<string, Schema> = {};
+  for (const [name, property] of Object.entries(full.properties ?? {})) {
+    const baseProperty = base[name];
+    properties[name] = baseProperty
+      ? withFlagOnlyPropertiesOptional(property, baseProperty, `${where}.${name}`)
+      : property;
+  }
+  for (const name of Object.keys(base)) {
+    if (!(name in properties)) throw new Error(`${where}.${name}: only in openapi.json`);
+  }
+  const required = (full.required ?? []).filter((name) => name in base);
+  return { ...full, properties, required };
+}
 
 /** The operation of the document that is no operation of the catalog. */
 const OPENAPI_OPERATION = "get_openapi_document";
@@ -158,9 +209,27 @@ function errorCodes(document: OpenApiDocument): unknown[] {
   return codes;
 }
 
-export function generateApiTypes(document: OpenApiDocument): string {
+function answerOf(operation: OperationObject): Schema | undefined {
+  return operation.responses["200"]?.content?.["application/json"]?.schema;
+}
+
+function readOnlyAnswers(readOnly: OpenApiDocument): Map<string, Schema> {
+  const answers = new Map<string, Schema>();
+  for (const item of Object.values(readOnly.paths)) {
+    for (const method of METHODS) {
+      const operation = item[method];
+      const answer = operation && answerOf(operation);
+      if (operation && answer) answers.set(operation.operationId, answer);
+    }
+  }
+  return answers;
+}
+
+export function generateApiTypes(document: OpenApiDocument, readOnly: OpenApiDocument): string {
+  const readOnlyByOperation = readOnlyAnswers(readOnly);
   const blocks: string[] = [
-    "// Generated from src/api/openapi.json by cli/scripts/api-types.ts. Do not edit: `pnpm cli:types`",
+    "// Generated from src/api/openapi-all-writes.json and src/api/openapi.json by",
+    "// cli/scripts/api-types.ts. Do not edit: `pnpm cli:types`",
     "// rewrites this file, and cli/test/api-types.node.test.ts fails if it differs.",
     "",
     "/** An RFC 9457 problem: the body of every error answer. */",
@@ -183,8 +252,13 @@ export function generateApiTypes(document: OpenApiDocument): string {
       const name = operation.operationId;
       const type = pascalCase(name);
       const verb = `${method.toUpperCase()} ${path}`;
-      const answer = operation.responses["200"]?.content?.["application/json"]?.schema;
-      if (!answer) throw new Error(`${name}: no JSON answer for 200`);
+      const fullAnswer = answerOf(operation);
+      if (!fullAnswer) throw new Error(`${name}: no JSON answer for 200`);
+      const readOnlyAnswer = readOnlyByOperation.get(name);
+      // An operation that is not in openapi.json needs a write flag, so all its fields are served.
+      const answer = readOnlyAnswer
+        ? withFlagOnlyPropertiesOptional(fullAnswer, readOnlyAnswer, name)
+        : fullAnswer;
       const parameters = operation.parameters ?? [];
       const bodySchema = operation.requestBody?.content["application/json"]?.schema;
       if (operation.requestBody && !bodySchema) throw new Error(`${name}: no JSON request body`);

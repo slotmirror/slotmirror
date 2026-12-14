@@ -13,6 +13,8 @@ interface Ran {
   stderr: string;
 }
 
+let currentStderr = (): string => "";
+
 async function cli(
   argv: string[],
   fetch: Fetch,
@@ -21,6 +23,7 @@ async function cli(
 ): Promise<Ran> {
   let stdout = "";
   let stderr = "";
+  currentStderr = () => stderr;
   const code = await run(argv, {
     credentials: environmentCredentials({
       SLOTMIRROR_URL: "https://sync.example.com",
@@ -240,11 +243,15 @@ describe("event writes", () => {
   });
 
   it("prints the request ID also when the call fails, so that a retry can reuse it", async () => {
+    // The ID must already be on stderr when the call starts, not printed after it fails.
+    let stderrAtCall: string | undefined;
     const { fetch } = fakeFetch(() => {
+      stderrAtCall = currentStderr();
       throw new TypeError("fetch failed");
     });
     const ran = await cli(["events", "delete", "ev-1"], fetch);
     expect(ran.code).toBe(EXIT.network);
+    expect(stderrAtCall).toMatch(/^slotmirror: request ID [0-9a-f-]{36}\./);
     expect(ran.stderr).toMatch(
       /^slotmirror: request ID [0-9a-f-]{36}\. To retry this call, pass --request-id /,
     );
