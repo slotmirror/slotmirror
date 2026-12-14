@@ -144,6 +144,9 @@
                           },
                           "writable": {
                             "type": "boolean"
+                          },
+                          "eventsWrite": {
+                            "type": "boolean"
                           }
                         },
                         "required": [
@@ -152,7 +155,8 @@
                           "name",
                           "default",
                           "source",
-                          "writable"
+                          "writable",
+                          "eventsWrite"
                         ],
                         "additionalProperties": false
                       }

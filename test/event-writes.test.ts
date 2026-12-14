@@ -26,6 +26,7 @@ import {
 } from "../src/event-writes";
 import worker from "../src/index";
 import {
+  calendarsAnswerWithEventsWrite,
   createEventAnswer,
   deleteEventAnswer,
   eventsAnswerWithIds,
@@ -329,6 +330,66 @@ describe("event writes while a flag is off", () => {
   });
 });
 
+describe("list_calendars and the event write switch", () => {
+  const calendarsOf = async (token: string, flags: Partial<Env>) => {
+    const response = await rest(token, "GET", "/calendars", undefined, flags);
+    expect(response.status).toBe(200);
+    return ((await response.json()) as { calendars: Raw[] }).calendars;
+  };
+
+  it("names eventsWrite per calendar through REST and MCP while the flags are on", async () => {
+    const { writer } = await setUp();
+    const rows = await calendarsOf(writer, ON);
+    expect(rows.map((row) => [row.id, row.eventsWrite])).toEqual([
+      [CLOSED, false],
+      [OPEN, true],
+    ]);
+    const call = await rpc(writer, "tools/call", { name: "list_calendars", arguments: {} });
+    const listed = (call.result?.structuredContent as { calendars: Raw[] }).calendars;
+    expect(listed.map((row) => [row.id, row.eventsWrite])).toEqual([
+      [CLOSED, false],
+      [OPEN, true],
+    ]);
+  });
+
+  it("shows false for an opened calendar that slotmirror may no longer edit", async () => {
+    const { writer } = await setUp();
+    await env.DB.prepare("UPDATE calendars SET can_edit = 0 WHERE id = ?").bind(OPEN).run();
+    const rows = await calendarsOf(writer, ON);
+    expect(rows.map((row) => [row.id, row.eventsWrite])).toEqual([
+      [CLOSED, false],
+      [OPEN, false],
+    ]);
+    graphMailbox();
+    const write = await rest(writer, "POST", "/events", created());
+    expect(write.status).toBe(403);
+  });
+
+  it("shows no eventsWrite while a flag is off, also for an opened calendar", async () => {
+    const { writer } = await setUp();
+    for (const flags of [
+      OFF,
+      { ...ON, MCP_EVENTS_ENABLED: "" },
+      { ...ON, MCP_EVENTS_WRITE_ENABLED: "" },
+    ]) {
+      const rows = await calendarsOf(writer, flags);
+      expect(rows).toHaveLength(2);
+      for (const row of rows) expect(row).not.toHaveProperty("eventsWrite");
+      const call = await rpc(
+        writer,
+        "tools/call",
+        { name: "list_calendars", arguments: {} },
+        flags,
+      );
+      const listed = (call.result?.structuredContent as { calendars: Raw[] }).calendars;
+      for (const row of listed) expect(row).not.toHaveProperty("eventsWrite");
+      const list = await rpc(writer, "tools/list", {}, flags);
+      const tool = list.result?.tools?.find((candidate) => candidate.name === "list_calendars");
+      expect(JSON.stringify(tool?.outputSchema)).not.toContain("eventsWrite");
+    }
+  });
+});
+
 describe("who may write events", () => {
   it("refuses a credential without events:write with 403, and hides the tools from it", async () => {
     const { reader } = await setUp();
@@ -360,6 +421,9 @@ describe("who may write events", () => {
     expect(tools.get("list_events")?.outputSchema).toEqual(
       portable(toJSONSchema(eventsAnswerWithIds, { io: "output" })),
     );
+    expect(tools.get("list_calendars")?.outputSchema).toEqual(
+      portable(toJSONSchema(calendarsAnswerWithEventsWrite, { io: "output" })),
+    );
     expect({
       create_event: tools.get("create_event")?.outputSchema,
       update_event: tools.get("update_event")?.outputSchema,
@@ -379,6 +443,9 @@ describe("the served schemas of the event writes", () => {
     // `pnpm openapi:generate` rewrites the file as well.
     const schemas = {
       list_events_with_ids: portable(toJSONSchema(eventsAnswerWithIds, { io: "output" })),
+      list_calendars_with_events_write: portable(
+        toJSONSchema(calendarsAnswerWithEventsWrite, { io: "output" }),
+      ),
       create_event: portable(toJSONSchema(createEventAnswer, { io: "output" })),
       update_event: portable(toJSONSchema(updateEventAnswer, { io: "output" })),
       delete_event: portable(toJSONSchema(deleteEventAnswer, { io: "output" })),

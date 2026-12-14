@@ -150,6 +150,59 @@
     ],
     "additionalProperties": false
   },
+  "list_calendars_with_events_write": {
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "type": "object",
+    "properties": {
+      "calendars": {
+        "type": "array",
+        "items": {
+          "type": "object",
+          "properties": {
+            "id": {
+              "type": "string"
+            },
+            "accountId": {
+              "type": "string"
+            },
+            "name": {
+              "type": "string"
+            },
+            "default": {
+              "type": "boolean"
+            },
+            "source": {
+              "type": "boolean"
+            },
+            "writable": {
+              "type": "boolean"
+            },
+            "eventsWrite": {
+              "type": "boolean"
+            }
+          },
+          "required": [
+            "id",
+            "accountId",
+            "name",
+            "default",
+            "source",
+            "writable",
+            "eventsWrite"
+          ],
+          "additionalProperties": false
+        }
+      },
+      "truncated": {
+        "type": "boolean"
+      }
+    },
+    "required": [
+      "calendars",
+      "truncated"
+    ],
+    "additionalProperties": false
+  },
   "create_event": {
     "$schema": "https://json-schema.org/draft/2020-12/schema",
     "type": "object",

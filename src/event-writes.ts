@@ -7,6 +7,7 @@ import type { EventWriteOutcome, EventWriteRequest } from "./event-write-ledger"
 import { instantOf } from "./mcp-events";
 import type { EventChanges, EventFields, EventSpan } from "./providers/event-write";
 import {
+  acceptsEventWrites,
   ownedCalendar,
   type CreateEventAnswer,
   type DeleteEventAnswer,
@@ -309,7 +310,7 @@ async function writableCalendar(
 ): Promise<{ ok: OwnedCalendar } | { error: CallError }> {
   const calendar = await ownedCalendar(env.DB, user.id, calendarId);
   if (!calendar) return { error: { code: "not_found", what: missing } };
-  if (!calendar.canEdit || !calendar.eventsWrite) {
+  if (!acceptsEventWrites(calendar)) {
     return { error: { code: "forbidden", reason: "calendarClosed" } };
   }
   if (calendar.needsReconnect) return { error: { code: "conflict", reason: "reconnect" } };
