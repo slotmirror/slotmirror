@@ -4,7 +4,7 @@ description: Read your accounts, calendars, rules, sync status and, if you allow
 ---
 
 slotmirror has an optional, read-only REST API below `/api/v1`. It answers the same questions as the
-[MCP server](/docs/mcp/), for scripts, dashboards and the command line. It cannot change anything.
+[MCP server](/docs/mcp/), for scripts, dashboards and the [command line](/docs/cli/). It cannot change anything.
 Each resource is the MCP tool of the same name: the same fields, the same permissions and the same
 limits.
 

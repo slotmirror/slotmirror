@@ -472,6 +472,40 @@
         ],
         "no-restricted-globals": "off"
       }
+    },
+    {
+      "files": ["cli/src/**"],
+      "rules": {
+        "no-restricted-imports": [
+          "error",
+          {
+            "patterns": [
+              {
+                "group": ["node:*"],
+                "message": "The REST client and the commands use web APIs only, so that they run in a Worker and a browser too. Only cli/src/bin.ts uses Node."
+              }
+            ]
+          }
+        ],
+        "no-restricted-globals": [
+          "error",
+          {
+            "name": "process",
+            "message": "The REST client and the commands use web APIs only, so that they run in a Worker and a browser too. Only cli/src/bin.ts uses Node."
+          },
+          {
+            "name": "Buffer",
+            "message": "The REST client and the commands use web APIs only, so that they run in a Worker and a browser too. Only cli/src/bin.ts uses Node."
+          }
+        ]
+      }
+    },
+    {
+      "files": ["cli/src/bin.ts"],
+      "rules": {
+        "no-restricted-imports": "off",
+        "no-restricted-globals": "off"
+      }
     }
   ]
 }

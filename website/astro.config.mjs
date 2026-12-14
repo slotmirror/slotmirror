@@ -96,6 +96,7 @@ export default defineConfig({
             { label: "Push notifications", slug: "docs/push-notifications" },
             { label: "MCP server", slug: "docs/mcp" },
             { label: "REST API", slug: "docs/rest-api" },
+            { label: "Command line", slug: "docs/cli" },
             { label: "Updating your deployment", slug: "docs/updating" },
           ],
         },
