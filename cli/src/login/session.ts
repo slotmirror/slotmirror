@@ -22,6 +22,7 @@ import {
   type BrowserOpener,
   type CallbackAnswer,
   type CallbackListener,
+  type Lock,
 } from "./ports.ts";
 
 /**
@@ -32,6 +33,8 @@ import {
 
 export interface SessionPorts {
   store: LoginStore;
+  /** The refresh lock of `stored-credentials.ts`: a write or delete of a sign-in holds it. */
+  lock: Lock;
   listener: CallbackListener;
   openBrowser: BrowserOpener;
   /** The transport. Default: `globalThis.fetch`. */
@@ -110,6 +113,19 @@ function originOf(url: string): string {
   return apiBaseUrl(url).origin;
 }
 
+/** A sign-in belongs to an origin. A path, query or fragment would be dropped without a word. */
+function signInOrigin(url: string): string {
+  const origin = originOf(url);
+  const parsed = new URL(url);
+  if (parsed.pathname !== "/" || parsed.search !== "" || parsed.hash !== "") {
+    throw new Error(
+      `--url takes the address of the deployment only, such as ${origin}. Remove the path, ` +
+        "query and fragment.",
+    );
+  }
+  return origin;
+}
+
 function describeFailure(origin: string, failure: OAuthFailure): { text: string; code: number } {
   switch (failure.kind) {
     case "network":
@@ -179,7 +195,7 @@ async function login(values: OptionValues, ports: SessionPorts, out: SessionOutp
   if (!url) return fail("--url is required. Run `slotmirror login --help`.", EXIT.usage);
   let origin: string;
   try {
-    origin = originOf(url);
+    origin = signInOrigin(url);
   } catch (error) {
     return fail(plain((error as Error).message), EXIT.usage);
   }
@@ -293,8 +309,13 @@ async function login(values: OptionValues, ports: SessionPorts, out: SessionOutp
     refreshToken: tokens.refreshToken,
     expiresAt: new Date(tokens.expiresAt).toISOString(),
   };
+  let leftover: string | undefined;
   try {
-    await ports.store.write(stored, { insecure, makeDefault: true });
+    // A refresh that runs now holds the lock. It ends first, and this write comes after it, so
+    // that its older pair never replaces the new one.
+    ({ leftover } = await ports.lock.withLock(origin, () =>
+      ports.store.write(stored, { insecure, makeDefault: true }),
+    ));
   } catch (error) {
     if (!storeProblem(error)) throw error;
     // A grant that no store holds is of no use; end it at the server.
@@ -316,6 +337,11 @@ async function login(values: OptionValues, ports: SessionPorts, out: SessionOutp
   out.stdout(`Stored in ${where}.\n`);
   if (insecure) {
     out.stderr(`slotmirror: warning: the sign-in is stored unencrypted in ${where}.\n`);
+  }
+  if (leftover !== undefined) {
+    out.stderr(
+      `slotmirror: warning: an old sign-in stays in ${ports.store.fileName}: ${plain(leftover)}\n`,
+    );
   }
   const writes = tokens.scopes.some((scope) => (WRITE_SCOPES as readonly string[]).includes(scope));
   if (values["write"] === true && !writes) {
@@ -348,31 +374,35 @@ async function logout(values: OptionValues, ports: SessionPorts, out: SessionOut
       out.stdout("Not signed in.\n");
       return EXIT.ok;
     }
-    let found: Found | undefined;
-    try {
-      found = await ports.store.read(origin);
-    } catch (error) {
-      // A damaged entry cannot be revoked, but it can be deleted.
-      if (!(error instanceof StoreFailed)) throw error;
-    }
-    if (found) {
-      const metadata = await discover(fetch, origin);
-      const revoked = metadata.ok
-        ? await revokeToken(fetch, metadata.value, found.login)
-        : metadata;
-      if (!revoked.ok) {
-        const reason =
-          revoked.failure.kind === "unexpected" && revoked.failure.status === 0
-            ? "the deployment offers no revocation"
-            : describeFailure(origin, revoked.failure).text;
-        out.stderr(
-          `slotmirror logout: could not end the grant at the server: ${reason} It ends by ` +
-            'itself within 90 days; you can end it now under "API tokens" in slotmirror.\n',
-        );
+    const target = origin;
+    // A refresh that runs now holds the lock, and could write its pair back after the delete.
+    await ports.lock.withLock(target, async () => {
+      let found: Found | undefined;
+      try {
+        found = await ports.store.read(target);
+      } catch (error) {
+        // A damaged entry cannot be revoked, but it can be deleted.
+        if (!(error instanceof StoreFailed)) throw error;
       }
-    }
-    const deleted = await ports.store.delete(origin);
-    out.stdout(deleted ? `Signed out of ${origin}.\n` : `Not signed in to ${origin}.\n`);
+      if (found) {
+        const metadata = await discover(fetch, target);
+        const revoked = metadata.ok
+          ? await revokeToken(fetch, metadata.value, found.login)
+          : metadata;
+        if (!revoked.ok) {
+          const reason =
+            revoked.failure.kind === "unexpected" && revoked.failure.status === 0
+              ? "the deployment offers no revocation"
+              : describeFailure(target, revoked.failure).text;
+          out.stderr(
+            `slotmirror logout: could not end the grant at the server: ${reason} It ends by ` +
+              'itself within 90 days; you can end it now under "API tokens" in slotmirror.\n',
+          );
+        }
+      }
+      const deleted = await ports.store.delete(target);
+      out.stdout(deleted ? `Signed out of ${target}.\n` : `Not signed in to ${target}.\n`);
+    });
     return EXIT.ok;
   } catch (error) {
     if (!storeProblem(error)) throw error;

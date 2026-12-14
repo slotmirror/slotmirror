@@ -10,12 +10,21 @@ export function loopbackListener(): CallbackListener {
   return {
     listen(path, onCallback) {
       const server = createServer((request, response) => {
-        const url = new URL(request.url ?? "/", "http://127.0.0.1");
         const headers = {
           "cache-control": "no-store",
           "referrer-policy": "no-referrer",
           connection: "close",
         };
+        // Any local process can send a request line that is no path, such as an absolute-form
+        // target with userinfo. `new URL` throws on it; the wait goes on.
+        let url: URL;
+        try {
+          url = new URL(request.url ?? "/", "http://127.0.0.1");
+        } catch {
+          response.writeHead(400, { ...headers, "content-type": "text/plain; charset=utf-8" });
+          response.end("Bad request\n");
+          return;
+        }
         if (request.method !== "GET" || url.pathname !== path) {
           response.writeHead(404, { ...headers, "content-type": "text/plain; charset=utf-8" });
           response.end("Not found\n");

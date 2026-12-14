@@ -112,7 +112,9 @@ const strings = (value: unknown): string[] =>
 function endpoint(value: unknown, issuer: string): string | undefined {
   if (typeof value !== "string") return undefined;
   try {
-    return new URL(value).origin === issuer ? value : undefined;
+    const url = new URL(value);
+    // Userinfo would make `new Request` throw, and has no place in an endpoint.
+    return url.origin === issuer && url.username === "" && url.password === "" ? value : undefined;
   } catch {
     return undefined;
   }

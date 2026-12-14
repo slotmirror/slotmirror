@@ -1,4 +1,5 @@
 import {
+  StoreDamaged,
   StoreFailed,
   StoreUnavailable,
   type ProcessResult,
@@ -41,10 +42,17 @@ const encode = (value: string): string => {
   return btoa(binary);
 };
 
-const decode = (text: string): string => {
-  const binary = atob(text.trim());
-  return new TextDecoder().decode(Uint8Array.from(binary, (char) => char.charCodeAt(0)));
-};
+function decode(store: string, key: string, text: string): string {
+  try {
+    const binary = atob(text.trim());
+    return new TextDecoder().decode(Uint8Array.from(binary, (char) => char.charCodeAt(0)));
+  } catch {
+    const address = key === "default" ? "URL" : key;
+    throw new StoreDamaged(
+      `The sign-in under "${key}" in ${store} is damaged. Run \`slotmirror login --url ${address}\` again.`,
+    );
+  }
+}
 
 function failure(store: string, action: string, result: ProcessResult): StoreFailed {
   if (result.kind === "timeout") {
@@ -71,7 +79,9 @@ export function macosKeychain(run: ProcessRunner, service = SERVICE): SecretStor
     async get(key) {
       checkKey(key);
       const result = await call(["find-generic-password", "-s", service, "-a", key, "-w"]);
-      if (result.kind === "exited" && result.code === 0) return decode(result.stdout);
+      if (result.kind === "exited" && result.code === 0) {
+        return decode(name, key, result.stdout);
+      }
       if (result.kind === "exited" && result.code === NOT_FOUND) return undefined;
       throw failure(name, "read the sign-in", result);
     },
@@ -117,11 +127,19 @@ export function secretTool(run: ProcessRunner, service = SERVICE): SecretStore {
     async get(key) {
       checkKey(key);
       const result = await call(["lookup", ...attributes(key)]);
-      // `lookup` exits with 1 and prints nothing for a key without a value.
       if (result.kind === "exited" && result.code === 0 && result.stdout.trim() !== "") {
-        return decode(result.stdout);
+        return decode(name, key, result.stdout);
       }
-      if (result.kind === "exited" && result.code <= 1 && result.stdout.trim() === "") {
+      // Assumption: secret-tool documents no exit code for a missing item. In libsecret's
+      // `lookup`, a missing item exits with 1 and prints nothing at all. Any message on stderr
+      // (a D-Bus error, a locked collection) or another exit code is a failure of the store, not
+      // a missing sign-in.
+      if (
+        result.kind === "exited" &&
+        result.code === 1 &&
+        result.stdout.trim() === "" &&
+        result.stderr.trim() === ""
+      ) {
         return undefined;
       }
       throw failure(name, "read the sign-in", result);
@@ -135,7 +153,14 @@ export function secretTool(run: ProcessRunner, service = SERVICE): SecretStore {
     },
     async delete(key) {
       checkKey(key);
-      const known = (await this.get(key)) !== undefined;
+      // A damaged value is still there, and `clear` removes it.
+      const known = await this.get(key).then(
+        (value) => value !== undefined,
+        (error: unknown) => {
+          if (error instanceof StoreDamaged) return true;
+          throw error;
+        },
+      );
       const result = await call(["clear", ...attributes(key)]);
       if (result.kind === "exited" && result.code === 0) return known;
       throw failure(name, "delete the sign-in", result);
