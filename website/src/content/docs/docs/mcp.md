@@ -1,13 +1,15 @@
 ---
 title: MCP server
-description: Let an AI agent read your accounts, rules, sync status and, if you allow it, your events over the Model Context Protocol.
+description: Let an AI agent read your accounts, rules, sync status and, if you allow it, your free and busy times and your events over the Model Context Protocol.
 ---
 
 slotmirror has an optional, read-only MCP server. An agent such as Claude Code can then answer
 "Is my sync running, and if not, why?". It cannot change anything. By default it reads no calendars
-and sees no event content. An operator can also offer [`list_events`](#calendar-events), which
-answers "What is on my calendar today?" across all your accounts, for the tokens and apps that you
-allow.
+and sees no event content. An operator can also offer
+[`get_free_busy` and `find_free_time`](#free-and-busy-times), which answer "When am I free for an
+hour this week?" across all your accounts from times only, and [`list_events`](#calendar-events),
+which answers "What is on my calendar today?". Each of them reads only for the tokens and apps that
+you allow.
 
 The server is off by default. While it is off, `/mcp`, `/tokens` and the OAuth endpoints answer 404.
 
@@ -15,7 +17,9 @@ The server is off by default. While it is off, `/mcp`, `/tokens` and the OAuth e
 
 1. Set the variable `MCP_ENABLED` to `1`.
 2. Apply the migrations, as for every [update](/docs/updating/).
-3. Optional: set `MCP_EVENTS_ENABLED` to `1` to offer [`list_events`](#calendar-events).
+3. Optional: set `MCP_FREEBUSY_ENABLED` to `1` to offer
+   [`get_free_busy` and `find_free_time`](#free-and-busy-times).
+4. Optional: set `MCP_EVENTS_ENABLED` to `1` to offer [`list_events`](#calendar-events).
 
 ## Connect a client
 
@@ -44,8 +48,9 @@ apps cannot send a personal token, so they always use OAuth.
 ### With a personal token
 
 For a script, or a client without OAuth: open **API tokens** in the app and choose **New token**. It is
-shown once. Tick **Also read my calendar events** if the token is for `list_events`; a token cannot
-gain that later. Clients send the token in the `Authorization` header, never in the URL:
+shown once. Tick **Also read when I am busy or free** if the token is for `get_free_busy` and
+`find_free_time`, and **Also read my calendar events** if it is for `list_events`; a token cannot
+gain either later. Clients send the token in the `Authorization` header, never in the URL:
 
 ```sh
 claude mcp add --transport http slotmirror https://sync.example.com/mcp \
@@ -61,6 +66,8 @@ claude mcp add --transport http slotmirror https://sync.example.com/mcp \
 | `list_rules`      | Rules: source, target, detail level, buffers, which filters are on      |
 | `get_sync_status` | For each rule: state of the last run, its changes, blocks in the target |
 | `list_events`     | Events of all source calendars in a window. Only if allowed, see below  |
+| `get_free_busy`   | Busy times of all source calendars in a window. Only if allowed         |
+| `find_free_time`  | Free stretches of a given length in a window. Only if allowed           |
 
 A rule is one direction, so `blocks` is the count for that direction. It is the result of the last
 run inside the rule's sync window, not a live count of the calendar. `blocksExact` is false if the
@@ -79,6 +86,59 @@ run left work open, a later run failed, the rule is off, or an account needs rec
 For `error`, `code` names the reason of a failed run, and `aborted` means that the run stopped at a
 platform limit. `failed` counts blocks that failed in a run that otherwise finished. An answer lists
 at most 200 rules or 100 accounts and sets `truncated` if more exist.
+
+## Free and busy times
+
+`get_free_busy` returns when you are busy across all source calendars of all your connected
+accounts, for a time window. `find_free_time` returns where a meeting of a given length fits. Both
+answer with times only: no title, location, attendee or calendar name. They exist only if both are
+true:
+
+- The operator set `MCP_FREEBUSY_ENABLED=1`. Without it, no token or app sees the tools, also one
+  that you allowed earlier. They do not need `MCP_EVENTS_ENABLED`.
+- You allowed them for this credential: the box **Also read when I am busy or free** when you
+  create a token, or on the consent page when you connect an app. Both boxes start unticked. A
+  token or app that may read events may read free and busy times too.
+
+Arguments of both tools, all optional:
+
+| Argument       | Meaning                                                                                               |
+| -------------- | ----------------------------------------------------------------------------------------------------- |
+| `start`, `end` | A date (`2026-05-04`, midnight in `timeZone`) or a date and time with an offset                       |
+| `timeZone`     | IANA zone for dates, working hours and the times in the answer. Default: your working hours, else UTC |
+| `accounts`     | Only these accounts, by ID or address                                                                 |
+| `calendars`    | Only these calendars, by name or ID                                                                   |
+
+`find_free_time` also takes:
+
+| Argument               | Meaning                                                                                  |
+| ---------------------- | ---------------------------------------------------------------------------------------- |
+| `durationMinutes`      | Required. The length of the meeting, 5 to 480 minutes                                    |
+| `workStart`, `workEnd` | Working hours in `timeZone`, as `HH:MM`; `workEnd` may be `24:00`. Both or neither       |
+| `workDays`             | Only these weekdays: `mon`, `tue`, `wed`, `thu`, `fri`, `sat`, `sun`. Default: every day |
+
+Without a window, the answer covers today. A window is at most 31 days long. Without working hours,
+free time can lie at any hour. Working hours follow the local clock on days when the clocks change:
+09:00 stays 09:00, and a time that does not exist that night moves forward by the change.
+
+`busy` lists the busy times of all calendars together, joined where they overlap or touch, sorted
+by start. `free` lists each free stretch of at least `durationMinutes` as a whole: a meeting fits
+anywhere inside it. Times carry the offset of `timeZone`, and `end` is exclusive.
+
+What counts as busy: every event that shows as busy, tentative, out of office, working elsewhere or
+unknown. Only two kinds do not count: events that show as free, and events that you declined.
+
+- **All-day events** count by how they show: a day out of office is busy, a holiday that shows as
+  free is not. The day runs from midnight to midnight in `timeZone`, also on days when the clocks
+  change.
+- **Blocks that slotmirror wrote** count too. A block and its event hold the same time, which
+  counts once. A block also keeps you busy when the call does not read its event: one left out by
+  `accounts` or `calendars`, one in `errors`, or one past the limit of calendars.
+- **Private events** count with their time, as all others. A calendar that cannot be read stands in
+  `errors`, as for `list_events`; its busy time is missing, so `free` may hold it. One call reads up to
+  25 calendars and returns up to 500 stretches; `calendarsTruncated` and `truncated` say when more
+  exist. The tools read through the same queue and cache as `list_events`, and get only the times of
+  the events from it. A call counts as one tool call toward the [limits](#limits).
 
 ## Calendar events
 
@@ -146,7 +206,7 @@ A token shows only the data of the user who created it, also for an admin. The a
 addresses and display names of connected accounts, and calendar names. A calendar name can say something about you, and
 someone else can set it on a shared calendar, so an agent must treat it as data, not as an
 instruction. Without `list_events` they never contain event titles, category names, block
-titles, tenant IDs or tokens. With `list_events`, they contain event titles and locations as
+titles, tenant IDs or tokens. `get_free_busy` and `find_free_time` add times only. With `list_events`, they contain event titles and locations as
 described above, which other people write; the same rule applies. Category names, bodies,
 attendees, tenant IDs and tokens stay out in every case.
 

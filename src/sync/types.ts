@@ -37,6 +37,15 @@ export interface SourceEvent {
   isMirror: boolean;
 }
 
+/**
+ * What free/busy needs of a source event: its times and how it shows. No subject, location, body
+ * or category, so that a free/busy read carries no content out of the account's instance.
+ */
+export type EventTimes = Pick<
+  SourceEvent,
+  "start" | "end" | "allDay" | "showAs" | "declined" | "isMirror"
+>;
+
 /** The content a block in the target calendar should have. */
 export interface BlockContent {
   start: string;

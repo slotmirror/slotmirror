@@ -1,4 +1,9 @@
 import type { Messages } from "../i18n";
+import {
+  MAX_DURATION_MINUTES,
+  MIN_DURATION_MINUTES,
+  type AvailabilityProblem,
+} from "../mcp-availability";
 import { MAX_WINDOW_DAYS, type ListEventsProblem } from "../mcp-events";
 
 /**
@@ -7,7 +12,7 @@ import { MAX_WINDOW_DAYS, type ListEventsProblem } from "../mcp-events";
  * text as a tool error or a JSON-RPC error. Codes are part of the contract: add codes, never
  * rename one.
  *
- * A calendar that `list_events` could not read is no error of the call: the answer names it in
+ * A calendar that a tool could not read is no error of the call: the answer names it in
  * `errors` with `reconnect`, `throttled`, `gone` or `failed` (`eventReadError` in
  * `src/read-model.ts`), and the other calendars are complete.
  */
@@ -25,7 +30,7 @@ export const ERROR_STATUS = {
 export type ErrorCode = keyof typeof ERROR_STATUS;
 
 /** Why an operation refused its arguments. Each has a text that a model can read. */
-export type Problem = "noArguments" | ListEventsProblem;
+export type Problem = "noArguments" | ListEventsProblem | AvailabilityProblem;
 
 /** The daily limit that refused a call, from `reserveToolCall`. */
 export type LimitReached = "user" | "userRows" | "deployment" | "day";
@@ -65,5 +70,13 @@ function problemText(t: Messages["mcp"]["errors"], problem: Problem): string {
       return t.eventZone;
     case "window":
       return t.eventWindow(MAX_WINDOW_DAYS);
+    case "freeBusyArguments":
+      return t.freeBusyArguments;
+    case "freeTimeArguments":
+      return t.freeTimeArguments;
+    case "duration":
+      return t.freeTimeDuration(MIN_DURATION_MINUTES, MAX_DURATION_MINUTES);
+    case "workingHours":
+      return t.freeTimeHours;
   }
 }

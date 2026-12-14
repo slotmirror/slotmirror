@@ -39,6 +39,8 @@ Local secrets live in `.dev.vars` (copy `.dev.vars.example`). Never commit `.dev
 | `cli/`                            | The `slotmirror` CLI on the REST API; `cli/src/client/` is the typed client (SDK) |
 | `src/mcp.ts`, `src/read-model.ts` | Read-only MCP endpoint: protocol, and the fields that tools may show              |
 | `src/permissions.ts`              | Actions, roles and credentials as a permitkit policy; `can` decides through it    |
+| `src/availability.ts`             | Free/busy and free time from event times: pure, no I/O                            |
+| `src/mcp-availability.ts`         | MCP tools `get_free_busy` and `find_free_time`: arguments, reads, answers         |
 | `src/api-tokens.ts`               | Personal API tokens: hashes, expiry, the daily limit of tool calls                |
 | `src/mcp-oauth.ts`                | OAuth for MCP: metadata, client registration, codes, grants, signed access tokens |
 | `src/account-sync.ts`             | `AccountSync` Durable Object, one per connected account: tokens, mappings, alarms |

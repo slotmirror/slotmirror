@@ -16,7 +16,7 @@ const ERROR_DESCRIPTIONS: Readonly<Record<ErrorCode, string>> = {
   invalid_arguments: "A query parameter is unknown or invalid. `detail` names the allowed ones.",
   unauthorized: "No valid bearer token. A personal API token or an OAuth access token is required.",
   forbidden:
-    "The user or the credential may not read this resource: an admin turned the API off for members, or the credential was not allowed to read events.",
+    "The user or the credential may not read this resource: an admin turned the API off for members, or the credential was not allowed to read events or free/busy times.",
   not_found: "The API, or this resource, is not turned on for this deployment.",
   method_not_allowed: "Every resource is read-only.",
   limit:
@@ -70,12 +70,13 @@ function errorResponse(code: ErrorCode) {
 
 /** The query parameters of an operation: its arguments, each with its own schema. */
 function parametersOf(operation: Operation) {
+  const required = new Set(operation.inputSchema.required);
   return Object.entries(operation.inputSchema.properties).map(([name, property]) => {
     const { description, ...schema } = property as { description?: string };
     return {
       name,
       in: "query",
-      required: false,
+      required: required.has(name),
       ...(description ? { description } : {}),
       schema,
     };
@@ -127,7 +128,7 @@ export function buildOpenApiDocument(operations: readonly Operation[]) {
       title: "slotmirror REST API",
       version: "1",
       description:
-        "Read-only access to the data of one user of a slotmirror deployment: accounts, calendars, sync rules, sync status and, if allowed, calendar events. Each resource answers as the MCP tool named by its `operationId`, with the same fields and limits.",
+        "Read-only access to the data of one user of a slotmirror deployment: accounts, calendars, sync rules, sync status and, if allowed, free/busy times and calendar events. Each resource answers as the MCP tool named by its `operationId`, with the same fields and limits.",
       license: { name: "AGPL-3.0-only", identifier: "AGPL-3.0-only" },
     },
     servers: [{ url: "/api/v1" }],

@@ -48,6 +48,8 @@ export interface ApiToken {
   name: string;
   /** The token may call `list_events`. */
   events: boolean;
+  /** The token may call `get_free_busy` and `find_free_time`: its user allowed free/busy or events. */
+  freebusy: boolean;
   lastFour: string;
   expiresAt: string;
   createdAt: string;
@@ -60,6 +62,15 @@ async function hashToken(token: string): Promise<string> {
   return [...new Uint8Array(digest)].map((byte) => byte.toString(16).padStart(2, "0")).join("");
 }
 
+/** The stored scope of a new token: `read`, then `freebusy` and `events` as its user chose. */
+function tokenScope(input: { events?: boolean; freebusy?: boolean }): string {
+  return [
+    "read",
+    ...(input.freebusy ? ["freebusy"] : []),
+    ...(input.events ? ["events"] : []),
+  ].join(" ");
+}
+
 /**
  * Create a token. Return it once, or null if the user has the maximum of active tokens or the
  * session is older than the user's session version: a reset that lands during this call must not
@@ -68,7 +79,7 @@ async function hashToken(token: string): Promise<string> {
 export async function createApiToken(
   env: Env,
   user: { id: string; orgId: string; sessionVersion: number },
-  input: { name: string; days: number; events?: boolean },
+  input: { name: string; days: number; events?: boolean; freebusy?: boolean },
   now = Date.now(),
 ): Promise<{ token: string } | null> {
   if (!Number.isInteger(input.days) || input.days < 1 || input.days > MAX_TOKEN_DAYS) {
@@ -93,8 +104,9 @@ export async function createApiToken(
       id,
       input.name,
       token.slice(-4),
-      // A token reads events only if its user chose so when creating it; see `scopePermissions`.
-      input.events ? "read events" : "read",
+      // A token reads events or free/busy only if its user chose so when creating it; see
+      // `scopePermissions`.
+      tokenScope(input),
       expiresAt,
       user.id,
       user.sessionVersion,
@@ -106,7 +118,12 @@ export async function createApiToken(
     orgId: user.orgId,
     userId: user.id,
     kind: "api_token_created",
-    detail: { tokenId: id, days: input.days, ...(input.events ? { events: true } : {}) },
+    detail: {
+      tokenId: id,
+      days: input.days,
+      ...(input.freebusy ? { freebusy: true } : {}),
+      ...(input.events ? { events: true } : {}),
+    },
   });
   return { token };
 }
@@ -119,11 +136,15 @@ export async function listApiTokens(db: D1Database, userId: string): Promise<Api
        FROM api_tokens WHERE user_id = ? ORDER BY created_at DESC, id`,
     )
     .bind(userId)
-    .all<Omit<ApiToken, "events"> & { scope: string }>();
-  return results.map(({ scope, ...token }) => ({
-    ...token,
-    events: scopePermissions(scope.split(" ")).includes("events:read"),
-  }));
+    .all<Omit<ApiToken, "events" | "freebusy"> & { scope: string }>();
+  return results.map(({ scope, ...token }) => {
+    const permissions = scopePermissions(scope.split(" "));
+    return {
+      ...token,
+      events: permissions.includes("events:read"),
+      freebusy: permissions.includes("freebusy:read"),
+    };
+  });
 }
 
 /** End one token of the user. Return false if the user has no such token. */

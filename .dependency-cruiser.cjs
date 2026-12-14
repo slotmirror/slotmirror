@@ -59,7 +59,7 @@ module.exports = {
         "src/api-tokens.ts, src/audit.ts or src/mcp-oauth.ts, so that a later hosting adapter " +
         "can replace D1.",
       severity: "error",
-      from: { path: "^src/(mcp(-events)?\\.ts|api/[^/]+\\.ts)$" },
+      from: { path: "^src/(mcp(-events|-availability)?\\.ts|api/[^/]+\\.ts)$" },
       to: {
         path: sqlModules.map((file) => `^${escape(file)}$`),
         pathNot: ["^src/(read-model|api-tokens|audit|mcp-oauth)\\.ts$"],

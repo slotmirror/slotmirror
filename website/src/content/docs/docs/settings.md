@@ -42,6 +42,10 @@ secrets and a sign-in provider are present, every page shows a checklist of what
 | `HEARTBEAT_URL`                   | secret   | Optional. Outside monitor that hears a GET once an hour. See below.                           |
 | `MCP_ENABLED`                     | variable | Optional. `1` turns on the read-only [MCP server](/docs/mcp/) and API tokens.                 |
 | `MCP_EVENTS_ENABLED`              | variable | Optional. `1` offers the MCP tool [`list_events`](/docs/mcp/#calendar-events).                |
+| `MCP_FREEBUSY_ENABLED`            | variable | Optional. `1` offers the MCP [free/busy tools](/docs/mcp/#free-and-busy-times).               |
+
+With `MCP_FREEBUSY_ENABLED=1`, tokens and apps with event access still read busy and free times
+while `MCP_EVENTS_ENABLED` is off. To end all calendar access, turn off both variables.
 
 If you remove someone from these settings, their access ends at their next request. Sessions last
 12 hours. Signing in again is one click with the provider.

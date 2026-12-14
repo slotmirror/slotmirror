@@ -22,8 +22,13 @@ import { BASE, signIn } from "./helpers";
  * - one successful call of each tool, for admin and member with an event credential, both eras;
  * - `initialize` and `server/discover` in both languages;
  * - the 401 answers without a token, with an unknown token and with a forged access token;
- * - the 404 answer while MCP_ENABLED is off.
- * The fixture was captured on the code from before the operation catalog and permitkit.
+ * - the 404 answer while MCP_ENABLED is off;
+ * - after these, the answers of the free/busy tools, keyed with MCP_FREEBUSY_ENABLED as well:
+ *   `tools/list` and the refused calls for every credential with the flag on, and for credentials
+ *   with free/busy access only with the flag off; a refused `find_free_time` call for every
+ *   credential and flag; one successful call of each free/busy tool.
+ * The fixture was captured on the code from before the operation catalog and permitkit, with
+ * MCP_FREEBUSY_ENABLED off. The free/busy answers came later.
  */
 
 const servedSchemas = servedSchemasRaw as string;
@@ -34,11 +39,20 @@ const MODERN = "2026-07-28";
 const RESOURCE = `${BASE}/mcp`;
 
 type Role = "admin" | "member" | "member-mcp-off" | "admin-mcp-off";
-type Credential = "pat-read" | "pat-events" | "oauth-read" | "oauth-events";
+type Credential =
+  | "pat-read"
+  | "pat-events"
+  | "oauth-read"
+  | "oauth-events"
+  | "pat-freebusy"
+  | "oauth-freebusy";
+type FreeBusyCredential = "pat-freebusy" | "oauth-freebusy";
 
 const ROLES: readonly Role[] = ["admin", "member", "member-mcp-off", "admin-mcp-off"];
-const CREDENTIALS: readonly Credential[] = ["pat-read", "pat-events", "oauth-read", "oauth-events"];
+const CREDENTIALS = ["pat-read", "pat-events", "oauth-read", "oauth-events"] as const;
+const FREEBUSY_CREDENTIALS = ["pat-freebusy", "oauth-freebusy"] as const;
 const EVENTS_FLAGS = ["1", ""] as const;
+const FREEBUSY_FLAGS = ["1", ""] as const;
 const ERAS = ["modern", "legacy"] as const;
 const LANGUAGES = ["en", "de"] as const;
 
@@ -80,6 +94,50 @@ const SUCCESSFUL_CALLS: readonly Call[] = [
         end: "2036-01-06",
         timeZone: "UTC",
         accounts: ["nobody@example.com"],
+      },
+    },
+  },
+];
+
+/** A refused call of a free/busy tool: a duration below the minimum. */
+const FREE_TIME_REFUSAL: Call = {
+  key: "call:find_free_time:args",
+  method: "tools/call",
+  params: { name: "find_free_time", arguments: { durationMinutes: 2 } },
+};
+
+/**
+ * One successful call of each free/busy tool, in a window in the future that matches no account.
+ * 5 January 2036 is a Saturday, so the working hours leave one free stretch.
+ */
+const AVAILABILITY_CALLS: readonly Call[] = [
+  {
+    key: "call:get_free_busy",
+    method: "tools/call",
+    params: {
+      name: "get_free_busy",
+      arguments: {
+        start: "2036-01-05",
+        end: "2036-01-06",
+        timeZone: "UTC",
+        accounts: ["nobody@example.com"],
+      },
+    },
+  },
+  {
+    key: "call:find_free_time",
+    method: "tools/call",
+    params: {
+      name: "find_free_time",
+      arguments: {
+        start: "2036-01-05",
+        end: "2036-01-06",
+        timeZone: "UTC",
+        accounts: ["nobody@example.com"],
+        durationMinutes: 30,
+        workStart: "09:00",
+        workEnd: "17:00",
+        workDays: ["sat", "sun"],
       },
     },
   },
@@ -141,7 +199,7 @@ async function oauthToken(userId: string, sessionVersion: number, scope: string)
   });
 }
 
-async function credentialsFor(role: Role): Promise<Record<Credential, string>> {
+async function credentialsFor(role: Role): Promise<Record<(typeof CREDENTIALS)[number], string>> {
   const { user } = await signIn(EMAILS[role]);
   await seedData(user.id, role.startsWith("admin") ? "golden-admin" : "golden-member");
   const pat = async (events: boolean) => {
@@ -197,7 +255,7 @@ async function send(
   const ctx = createExecutionContext();
   const response = await worker.fetch(
     new Request(RESOURCE, { method: "POST", headers, body: JSON.stringify(body) }),
-    { ...env, MCP_EVENTS_ENABLED: events, ...overrides },
+    { ...env, MCP_EVENTS_ENABLED: events, MCP_FREEBUSY_ENABLED: "", ...overrides },
     ctx,
   );
   await waitOnExecutionContext(ctx);
@@ -213,7 +271,7 @@ async function send(
 async function capture(): Promise<Record<string, { status: number; body: string }>> {
   const answers: Record<string, { status: number; body: string }> = {};
   // A user holds at most five personal tokens, so later calls reuse these.
-  const issued: Partial<Record<Role, Record<Credential, string>>> = {};
+  const issued: Partial<Record<Role, Record<(typeof CREDENTIALS)[number], string>>> = {};
   for (const role of ROLES) {
     await setMembers(role.endsWith("mcp-off") ? "off" : "all");
     const tokens = await credentialsFor(role);
@@ -298,7 +356,90 @@ async function capture(): Promise<Record<string, { status: number; body: string 
   answers["no token mcp-off tools/list"] = await send(null, "legacy", "en", "1", list, {
     MCP_ENABLED: "",
   });
+  await captureAvailability(answers, tokens);
   return answers;
+}
+
+/**
+ * The answers of the free/busy tools, after all others, so that the older part of the fixture
+ * keeps its order. The free/busy credentials are issued once per user: a user holds at most five
+ * personal tokens, and each role with MCP off for members is the same user as its partner.
+ */
+async function captureAvailability(
+  answers: Record<string, { status: number; body: string }>,
+  issued: Record<"admin" | "member", Record<(typeof CREDENTIALS)[number], string>>,
+) {
+  const freebusy: Partial<Record<"admin" | "member", Record<FreeBusyCredential, string>>> = {};
+  for (const role of ["admin", "member"] as const) {
+    const { user } = await signIn(EMAILS[role]);
+    const created = await createApiToken(env, user, {
+      name: "golden",
+      days: 30,
+      freebusy: true,
+    });
+    if (!created) throw new Error("no token");
+    freebusy[role] = {
+      "pat-freebusy": created.token,
+      "oauth-freebusy": await oauthToken(user.id, user.sessionVersion, "mcp:read mcp:freebusy"),
+    };
+  }
+  const tokenOf = (role: Role, credential: Credential): string => {
+    const user = role.startsWith("admin") ? "admin" : "member";
+    const token =
+      credential === "pat-freebusy" || credential === "oauth-freebusy"
+        ? freebusy[user]?.[credential]
+        : issued[user][credential];
+    if (!token) throw new Error(`no token for ${role} ${credential}`);
+    return token;
+  };
+  for (const role of ROLES) {
+    await setMembers(role.endsWith("mcp-off") ? "off" : "all");
+    for (const credential of [...CREDENTIALS, ...FREEBUSY_CREDENTIALS]) {
+      for (const freebusyFlag of FREEBUSY_FLAGS) {
+        // With the flag off, the older answers of the older credentials are pinned above.
+        const older = !(FREEBUSY_CREDENTIALS as readonly Credential[]).includes(credential);
+        const calls = older && !freebusyFlag ? [FREE_TIME_REFUSAL] : [...CALLS, FREE_TIME_REFUSAL];
+        for (const events of EVENTS_FLAGS) {
+          for (const era of ERAS) {
+            for (const language of LANGUAGES) {
+              for (const call of calls) {
+                const key = [
+                  role,
+                  credential,
+                  `events=${events || "off"}`,
+                  `freebusy=${freebusyFlag || "off"}`,
+                  era,
+                  language,
+                  call.key,
+                ];
+                answers[key.join(" ")] = await send(
+                  tokenOf(role, credential),
+                  era,
+                  language,
+                  events,
+                  call,
+                  { MCP_FREEBUSY_ENABLED: freebusyFlag },
+                );
+              }
+            }
+          }
+        }
+      }
+    }
+  }
+  await setMembers("all");
+  for (const role of ["admin", "member"] as const) {
+    for (const credential of ["pat-events", "oauth-events", ...FREEBUSY_CREDENTIALS] as const) {
+      for (const era of ERAS) {
+        for (const call of AVAILABILITY_CALLS) {
+          const key = [role, credential, "events=1", "freebusy=1", era, "en", call.key];
+          answers[key.join(" ")] = await send(tokenOf(role, credential), era, "en", "1", call, {
+            MCP_FREEBUSY_ENABLED: "1",
+          });
+        }
+      }
+    }
+  }
 }
 
 /** The server's version changes with each release; the fixture names it as `<version>`. */
@@ -329,27 +470,38 @@ function pinnable(answers: Record<string, { status: number; body: string }>): st
 describe("MCP golden answers", () => {
   let answers: Record<string, { status: number; body: string }>;
 
-  // 384 requests: more than the default hook timeout of 10 s on a loaded machine.
+  // About 1,000 requests: more than the default hook timeout of 10 s on a loaded machine.
   beforeAll(async () => {
     answers = await capture();
-  }, 120_000);
+  }, 240_000);
 
   it("keeps the output schemas byte for byte", () => {
     expect(servedSchemas).toBe(pinnedSchemas);
   });
 
   it("keeps the pinned answers byte for byte for every role, credential and flag", () => {
-    // Control: the credential and the flag change the list, so the fixture pins both. With the
-    // flag on, a credential without event access lists fewer tools; with it off, both list the same.
-    const list = (role: Role, credential: Credential, events: string) => {
-      const answer = answers[`${role} ${credential} events=${events} modern en tools/list`];
-      if (!answer) throw new Error(`no answer for ${role} ${credential} ${events}`);
+    // Control: the credential and the flags change the list, so the fixture pins all three. With
+    // the events flag on, a credential without event access lists fewer tools. With the free/busy
+    // flag on and the events flag off, an event credential lists what a free/busy credential
+    // lists, and more than a plain read credential. With the free/busy flag off, a free/busy
+    // credential lists what a plain read credential lists.
+    const list = (role: Role, credential: Credential, events: string, freebusy = "off") => {
+      const flags =
+        freebusy === "off" && !FREEBUSY_CREDENTIALS.includes(credential as never)
+          ? `events=${events}`
+          : `events=${events} freebusy=${freebusy}`;
+      const answer = answers[`${role} ${credential} ${flags} modern en tools/list`];
+      if (!answer) throw new Error(`no answer for ${role} ${credential} ${flags}`);
       return answer.body;
     };
     for (const role of ["admin", "member"] as const) {
       expect(list(role, "pat-read", "1")).not.toBe(list(role, "pat-events", "1"));
       expect(list(role, "oauth-read", "1")).not.toBe(list(role, "oauth-events", "1"));
-      expect(list(role, "pat-read", "off")).toBe(list(role, "pat-events", "off"));
+      expect(list(role, "pat-events", "off", "1")).toBe(list(role, "pat-freebusy", "off", "1"));
+      expect(list(role, "pat-read", "off", "1")).not.toBe(list(role, "pat-freebusy", "off", "1"));
+      expect(list(role, "oauth-events", "off", "1")).toBe(list(role, "oauth-freebusy", "off", "1"));
+      expect(list(role, "pat-freebusy", "1", "off")).toBe(list(role, "pat-read", "1"));
+      expect(list(role, "pat-events", "1", "1")).not.toBe(list(role, "pat-events", "1"));
     }
     expect(pinnable(answers)).toBe(pinnedAnswers);
   });

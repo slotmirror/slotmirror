@@ -33,6 +33,7 @@ export const ACTIONS = [
   "mcp:read",
   "mcp:write",
   "events:read",
+  "freebusy:read",
   "users:read",
   "users:manage",
   "org:audit",
@@ -76,9 +77,16 @@ const SELF_SERVICE: readonly Action[] = [
 
 /**
  * The actions that the org's MCP setting gives members. `events:read` also needs a credential that
- * the user allowed to read events, and MCP_EVENTS_ENABLED=1.
+ * the user allowed to read events, and MCP_EVENTS_ENABLED=1. `freebusy:read` needs a credential
+ * that the user allowed to read free/busy times or events, and MCP_FREEBUSY_ENABLED=1.
  */
-const MEMBER_MCP: readonly Action[] = ["tokens:create", "apps:connect", "mcp:read", "events:read"];
+const MEMBER_MCP: readonly Action[] = [
+  "tokens:create",
+  "apps:connect",
+  "mcp:read",
+  "events:read",
+  "freebusy:read",
+];
 
 const ADMIN_ONLY: readonly Action[] = [
   "users:read",
@@ -96,6 +104,11 @@ export const MCP_ACTIONS: ReadonlySet<Action> = new Set<Action>([...MEMBER_MCP, 
 export const READ_SCOPE = "mcp:read";
 /** OAuth scope of the tool that reads calendar events. Only a credential the user allowed has it. */
 export const EVENTS_SCOPE = "mcp:events";
+/**
+ * OAuth scope of the tools that read busy and free times, without any content. Only a credential
+ * the user allowed has it; one with `mcp:events` reads free/busy as well.
+ */
+export const FREEBUSY_SCOPE = "mcp:freebusy";
 
 /** The resource property that scopes every role assignment to one org. */
 const ORG = "org";
@@ -166,14 +179,18 @@ function compiledPolicy(): CompiledPolicy | null {
 
 /**
  * The permissions that a credential carries, from its stored scope. A personal token stores
- * `read` or `read events`, an OAuth grant `mcp:read` or `mcp:read mcp:events`. Tokens and grants
- * from before event access store only the read scope, so they never gain `events:read`.
+ * `read`, plus `freebusy` and `events` if its user allowed them; an OAuth grant `mcp:read`, plus
+ * `mcp:freebusy` and `mcp:events`. Tokens and grants from before event access store only the read
+ * scope, so they never gain `events:read` or `freebusy:read`. Event access includes free/busy: an
+ * event shows its times anyway.
  */
 export function scopePermissions(scopes: readonly string[]): Action[] {
   const permissions: Action[] = [];
   if (scopes.includes("read") || scopes.includes(READ_SCOPE)) permissions.push("mcp:read");
-  if (scopes.includes("events") || scopes.includes(EVENTS_SCOPE)) {
-    permissions.push("events:read");
+  const events = scopes.includes("events") || scopes.includes(EVENTS_SCOPE);
+  if (events) permissions.push("events:read");
+  if (events || scopes.includes("freebusy") || scopes.includes(FREEBUSY_SCOPE)) {
+    permissions.push("freebusy:read");
   }
   return permissions;
 }

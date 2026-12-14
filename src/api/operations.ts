@@ -1,5 +1,13 @@
 import type * as z from "zod/mini";
 import type { Messages } from "../i18n";
+import {
+  findFreeTime,
+  FREE_BUSY_INPUT_SCHEMA,
+  FREE_TIME_INPUT_SCHEMA,
+  getFreeBusy,
+  parseFreeBusyInput,
+  parseFreeTimeInput,
+} from "../mcp-availability";
 import { LIST_EVENTS_INPUT_SCHEMA, listEvents, parseListEventsInput } from "../mcp-events";
 import outputSchemas from "../mcp-output-schemas.json";
 import type { Action } from "../permissions";
@@ -7,6 +15,8 @@ import {
   accountsAnswer,
   calendarsAnswer,
   eventsAnswer,
+  freeBusyAnswer,
+  freeTimeAnswer,
   readAccounts,
   readCalendars,
   readRules,
@@ -41,12 +51,14 @@ export type OperationRun = (
 ) => Promise<{ data: object } | { problem: Problem }>;
 
 /**
- * The JSON Schema of an operation's arguments. Each argument is a string, a boolean or a list of
- * strings, so that REST can take it as a query parameter of the same name.
+ * The JSON Schema of an operation's arguments. Each argument is a string, an integer, a boolean or
+ * a list of strings, so that REST can take it as a query parameter of the same name.
  */
 export interface InputSchema {
   type: "object";
-  properties: Readonly<Record<string, { type: "string" | "boolean" | "array" }>>;
+  properties: Readonly<Record<string, { type: "string" | "integer" | "boolean" | "array" }>>;
+  /** Arguments without a default. Every other argument may be left out. */
+  required?: readonly string[];
   additionalProperties: false;
 }
 
@@ -139,6 +151,44 @@ export const OPERATIONS: readonly Operation[] = [
       return {
         run: async (env, user) => {
           const result = await listEvents(env, user.id, parsed.ok);
+          return "problem" in result ? result : { data: result.ok };
+        },
+      };
+    },
+  },
+  {
+    name: "get_free_busy",
+    path: "/freebusy",
+    permission: "freebusy:read",
+    source: "account-read",
+    inputSchema: FREE_BUSY_INPUT_SCHEMA,
+    output: freeBusyAnswer,
+    outputSchema: outputSchemas.get_free_busy,
+    prepare: (args) => {
+      const parsed = parseFreeBusyInput(args ?? {});
+      if ("problem" in parsed) return parsed;
+      return {
+        run: async (env, user) => {
+          const result = await getFreeBusy(env, user.id, parsed.ok);
+          return "problem" in result ? result : { data: result.ok };
+        },
+      };
+    },
+  },
+  {
+    name: "find_free_time",
+    path: "/free-time",
+    permission: "freebusy:read",
+    source: "account-read",
+    inputSchema: FREE_TIME_INPUT_SCHEMA,
+    output: freeTimeAnswer,
+    outputSchema: outputSchemas.find_free_time,
+    prepare: (args) => {
+      const parsed = parseFreeTimeInput(args ?? {});
+      if ("problem" in parsed) return parsed;
+      return {
+        run: async (env, user) => {
+          const result = await findFreeTime(env, user.id, parsed.ok);
           return "problem" in result ? result : { data: result.ok };
         },
       };

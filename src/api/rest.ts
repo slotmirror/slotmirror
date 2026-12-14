@@ -1,6 +1,6 @@
 import { Hono, type Context } from "hono";
 import type { AppEnv } from "../app-env";
-import { mcpEnabled, mcpEventsEnabled, setupStatus } from "../config";
+import { mcpEnabled, permissionOffered, setupStatus } from "../config";
 import type { Messages } from "../i18n";
 import { can } from "../permissions";
 import { log } from "../telemetry";
@@ -76,8 +76,9 @@ function callProblem(c: Context<AppEnv>, t: Messages, error: CallError): Respons
 
 /**
  * The arguments of an operation from the query string. A parameter of type array takes every
- * value; a boolean takes "true" or "false". Anything else stays as it came, so that the
- * operation's own check refuses it: an unknown name, a repeated single value, or "yes".
+ * value; a boolean takes "true" or "false"; an integer takes decimal digits. Anything else stays as
+ * it came, so that the operation's own check refuses it: an unknown name, a repeated single value,
+ * "yes", or "30.5".
  */
 export function argumentsOf(url: URL, schema: InputSchema): Record<string, unknown> {
   // Object.fromEntries defines own properties, so a name such as "__proto__" stays a key that
@@ -92,6 +93,9 @@ export function argumentsOf(url: URL, schema: InputSchema): Record<string, unkno
       if (type === "array" || values.length !== 1) return [name, values];
       if (type === "boolean" && (value === "true" || value === "false")) {
         return [name, value === "true"];
+      }
+      if (type === "integer" && value !== undefined && /^-?\d{1,9}$/.test(value)) {
+        return [name, Number(value)];
       }
       return [name, value];
     }),
@@ -132,7 +136,7 @@ for (const operation of OPERATIONS) {
     // The token stays, as at `/mcp`; the org's setting may come back.
     if (!can(user, "mcp:read")) return problem(c, "forbidden", t.mcp.errors.membersOff);
     // Without the flag the resource does not exist on this deployment, for any credential.
-    if (operation.permission === "events:read" && !mcpEventsEnabled(c.env)) {
+    if (!permissionOffered(c.env, operation.permission)) {
       return problem(c, "not_found", t.api.errors.notFound);
     }
     if (!can(user, operation.permission, credential)) {

@@ -34,6 +34,13 @@ const SCOPES = [
   "mcp:write",
   "READ",
 ];
+/**
+ * Actions that came after the oracle. The oracle does not know them, so the parity matrix leaves
+ * them out; `test/permissions.test.ts` pins their grants.
+ */
+const AFTER_ORACLE: readonly Action[] = ["freebusy:read"];
+const ORACLE_ACTIONS = ACTIONS.filter((action) => !AFTER_ORACLE.includes(action));
+const ORACLE_OPERATIONS = OPERATIONS.filter((op) => !AFTER_ORACLE.includes(op.permission));
 const NOW = Date.parse("2026-11-27T12:00:00.000Z");
 const LATER = "2026-12-27T12:00:00.000Z";
 
@@ -68,7 +75,7 @@ function cases(): Case[] {
   for (const role of ROLES) {
     for (const mcpForMembers of MEMBERS) {
       const user: PermissionUser = { id: `user-${role}`, orgId: "default", role, mcpForMembers };
-      for (const action of ACTIONS) {
+      for (const action of ORACLE_ACTIONS) {
         for (const kind of KINDS) {
           for (const scope of kind === "session" ? [""] : SCOPES) {
             all.push({
@@ -100,7 +107,8 @@ describe("permitkit adapter parity", () => {
     }
     expect(differ).toEqual([]);
     // Control: the matrix holds both answers, so a check that always allows or denies fails.
-    expect(all.length).toBe(2 * 2 * ACTIONS.length * (1 + 2 * SCOPES.length));
+    expect(all.length).toBe(2 * 2 * ORACLE_ACTIONS.length * (1 + 2 * SCOPES.length));
+    expect(ORACLE_ACTIONS.length).toBe(ACTIONS.length - AFTER_ORACLE.length);
     expect(allowed).toBeGreaterThan(0);
     expect(allowed).toBeLessThan(all.length);
   });
@@ -115,14 +123,14 @@ describe("permitkit adapter parity", () => {
             const before = oracle
               .permitted(
                 user,
-                OPERATIONS.map((op) => ({ ...op, action: op.permission })),
+                ORACLE_OPERATIONS.map((op) => ({ ...op, action: op.permission })),
               )
               .filter((op) => granted.has(op.action))
               .map((op) => op.name);
             const credential = credentialOf(kind, scope);
-            const after = OPERATIONS.filter((op) => can(user, op.permission, credential, NOW)).map(
-              (op) => op.name,
-            );
+            const after = ORACLE_OPERATIONS.filter((op) =>
+              can(user, op.permission, credential, NOW),
+            ).map((op) => op.name);
             expect(after, `${role} ${mcpForMembers} ${kind} "${scope}"`).toEqual(before);
           }
         }
