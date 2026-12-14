@@ -2,19 +2,11 @@ import { describe, expect, it } from "vitest";
 import { OPERATIONS } from "../src/api/operations";
 import { buildOpenApiDocument, type WriteSet } from "../src/api/openapi";
 
+// The files that `pnpm openapi:generate` writes: the reads for the CLI and links, and the document
+// of all writes, from which the Worker derives every other set (`openapi-derive.node.test.ts`).
 const DOCUMENTS: readonly { file: string; set: WriteSet; flags: string }[] = [
   { file: "openapi.json", set: {}, flags: "no write flag" },
-  { file: "openapi-sync-write.json", set: { sync: true }, flags: "MCP_SYNC_WRITE_ENABLED=1" },
-  {
-    file: "openapi-events-write.json",
-    set: { events: true },
-    flags: "MCP_EVENTS_WRITE_ENABLED=1",
-  },
-  {
-    file: "openapi-all-writes.json",
-    set: { sync: true, events: true },
-    flags: "both write flags",
-  },
+  { file: "openapi-all-writes.json", set: { sync: true, events: true }, flags: "both write flags" },
 ];
 
 type Document = ReturnType<typeof buildOpenApiDocument>;

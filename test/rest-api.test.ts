@@ -3,7 +3,7 @@ import { env, exports } from "cloudflare:workers";
 import { Hono } from "hono";
 import { beforeEach, describe, expect, it } from "vitest";
 import openApiFile from "../src/api/openapi.json";
-import openApiWritesFile from "../src/api/openapi-sync-write.json";
+import { buildOpenApiDocument } from "../src/api/openapi";
 import { OPERATIONS } from "../src/api/operations";
 import { createApiToken, DAILY_TOOL_CALLS, RESERVED_ROWS } from "../src/api-tokens";
 import type { AppEnv } from "../src/app-env";
@@ -374,7 +374,9 @@ describe("paths and methods at /api/v1", () => {
       expect(paths[operation.path]?.[method]).toBeUndefined();
     }
     const writes = await fetchWith({ MCP_SYNC_WRITE_ENABLED: "1" }, "/openapi.json");
-    expect(await writes.json()).toEqual(openApiWritesFile);
+    expect(await writes.text()).toBe(
+      JSON.stringify(buildOpenApiDocument(OPERATIONS, { sync: true })),
+    );
   });
 });
 
