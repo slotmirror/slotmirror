@@ -1,6 +1,7 @@
 import type { Fetch } from "../client/index.ts";
 import { CredentialError, type Credentials } from "../credentials.ts";
 import { EXIT, PROBLEM_EXIT } from "../exit-codes.ts";
+import { plain } from "../table.ts";
 import type { Found, LoginStore, StoredLogin } from "./login-store.ts";
 import { discover, refreshTokens, type OAuthFailure } from "./oauth.ts";
 import { StoreFailed, StoreUnavailable, type Lock } from "./ports.ts";
@@ -109,7 +110,7 @@ export function storedLoginCredentials(
         makeDefault: false,
       });
       if (leftover !== undefined) {
-        deps.warn(`warning: an old copy of the sign-in for ${login.url} stays: ${leftover}`);
+        deps.warn(`warning: an old copy of the sign-in for ${login.url} stays: ${plain(leftover)}`);
       }
     } catch (error) {
       // The old refresh token is spent; without the new one the user must sign in again.

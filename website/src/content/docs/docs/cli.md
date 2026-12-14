@@ -74,8 +74,8 @@ The browser and the command must run on the same machine, because the consent pa
 `127.0.0.1`. Over SSH, use `SLOTMIRROR_TOKEN`.
 
 An answer on that port with the wrong `state` value, for example from a web page, is ignored and the
-command keeps waiting. `--url` takes the address of the deployment only; a path, query or fragment
-is refused with exit 2.
+command keeps waiting. `--url` of `login` and `logout` takes the address of the deployment only; a path, query or
+fragment is refused with exit 2.
 
 Sign in only on a machine that you do not share with other users at the same time. While the browser
 opens, other users of the machine can see the sign-in address in the process list, and could send an

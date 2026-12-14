@@ -363,7 +363,7 @@ async function logout(values: OptionValues, ports: SessionPorts, out: SessionOut
     let origin: string | undefined;
     if (typeof values["url"] === "string") {
       try {
-        origin = originOf(values["url"]);
+        origin = signInOrigin(values["url"]);
       } catch (error) {
         return fail(plain((error as Error).message), EXIT.usage);
       }

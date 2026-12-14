@@ -154,6 +154,20 @@ describe("a stored sign-in", () => {
     expect(server.calls("/oauth/token")).toHaveLength(1);
   });
 
+  it("strips control characters from the warning about an old file entry", async () => {
+    const { warnings, file, stored, save, serverKnows, setNow } = setUp();
+    const old = login();
+    await save(old);
+    serverKnows(old);
+    setNow(NOW + 3_600_000 - 59_000);
+    file.store.delete = () => Promise.reject(new StoreFailed("Could not write\u001b[31m the file"));
+
+    await stored(ORIGIN);
+    expect(warnings).toEqual([
+      `warning: an old copy of the sign-in for ${ORIGIN} stays: Could not write [31m the file`,
+    ]);
+  });
+
   it("refreshes once when two commands find the token expiring at the same time", async () => {
     const { server, stored, save, serverKnows, setNow } = setUp();
     const old = login();
@@ -313,6 +327,27 @@ describe("slotmirror logout", () => {
     await held;
     expect((await ran).code).toBe(EXIT.ok);
     expect(setup.keychain.values.size).toBe(0);
+  });
+
+  for (const suffix of ["/some/path", "?a=1", "#top"]) {
+    it(`refuses --url ${suffix} and deletes nothing`, async () => {
+      const setup = setUp();
+      await setup.save(login());
+      const ran = await logout(["--url", `${ORIGIN}${suffix}`], setup);
+      expect(ran.code).toBe(EXIT.usage);
+      expect(ran.stderr).toContain(
+        `--url takes the address of the deployment only, such as ${ORIGIN}.`,
+      );
+      expect(setup.server.requests).toEqual([]);
+      expect(setup.keychain.values.has(ORIGIN)).toBe(true);
+    });
+  }
+
+  it("accepts a trailing slash in --url", async () => {
+    const setup = setUp();
+    await setup.save(login());
+    const ran = await logout(["--url", `${ORIGIN}/`], setup);
+    expect(ran).toMatchObject({ code: EXIT.ok, stdout: `Signed out of ${ORIGIN}.\n` });
   });
 
   it("deletes the sign-in from the credentials file too", async () => {

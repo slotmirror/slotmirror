@@ -45,4 +45,47 @@ describe("the types of the REST client", () => {
       /list_accounts: type object differs from array/,
     );
   });
+
+  describe("compared with the read-only document", () => {
+    interface AccountItem {
+      required: string[];
+      properties: Record<string, Record<string, unknown>>;
+    }
+    function accountItem(document: unknown): AccountItem {
+      const operation = (document as OpenApiDocument).paths["/accounts"]?.get;
+      const answer = operation?.responses["200"]?.content?.["application/json"]?.schema;
+      if (!answer) throw new Error("list_accounts has no answer schema");
+      return (answer as unknown as { properties: { accounts: { items: AccountItem } } }).properties
+        .accounts.items;
+    }
+
+    it("keeps a property optional that the read-only document does not require", () => {
+      const readOnly = structuredClone(readOnlyDocument);
+      const item = accountItem(readOnly);
+      item.required = item.required.filter((name) => name !== "calendars");
+      const types = generate(allWritesDocument, readOnly);
+      expect(types).toMatch(/\bcalendars\?: number;/);
+      expect(types).toMatch(/\bemail: string;/);
+    });
+
+    it("refuses a property whose enum differs", () => {
+      const full = structuredClone(allWritesDocument);
+      const readOnly = structuredClone(readOnlyDocument);
+      accountItem(full).properties["provider"] = { type: "string", enum: ["google", "microsoft"] };
+      accountItem(readOnly).properties["provider"] = { type: "string", enum: ["google"] };
+      expect(() => generate(full, readOnly)).toThrow(
+        /list_accounts\.accounts\.items\.provider: the enum values of the two documents differ/,
+      );
+    });
+
+    it("refuses a property whose const differs", () => {
+      const full = structuredClone(allWritesDocument);
+      const readOnly = structuredClone(readOnlyDocument);
+      accountItem(full).properties["provider"] = { const: "google" };
+      accountItem(readOnly).properties["provider"] = { const: "microsoft" };
+      expect(() => generate(full, readOnly)).toThrow(
+        /list_accounts\.accounts\.items\.provider: the const value of the two documents differs/,
+      );
+    });
+  });
 });
