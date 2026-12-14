@@ -16,6 +16,7 @@ import { authenticate } from "./authenticate";
 import { callErrorText, ERROR_STATUS, type CallError, type ErrorCode } from "./errors";
 import { invokeOperation } from "./invoke";
 import { apiMessages } from "./language";
+import { OPENAPI_PATH } from "./openapi";
 import { openApiDocumentFor } from "./openapi-document";
 import { OPERATIONS, type InputSchema, type Operation } from "./operations";
 
@@ -32,7 +33,6 @@ import { OPERATIONS, type InputSchema, type Operation } from "./operations";
 
 export const REST_BASE = "/api/v1";
 
-const OPENAPI_PATH = "/openapi.json";
 const DAY_MS = 86_400_000;
 /**
  * The body of a write. The largest event write, with every character of its texts sent as a JSON
