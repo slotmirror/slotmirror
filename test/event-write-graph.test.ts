@@ -240,7 +240,8 @@ describe("Graph updateEvent", () => {
     await expect(graph.deleteEvent("cal", "block1", isOwnBlock)).rejects.toMatchObject({
       code: "slotmirror_block",
     });
-    expect(writes(calls)).toEqual([]);
+    // Refused before any provider call, so a lost marker cannot matter.
+    expect(calls).toEqual([]);
 
     // Control: an event that the mappings do not name goes through with the same answer.
     await graph.deleteEvent("cal", "ev1", isOwnBlock);

@@ -116,6 +116,10 @@ describe("Google createEvent", () => {
         () => Response.json({ error: { errors: [{ reason: "notFound" }] } }, { status: 404 }),
         "not_found",
       ],
+      [
+        () => Response.json({ error: { errors: [{ reason: "deleted" }] } }, { status: 410 }),
+        "not_found",
+      ],
     ] as const) {
       vi.restoreAllMocks();
       providerCalls((call) => (call.method === "GET" ? answer() : DUPLICATE()));
@@ -269,7 +273,8 @@ describe("Google updateEvent", () => {
     await expect(google.deleteEvent("cal", "block1", isOwnBlock)).rejects.toMatchObject({
       code: "slotmirror_block",
     });
-    expect(writes(calls)).toEqual([]);
+    // Refused before any provider call, so a lost marker cannot matter.
+    expect(calls).toEqual([]);
 
     // Control: an event that the mappings do not name goes through with the same answer.
     await google.deleteEvent("cal", "ev1", isOwnBlock);
