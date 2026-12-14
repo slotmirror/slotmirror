@@ -87,15 +87,29 @@ export const calendarsAnswer = z.strictObject({
   truncated: z.boolean(),
 });
 
+/**
+ * `calendarsAnswer` while the deployment offers event writes: each calendar also says whether its
+ * owner opened it for them, so that an agent need not learn it from a refused write.
+ */
+const calendarViewWithEventsWrite = z.strictObject({
+  ...calendarView.shape,
+  eventsWrite: z.boolean(),
+});
+export const calendarsAnswerWithEventsWrite = z.strictObject({
+  ...calendarsAnswer.shape,
+  calendars: z.array(calendarViewWithEventsWrite),
+});
+
 /** The calendars of the user's accounts, in the order of the accounts, then by name. */
 export async function readCalendars(
   db: D1Database,
   userId: string,
-): Promise<z.infer<typeof calendarsAnswer>> {
+  withEventsWrite = false,
+): Promise<z.infer<typeof calendarsAnswer> | z.infer<typeof calendarsAnswerWithEventsWrite>> {
   const { results } = await db
     .prepare(
       `SELECT c.id, c.account_id AS accountId, c.name, c.is_default AS isDefault,
-              c.is_source AS isSource, c.can_edit AS canEdit
+              c.is_source AS isSource, c.can_edit AS canEdit, c.events_write AS eventsWrite
        FROM accounts a JOIN calendars c ON c.account_id = a.id
        WHERE a.user_id = ? ORDER BY a.created_at, a.id, c.name, c.id LIMIT ?`,
     )
@@ -107,6 +121,7 @@ export async function readCalendars(
       isDefault: number;
       isSource: number;
       canEdit: number;
+      eventsWrite: number;
     }>();
   return {
     truncated: results.length > MAX_LISTED_CALENDARS,
@@ -117,6 +132,7 @@ export async function readCalendars(
       default: row.isDefault === 1,
       source: row.isSource === 1,
       writable: row.canEdit === 1,
+      ...(withEventsWrite ? { eventsWrite: row.eventsWrite === 1 } : {}),
     })),
   };
 }
