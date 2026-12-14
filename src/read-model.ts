@@ -121,6 +121,37 @@ export async function readCalendars(
   };
 }
 
+/** A calendar of the user's accounts, as an event write needs it. Never shown in an answer. */
+export interface OwnedCalendar {
+  calendarId: string;
+  accountId: string;
+  /** The provider's calendar ID. A Google one is often an email address: never log it. */
+  remoteId: string;
+  provider: "microsoft" | "google";
+  canEdit: boolean;
+}
+
+/**
+ * The calendar with this slotmirror ID if it belongs to an account of the user, otherwise null. The
+ * user comes from the credential, so a calendar ID of another user finds nothing. One row at most.
+ */
+export async function ownedCalendar(
+  db: D1Database,
+  userId: string,
+  calendarId: string,
+): Promise<OwnedCalendar | null> {
+  const row = await db
+    .prepare(
+      `SELECT c.id AS calendarId, c.account_id AS accountId, c.remote_id AS remoteId,
+              a.provider, c.can_edit AS canEdit
+       FROM calendars c JOIN accounts a ON a.id = c.account_id
+       WHERE c.id = ? AND a.user_id = ?`,
+    )
+    .bind(calendarId, userId)
+    .first<Omit<OwnedCalendar, "canEdit"> & { canEdit: number }>();
+  return row ? { ...row, canEdit: row.canEdit === 1 } : null;
+}
+
 const calendarRef = z.strictObject({ accountId: z.string(), calendar: z.string() });
 
 const ruleView = z.strictObject({
