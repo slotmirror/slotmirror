@@ -2,6 +2,7 @@
 // Node entry fills. Everything here uses web APIs only; the adapters are in cli/src/node/.
 export { browserCommand } from "./browser.ts";
 export { KEYCHAIN_TIMEOUT_MS, macosKeychain, secretTool, SERVICE } from "./keychains.ts";
+export { BLOB_LIMIT, windowsCredentialManager } from "./windows-credential-manager.ts";
 export {
   DEFAULT_KEY,
   loginStore,

@@ -87,12 +87,20 @@ answer of their own account to the waiting command.
 | ------- | ----------------------------------------------------------------------------------------------------- |
 | macOS   | The login keychain, service `slotmirror`, through `/usr/bin/security`                                 |
 | Linux   | The Secret Service (GNOME Keyring, KWallet) through `secret-tool`, from the package `libsecret-tools` |
-| Windows | No keychain yet. Use `--insecure-storage` or `SLOTMIRROR_TOKEN`                                       |
+| Windows | The Credential Manager (generic credential, target `slotmirror:<address>`) through `powershell.exe`   |
 
 Each deployment has one entry, named by its address. Programs that run as your user can read it, as
 with every keychain entry of a command-line tool. The token never stands in the argument list of a
-process: it goes to `security` and `secret-tool` on standard input. A keychain that does not answer
+process: it goes to `security`, `secret-tool` and `powershell.exe` on standard input. A keychain that does not answer
 within 20 seconds, such as a locked keyring without a desktop session, fails the command.
+
+On Windows, the CLI starts Windows PowerShell 5.1 (`powershell.exe` in the Windows folder, part of every
+Windows; PowerShell 7 is not needed). It calls the Credential Manager functions of Windows (`CredWriteW`,
+`CredReadW`, `CredDeleteW`) from a short script, which PowerShell compiles at each call, so a keychain
+call takes a moment longer than on the other systems. The Credential Manager holds at most 2560 bytes per
+entry. A sign-in over that limit is refused with exit 15, and never cut. A policy that blocks `Add-Type`
+(PowerShell constrained language mode) makes the keychain fail; use `--insecure-storage` or
+`SLOTMIRROR_TOKEN` there.
 
 `--insecure-storage` puts the sign-in in `$XDG_CONFIG_HOME/slotmirror/credentials.json` (by default
 `~/.config/slotmirror/credentials.json`; on Windows `%APPDATA%\slotmirror\credentials.json`). The

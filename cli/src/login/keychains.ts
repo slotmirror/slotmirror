@@ -9,7 +9,8 @@ import {
 
 /**
  * The system keychains, through their own command line tools: `/usr/bin/security` on macOS and
- * `secret-tool` (libsecret) on Linux. A secret never stands in an argument list, which every user
+ * `secret-tool` (libsecret) on Linux; the Windows Credential Manager is in
+ * `windows-credential-manager.ts`. A secret never stands in an argument list, which every user
  * of the machine can read; it goes over standard input. Values are stored base64-encoded, so that
  * no quote or line break of a value can end a command line.
  */
@@ -31,18 +32,18 @@ const NOT_FOUND = 44;
 /** Keys are origins or "default": letters, digits and the characters of an origin. */
 const KEY_TEXT = /^[A-Za-z0-9:/.[\]-]{1,200}$/;
 
-function checkKey(key: string): void {
+export function checkKey(key: string): void {
   if (!KEY_TEXT.test(key)) throw new StoreFailed(`"${key}" cannot be a key of the keychain.`);
 }
 
-const encode = (value: string): string => {
+export const encode = (value: string): string => {
   const bytes = new TextEncoder().encode(value);
   let binary = "";
   for (const byte of bytes) binary += String.fromCharCode(byte);
   return btoa(binary);
 };
 
-function decode(store: string, key: string, text: string): string {
+export function decode(store: string, key: string, text: string): string {
   try {
     const binary = atob(text.trim());
     return new TextDecoder().decode(Uint8Array.from(binary, (char) => char.charCodeAt(0)));
@@ -54,7 +55,7 @@ function decode(store: string, key: string, text: string): string {
   }
 }
 
-function failure(store: string, action: string, result: ProcessResult): StoreFailed {
+export function failure(store: string, action: string, result: ProcessResult): StoreFailed {
   if (result.kind === "timeout") {
     return new StoreFailed(`${store} did not answer within ${KEYCHAIN_TIMEOUT_MS / 1000} s.`);
   }
