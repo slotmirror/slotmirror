@@ -30,7 +30,11 @@ pnpm dev
 ```
 
 `pnpm check` runs formatting, lint, typecheck and tests. It must pass before you open a pull
-request. The pre-commit hook runs the fast part of it.
+request.
+
+The pre-commit hook runs the fast part of it, and the pre-push hook runs the tests. To run them on
+another machine, set `SLOTMIRROR_HOOK_RUNNER` to an executable. It gets the worktree path, then the
+package scripts to run, and must exit non-zero if one of them fails.
 
 Agents and humans follow the same project rules; they are in [AGENTS.md](AGENTS.md).
 
