@@ -22,11 +22,11 @@ const login = (overrides: Partial<StoredLogin> = {}): StoredLogin => ({
   ...overrides,
 });
 
-function setUp(options: { insecure?: boolean } = {}) {
+function setUp(options: { insecure?: boolean; keychain?: "unavailable" | "none" } = {}) {
   const server = fakeServer();
-  const keychain = memoryStore("the test keychain");
+  const keychain = memoryStore("the test keychain", options.keychain === "unavailable");
   const file = memoryStore("the test file");
-  const store = loginStore(keychain.store, file.store);
+  const store = loginStore(options.keychain === "none" ? undefined : keychain.store, file.store);
   const { lock, held } = memoryLock();
   const warnings: string[] = [];
   let now = NOW;
@@ -242,6 +242,43 @@ describe("a stored sign-in", () => {
   });
 });
 
+describe("a command under a keychain that cannot be used", () => {
+  async function command(setup: ReturnType<typeof setUp>, env: Record<string, string>) {
+    let stderr = "";
+    const code = await run(["accounts"], {
+      credentials: credentialsInOrder(environmentCredentials(env), setup.stored),
+      stdout: () => {},
+      stderr: (text) => (stderr += text),
+    });
+    return { code, stderr };
+  }
+  const NOTE = "The keychain could not be read in this session";
+
+  it("says so when it finds no sign-in in the file either", async () => {
+    const withoutUrl = await command(setUp({ keychain: "unavailable" }), {});
+    expect(withoutUrl.code).toBe(EXIT.usage);
+    expect(withoutUrl.stderr).toContain(NOTE);
+    const withUrl = await command(setUp({ keychain: "unavailable" }), { SLOTMIRROR_URL: ORIGIN });
+    expect(withUrl.code).toBe(PROBLEM_EXIT.unauthorized);
+    expect(withUrl.stderr).toContain(NOTE);
+  });
+
+  it("stays silent on a system without a keychain, and under a keychain that works", async () => {
+    for (const keychain of ["none", undefined] as const) {
+      const setup = setUp(keychain ? { keychain } : {});
+      expect((await command(setup, {})).stderr).not.toContain(NOTE);
+      expect((await command(setup, { SLOTMIRROR_URL: ORIGIN })).stderr).not.toContain(NOTE);
+    }
+  });
+
+  it("uses the sign-in of the file without a note", async () => {
+    const setup = setUp({ keychain: "unavailable", insecure: true });
+    await setup.save(login());
+    const ran = await command(setup, {});
+    expect(ran.stderr).not.toContain(NOTE);
+  });
+});
+
 describe("a command with a stored sign-in", () => {
   async function command(argv: string[], answer: Response) {
     const { stored, save } = setUp();
@@ -313,6 +350,46 @@ describe("slotmirror logout", () => {
     });
     expect([...setup.keychain.values.keys()]).toEqual([]);
     expect(await logout([], setup)).toMatchObject({ code: EXIT.ok, stdout: "Not signed in.\n" });
+  });
+
+  describe("under a keychain that cannot be used", () => {
+    const WARNING =
+      "slotmirror logout: warning: the test keychain could not be checked, so a sign-in stored " +
+      "there was not removed and its grant was not ended. Run `slotmirror logout` in a normal " +
+      "session";
+
+    it("deletes the file copy, exits 0 and tells that the keychain was not checked", async () => {
+      const setup = setUp({ keychain: "unavailable", insecure: true });
+      await setup.save(login());
+      const ran = await logout([], setup);
+      expect(ran.code).toBe(EXIT.ok);
+      expect(ran.stdout).toBe(`Signed out of ${ORIGIN}.\n`);
+      expect(ran.stderr).toContain(WARNING);
+      expect([...setup.file.values.keys()]).toEqual([]);
+    });
+
+    it("warns also when there is nothing else to delete, with and without --url", async () => {
+      const bare = await logout([], setUp({ keychain: "unavailable" }));
+      expect(bare).toMatchObject({ code: EXIT.ok, stdout: "Not signed in.\n" });
+      expect(bare.stderr).toContain(WARNING);
+      const named = await logout(["--url", ORIGIN], setUp({ keychain: "unavailable" }));
+      expect(named).toMatchObject({ code: EXIT.ok, stdout: `Not signed in to ${ORIGIN}.\n` });
+      expect(named.stderr).toContain(WARNING);
+    });
+
+    it("stays silent for a system without a keychain, and stays idempotent", async () => {
+      const setup = setUp({ keychain: "none", insecure: true });
+      expect(await logout([], setup)).toEqual({
+        code: EXIT.ok,
+        stdout: "Not signed in.\n",
+        stderr: "",
+      });
+      expect(await logout(["--url", ORIGIN], setup)).toEqual({
+        code: EXIT.ok,
+        stdout: `Not signed in to ${ORIGIN}.\n`,
+        stderr: "",
+      });
+    });
   });
 
   it("deletes only when the refresh lock is free", async () => {

@@ -358,6 +358,26 @@ describe("slotmirror login", () => {
     expect(JSON.parse(allowed.file.values.get(ORIGIN) ?? "")).toMatchObject({ url: ORIGIN });
   });
 
+  it("warns that an old keychain copy may remain when --insecure-storage meets a keychain it cannot use", async () => {
+    const { file, cli } = setUp({ keychain: "missing" });
+    const ran = await cli(["login", "--url", ORIGIN, "--insecure-storage"]);
+    expect(ran.code).toBe(EXIT.ok);
+    expect(ran.stderr).toContain(
+      "warning: the test keychain could not be used, so an old sign-in there was not removed " +
+        "and shadows the file in a normal session. Run `slotmirror logout` there.",
+    );
+    expect(file.values.has(ORIGIN)).toBe(true);
+  });
+
+  it("does not warn about a keychain copy when --insecure-storage clears a working keychain or none", async () => {
+    for (const keychain of ["present", "none"] as const) {
+      const { cli } = setUp({ keychain });
+      const ran = await cli(["login", "--url", ORIGIN, "--insecure-storage"]);
+      expect(ran.code).toBe(EXIT.ok);
+      expect(ran.stderr).not.toContain("old sign-in there");
+    }
+  });
+
   it("does not fall back to the file when the keychain tool is missing", async () => {
     const { file, server, cli } = setUp({ keychain: "missing" });
     const ran = await cli(["login", "--url", ORIGIN]);

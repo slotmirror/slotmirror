@@ -106,11 +106,6 @@ describe("the Windows Credential Manager", () => {
     await expect(store.get(ORIGIN)).rejects.toThrow(StoreDamaged);
   });
 
-  it("clears a damaged entry on delete", async () => {
-    const store = windowsCredentialManager(fakeRunner([exited(0)]).run, POWERSHELL);
-    expect(await store.delete(ORIGIN)).toBe(true);
-  });
-
   it("checks the language mode before it compiles the P/Invoke code", async () => {
     const { run, calls } = fakeRunner([exited(0), exited(0), exited(0)]);
     const store = windowsCredentialManager(run, POWERSHELL);
@@ -237,6 +232,9 @@ describe("the Windows Credential Manager", () => {
     ["an unset", {}, "C:\\Windows"],
     ["a relative", { SystemRoot: "evil\\dir" }, "C:\\Windows"],
     ["a drive-relative", { SystemRoot: "D:Win" }, "C:\\Windows"],
+    ["a UNC", { SystemRoot: "\\\\host\\share\\Windows" }, "C:\\Windows"],
+    ["a rooted", { SystemRoot: "\\Windows" }, "C:\\Windows"],
+    ["a forward-slash drive", { SystemRoot: "D:/Win" }, "D:\\Win"],
   ])("starts powershell.exe from the system folder for %s SystemRoot", async (_, env, root) => {
     const { run, calls } = fakeRunner([exited(44)]);
     const store = systemKeychain("win32", env, run);

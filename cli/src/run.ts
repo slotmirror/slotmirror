@@ -214,17 +214,20 @@ export async function run(argv: readonly string[], deps: RunDependencies): Promi
     return error.exitCode;
   }
   const { url, token } = credentials;
+  const unreadable = credentials.keychainSkipped
+    ? " The keychain could not be read in this session, so a sign-in stored there is not used."
+    : "";
   if (!url) {
     deps.stderr(
       `slotmirror: set ${URL_VARIABLE} to the address of the deployment, or run ` +
-        "`slotmirror login --url <address>`.\n",
+        `\`slotmirror login --url <address>\`.${unreadable}\n`,
     );
     return EXIT.usage;
   }
   if (!token) {
     deps.stderr(
       `slotmirror: set ${TOKEN_VARIABLE} to a personal API token from "API tokens" in slotmirror, ` +
-        "or run `slotmirror login`.\n",
+        `or run \`slotmirror login\`.${unreadable}\n`,
     );
     return PROBLEM_EXIT.unauthorized;
   }
