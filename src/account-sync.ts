@@ -1655,33 +1655,31 @@ export class AccountSync extends DurableObject<Env> {
 
   private async writeClaimed(request: EventWriteRequest, now: number): Promise<EventWriteOutcome> {
     const { requestKey } = request;
-    {
-      const day = new Date(now).toISOString().slice(0, 10);
-      if (!(await claimEventWrite(this.env.DB, request.userId, day))) {
-        await this.forgetWriteRecord(requestKey);
-        return { limit: true };
-      }
-      let done: WriteDone;
-      try {
-        done = await this.runEventWrite(request);
-      } catch (error) {
-        await this.forgetWriteRecord(requestKey);
-        const outcome = eventWriteFailure(error);
-        // Nothing changed at the provider: the claim goes back.
-        if (!("failed" in outcome)) await returnEventWrite(this.env.DB, request.userId, day);
-        else log.error("events.write_failed", { operation: request.write.kind }, error);
-        return outcome;
-      }
-      if (requestKey) {
-        const records = liveRecords(
-          await this.ctx.storage.get<WriteRecords>(EVENT_WRITES_KEY),
-          Date.now(),
-        );
-        records[requestKey] = { input: request.input, at: now, done };
-        await this.ctx.storage.put(EVENT_WRITES_KEY, records);
-      }
-      return { done, replayed: false };
+    const day = new Date(now).toISOString().slice(0, 10);
+    if (!(await claimEventWrite(this.env.DB, request.userId, day))) {
+      await this.forgetWriteRecord(requestKey);
+      return { limit: true };
     }
+    let done: WriteDone;
+    try {
+      done = await this.runEventWrite(request);
+    } catch (error) {
+      await this.forgetWriteRecord(requestKey);
+      const outcome = eventWriteFailure(error);
+      // Nothing changed at the provider: the claim goes back.
+      if (!("failed" in outcome)) await returnEventWrite(this.env.DB, request.userId, day);
+      else log.error("events.write_failed", { operation: request.write.kind }, error);
+      return outcome;
+    }
+    if (requestKey) {
+      const records = liveRecords(
+        await this.ctx.storage.get<WriteRecords>(EVENT_WRITES_KEY),
+        Date.now(),
+      );
+      records[requestKey] = { input: request.input, at: now, done };
+      await this.ctx.storage.put(EVENT_WRITES_KEY, records);
+    }
+    return { done, replayed: false };
   }
 
   private async forgetWriteRecord(requestKey: string | undefined): Promise<void> {
