@@ -14,7 +14,11 @@ import type { AccountSync } from "../src/account-sync";
 import { createApiToken } from "../src/api-tokens";
 import { EVENT_WRITES_PER_DAY } from "../src/config";
 import { encodeEventId } from "../src/event-id";
-import { EVENT_WRITES_KEY, WRITE_RECORD_KEPT_MS } from "../src/event-write-ledger";
+import {
+  EVENT_WRITES_KEY,
+  WRITE_RECORD_KEPT_MS,
+  WRITE_RUNNING_MS,
+} from "../src/event-write-ledger";
 import { en } from "../src/i18n/en";
 import {
   CREATE_EVENT_INPUT_SCHEMA,
@@ -682,6 +686,39 @@ describe("the guards of an event write", () => {
     await second;
     expect(mailbox.writes()).toHaveLength(1);
     expect(mailbox.events.size).toBe(1);
+  });
+
+  it("keeps refusing a second call while the first still waits after its record is old", async () => {
+    const { writer, stub } = await setUp();
+    const mailbox = graphMailbox();
+    const release = mailbox.hold();
+    const first = rest(writer, "POST", "/events", created());
+    await vi.waitFor(() => expect(mailbox.writes()).toHaveLength(1));
+    // The running record passes its lifetime while the write still waits at the provider.
+    await runInDurableObject(stub, async (_instance, state) => {
+      const records = await state.storage.get<Record<string, { at: number }>>(EVENT_WRITES_KEY);
+      for (const record of Object.values(records ?? {})) record.at -= WRITE_RUNNING_MS + 1;
+      await state.storage.put(EVENT_WRITES_KEY, records ?? {});
+    });
+
+    let answered: Response | undefined;
+    const second = rest(writer, "POST", "/events", created()).then((response) => {
+      answered = response;
+    });
+    try {
+      await vi.waitFor(() => expect(answered?.status).toBe(409), { timeout: 5_000 });
+    } finally {
+      release();
+    }
+    expect(await answered?.json()).toMatchObject({ code: "conflict", reason: "request_running" });
+    expect((await first).status).toBe(200);
+    await second;
+    expect(mailbox.writes()).toHaveLength(1);
+    expect(mailbox.events.size).toBe(1);
+
+    // Control: after the first call finished, a retry answers from its record.
+    const again = (await (await rest(writer, "POST", "/events", created())).json()) as Raw;
+    expect(again).toMatchObject({ replayed: true });
   });
 
   it("writes a new event for a requestId reused with other arguments after its record expired", async () => {
