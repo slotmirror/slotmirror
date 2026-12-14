@@ -1,3 +1,8 @@
+# If SLOTMIRROR_HOOK_RUNNER names an executable, the suite runs through it instead of on this machine
+# (see .husky/pre-commit).
+if [ -n "${SLOTMIRROR_HOOK_RUNNER:-}" ]; then
+  exec "$SLOTMIRROR_HOOK_RUNNER" "$(git rev-parse --show-toplevel)" test
+fi
 # Two workers keep the run short of the load at which wall-clock tests start to fail.
 # Set SLOTMIRROR_TEST_WORKERS to use more on a quiet machine.
 pnpm test --maxWorkers="${SLOTMIRROR_TEST_WORKERS:-2}"
