@@ -66,6 +66,10 @@ export interface TokensProps {
   offerSync?: boolean;
   /** Whether this user's credentials can control the sync now: the deployment flag and the role. */
   syncEnabled?: boolean;
+  /** Offer a box that lets a new token create, change and delete events. It starts unticked. */
+  offerEventsWrite?: boolean;
+  /** Whether this user's credentials can write events now: the deployment flag and the role. */
+  eventsWriteEnabled?: boolean;
   /** What the user typed into the form after a refusal. */
   draft?: { name: string; days: number };
 }
@@ -95,21 +99,58 @@ function ControlsSync(props: { enabled: boolean }) {
   );
 }
 
+/** The mark of a token or app that may create, change and delete events. */
+function WritesEvents(props: { enabled: boolean }) {
+  const { t } = useI18n();
+  return (
+    <span class="adm-scope">
+      <Tag>{props.enabled ? t.tokens.writesEvents : t.tokens.writesEventsOff}</Tag>
+    </span>
+  );
+}
+
+/** What this user's credentials can use now: the deployment flags and the role. */
+interface WritesActive {
+  sync: boolean;
+  eventsWrite: boolean;
+}
+
+function writesActive(props: TokensProps): WritesActive {
+  return { sync: props.syncEnabled === true, eventsWrite: props.eventsWriteEnabled === true };
+}
+
 /**
  * What a token or app may do, in the words of its panel. Event access includes free/busy; a
- * credential may hold both reads and the sync control, which no read implies.
+ * credential may hold both reads, the sync control and event writes, and no read implies a write.
  */
 function accessText(
   text: Messages["next"]["tokens"],
+  access: { events: boolean; freebusy: boolean; sync: boolean; eventsWrite: boolean },
+  active: WritesActive,
+): string {
+  const writes = access.eventsWrite && active.eventsWrite;
+  const reads = readsText(text, access, active.sync, writes);
+  if (!access.eventsWrite) return reads;
+  return `${reads}. ${writes ? text.eventsWriteOn : text.eventsWriteOff}`;
+}
+
+/** The reads and the sync control. "Read only" only if the credential can write nothing now. */
+function readsText(
+  text: Messages["next"]["tokens"],
   access: { events: boolean; freebusy: boolean; sync: boolean },
   syncEnabled: boolean,
+  writesEvents: boolean,
 ): string {
   if (access.sync && !syncEnabled) {
-    return `${accessText(text, { ...access, sync: false }, false)}. ${text.syncOff}`;
+    return `${readsText(text, { ...access, sync: false }, false, writesEvents)}. ${text.syncOff}`;
   }
   if (access.sync) {
     if (access.events) return text.readEventsAndSync;
     return access.freebusy ? text.readFreeBusyAndSync : text.readAndSync;
+  }
+  if (writesEvents) {
+    if (access.events) return text.readEvents;
+    return access.freebusy ? text.readFreeBusy : text.read;
   }
   if (access.events) return text.readOnlyEvents;
   return access.freebusy ? text.readOnlyFreeBusy : text.readOnly;
@@ -165,7 +206,7 @@ export function TokensPage(props: TokensProps) {
     >
       <div class="adm">
         <p class="muted adm-intro">
-          {props.offerSync
+          {props.offerSync || props.offerEventsWrite
             ? text.introWithSync
             : props.offerEvents
               ? text.introWithEvents
@@ -190,7 +231,7 @@ export function TokensPage(props: TokensProps) {
             <ListGroup
               title={text.tokensLabel}
               hint={
-                props.offerSync
+                props.offerSync || props.offerEventsWrite
                   ? text.tokensHintWithSync(props.endpoint)
                   : text.tokensHint(props.endpoint)
               }
@@ -215,6 +256,9 @@ export function TokensPage(props: TokensProps) {
                       <>
                         <ReadsMark access={token} />
                         {token.sync ? <ControlsSync enabled={props.syncEnabled === true} /> : null}
+                        {token.eventsWrite ? (
+                          <WritesEvents enabled={props.eventsWriteEnabled === true} />
+                        ) : null}
                         <code>{`…${token.lastFour}`}</code>
                       </>
                     }
@@ -264,6 +308,9 @@ export function TokensPage(props: TokensProps) {
                     <>
                       <ReadsMark access={app} />
                       {app.sync ? <ControlsSync enabled={props.syncEnabled === true} /> : null}
+                      {app.eventsWrite ? (
+                        <WritesEvents enabled={props.eventsWriteEnabled === true} />
+                      ) : null}
                       {text.connectedAt(formatDate(app.createdAt))}
                     </>
                   }
@@ -352,7 +399,7 @@ function NewPanel(props: TokensProps) {
             }))}
           />
         </PropertyRow>
-        {props.offerFreeBusy || props.offerEvents || props.offerSync ? (
+        {props.offerFreeBusy || props.offerEvents || props.offerSync || props.offerEventsWrite ? (
           <PropertyRow label={text.access} stacked>
             {props.offerFreeBusy ? (
               <label class="adm-opt-in">
@@ -370,6 +417,12 @@ function NewPanel(props: TokensProps) {
               <label class="adm-opt-in">
                 <input type="checkbox" name="sync" value="1" />
                 <span>{t.tokens.sync}</span>
+              </label>
+            ) : null}
+            {props.offerEventsWrite ? (
+              <label class="adm-opt-in">
+                <input type="checkbox" name="eventsWrite" value="1" />
+                <span>{t.tokens.eventsWrite}</span>
               </label>
             ) : null}
           </PropertyRow>
@@ -448,7 +501,7 @@ function TokenPanel(props: TokensProps & { token: ApiToken }) {
           <code>{`…${token.lastFour}`}</code>
         </PropertyRow>
         <PropertyRow label={text.access}>
-          {accessText(text, token, props.syncEnabled === true)}
+          {accessText(text, token, writesActive(props))}
         </PropertyRow>
         <PropertyRow label={text.created}>
           <span class="num">{formatDate(token.createdAt)}</span>
@@ -501,9 +554,7 @@ function AppPanel(props: TokensProps & { app: ConnectedApp }) {
     <Panel title={name} closeHref={tokensHref()}>
       <Section title={text.sectionApp}>
         <PropertyRow label={text.app}>{name}</PropertyRow>
-        <PropertyRow label={text.access}>
-          {accessText(text, app, props.syncEnabled === true)}
-        </PropertyRow>
+        <PropertyRow label={text.access}>{accessText(text, app, writesActive(props))}</PropertyRow>
         <PropertyRow label={text.connected}>
           <span class="num">{formatTimestamp(app.createdAt)}</span>
         </PropertyRow>

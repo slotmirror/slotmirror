@@ -121,6 +121,57 @@ export async function readCalendars(
   };
 }
 
+/** A calendar of the user's accounts, as an event write needs it. Never shown in an answer. */
+export interface OwnedCalendar {
+  calendarId: string;
+  accountId: string;
+  /** The provider's calendar ID. A Google one is often an email address: never log it. */
+  remoteId: string;
+  provider: "microsoft" | "google";
+  canEdit: boolean;
+  /** The owner opened the calendar for event writes on the Calendars page. */
+  eventsWrite: boolean;
+  /** The account's address: the mailbox whose zone all-day events of Outlook take. */
+  email: string;
+  /** The account needs a new connection: no provider call can succeed. */
+  needsReconnect: boolean;
+}
+
+/**
+ * The calendar with this slotmirror ID if it belongs to an account of the user, otherwise null. The
+ * user comes from the credential, so a calendar ID of another user finds nothing. One row at most.
+ */
+export async function ownedCalendar(
+  db: D1Database,
+  userId: string,
+  calendarId: string,
+): Promise<OwnedCalendar | null> {
+  const row = await db
+    .prepare(
+      `SELECT c.id AS calendarId, c.account_id AS accountId, c.remote_id AS remoteId,
+              a.provider, c.can_edit AS canEdit, c.events_write AS eventsWrite, a.email,
+              a.needs_reconnect AS needsReconnect
+       FROM calendars c JOIN accounts a ON a.id = c.account_id
+       WHERE c.id = ? AND a.user_id = ?`,
+    )
+    .bind(calendarId, userId)
+    .first<
+      Omit<OwnedCalendar, "canEdit" | "eventsWrite" | "needsReconnect"> & {
+        canEdit: number;
+        eventsWrite: number;
+        needsReconnect: number;
+      }
+    >();
+  return row
+    ? {
+        ...row,
+        canEdit: row.canEdit === 1,
+        eventsWrite: row.eventsWrite === 1,
+        needsReconnect: row.needsReconnect === 1,
+      }
+    : null;
+}
+
 const calendarRef = z.strictObject({ accountId: z.string(), calendar: z.string() });
 
 const ruleView = z.strictObject({
@@ -520,6 +571,17 @@ const eventView = z.strictObject({
 });
 export type EventView = z.infer<typeof eventView>;
 
+/**
+ * An event of `list_events` while the deployment offers event writes: with the ID that
+ * `update_event` and `delete_event` take. A block that slotmirror wrote has none, because no write
+ * may change it.
+ */
+const eventViewWithId = z.strictObject({
+  ...eventView.shape,
+  eventId: z.optional(z.string()),
+});
+export type EventViewWithId = z.infer<typeof eventViewWithId>;
+
 const eventReadError = z.strictObject({
   accountId: z.string(),
   calendar: z.string(),
@@ -545,6 +607,13 @@ export const eventsAnswer = z.strictObject({
   calendarsTruncated: z.boolean(),
 });
 export type EventsAnswer = z.infer<typeof eventsAnswer>;
+
+/** `eventsAnswer` while the deployment offers event writes; see `eventViewWithId`. */
+export const eventsAnswerWithIds = z.strictObject({
+  ...eventsAnswer.shape,
+  events: z.array(eventViewWithId),
+});
+export type EventsAnswerWithIds = z.infer<typeof eventsAnswerWithIds>;
 
 /**
  * The fields of an event that `get_free_busy` and `find_free_time` read: its times, whether it is
@@ -639,3 +708,29 @@ export const resumeRuleAnswer = z.strictObject({
   syncRequested: z.boolean(),
 });
 export type ResumeRuleAnswer = z.infer<typeof resumeRuleAnswer>;
+
+/**
+ * The answers of the tools that write events (`src/event-writes.ts`). They name IDs only: the
+ * caller sent the content, and an answer never repeats it.
+ */
+export const createEventAnswer = z.strictObject({
+  /** The ID that `update_event` and `delete_event` take. */
+  eventId: z.string(),
+  calendarId: z.string(),
+  /** True if this answer repeats the answer to an earlier call with the same `requestId`. */
+  replayed: z.boolean(),
+});
+export type CreateEventAnswer = z.infer<typeof createEventAnswer>;
+
+export const updateEventAnswer = z.strictObject({
+  eventId: z.string(),
+  replayed: z.boolean(),
+});
+export type UpdateEventAnswer = z.infer<typeof updateEventAnswer>;
+
+export const deleteEventAnswer = z.strictObject({
+  eventId: z.string(),
+  deleted: z.literal(true),
+  replayed: z.boolean(),
+});
+export type DeleteEventAnswer = z.infer<typeof deleteEventAnswer>;

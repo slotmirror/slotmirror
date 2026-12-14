@@ -3,7 +3,7 @@ import type { AccountSyncStatus } from "../../audit";
 import { ACCOUNT_COLOR_KEYS, ACCOUNT_COLORS } from "../../colors";
 import { MAX_BUFFER_MINUTES, PROVIDER_LABEL, type Provider } from "../../config";
 import { MAX_NAME_LENGTH, sourceBuffer, type EditorAccount, type EditorState } from "../../editor";
-import { useI18n } from "../../i18n";
+import { useI18n, type Messages } from "../../i18n";
 import {
   bufferAffected,
   hoursAffected,
@@ -81,6 +81,11 @@ export interface CalendarsProps extends PageBase {
   from?: string;
   /** The time the page treats as now. Tests set it; the route leaves it out. */
   now?: number;
+  /**
+   * Show the switches that open calendars for event writes through the API: the deployment offers
+   * the writes and the user's role may use them.
+   */
+  eventsWriteOffered?: boolean;
 }
 
 /** The address of one calendar's panel. */
@@ -376,6 +381,8 @@ export function calendarChanges(
     zone: string;
     sources: readonly string[];
     buffer: { before: string; after: string };
+    /** The calendars open for event writes; absent if the panel has no such switches. */
+    eventsWrite?: readonly string[];
   },
 ): { count: number; fields: string[] } {
   const sameDays =
@@ -386,6 +393,12 @@ export function calendarChanges(
   const sourceChanges = [...sources]
     .filter((id) => draft.sources.includes(id) !== stored.sources.includes(id))
     .map((id) => `source:${id}`);
+  const writable = stored.eventsWrite;
+  const writeChanges = writable
+    ? [...new Set([...draft.eventsWrite, ...writable])]
+        .filter((id) => draft.eventsWrite.includes(id) !== writable.includes(id))
+        .map((id) => `eventsWrite:${id}`)
+    : [];
   const fields = (
     [
       ["name", draft.name !== stored.name],
@@ -403,7 +416,8 @@ export function calendarChanges(
   )
     .filter(([, changed]) => changed)
     .map(([name]) => name as string);
-  return { count: fields.length + sourceChanges.length, fields: [...fields, ...sourceChanges] };
+  const switches = [...sourceChanges, ...writeChanges];
+  return { count: fields.length + switches.length, fields: [...fields, ...switches] };
 }
 
 /** The panel of one calendar: one form, one Save. */
@@ -544,6 +558,13 @@ function CalendarPanel(
         untilMidnight: hours?.workEnd === "24:00",
         zone: baseZone,
         sources: account.calendars.filter((calendar) => calendar.isSource).map((c) => c.id),
+        ...(props.eventsWriteOffered
+          ? {
+              eventsWrite: account.calendars
+                .filter((calendar) => calendar.eventsWrite)
+                .map((c) => c.id),
+            }
+          : {}),
         buffer:
           buffer === null || mixed
             ? { before: "", after: "" }
@@ -851,6 +872,10 @@ function CalendarPanel(
         ) : null}
       </Section>
 
+      {props.eventsWriteOffered ? (
+        <EventsWriteSection account={account} draft={draft} text={text} />
+      ) : null}
+
       <Section title={text.sectionConnection}>
         <PropertyRow label={text.connectedLabel}>
           <span class="num">{formatDate(account.createdAt)}</span>
@@ -869,5 +894,51 @@ function CalendarPanel(
         </PropertyRow>
       </Section>
     </Panel>
+  );
+}
+
+/**
+ * The switches that open calendars of the account for event writes through the API. Only a calendar
+ * that the account can write to has one. They start closed; no API call can open one.
+ */
+function EventsWriteSection(props: {
+  account: EditorAccount;
+  draft: CalendarDraft | undefined;
+  text: Messages["next"]["calendars"];
+}) {
+  const { account, draft, text } = props;
+  const writable = account.calendars.filter((calendar) => calendar.canEdit);
+  return (
+    <Section title={text.sectionEventsWrite}>
+      <PropertyRow
+        label={text.eventsWriteLabel}
+        group="cal-writes"
+        stacked
+        fields={["eventsWrite"]}
+        hint={writable.length === 0 ? text.eventsWriteNone : text.eventsWriteHint}
+      >
+        {writable.length === 0 ? null : (
+          <ul class="cal-sources" aria-labelledby={labelId("cal-writes")}>
+            {writable.map((calendar) => (
+              <li class="cal-source">
+                <input type="hidden" name="eventsWriteShown" value={calendar.id} />
+                <Switch
+                  id={`cal-write-${calendar.id}`}
+                  name="eventsWrite"
+                  value={calendar.id}
+                  label={text.openForWrites(calendar.name)}
+                  describedBy={hintId("cal-writes")}
+                  checked={draft ? draft.eventsWrite.includes(calendar.id) : calendar.eventsWrite}
+                />
+                <label class="cal-source-name" for={`cal-write-${calendar.id}`}>
+                  <span class="cal-name-text">{calendar.name}</span>
+                  {calendar.isMain ? <Tag>{text.mainCalendar}</Tag> : null}
+                </label>
+              </li>
+            ))}
+          </ul>
+        )}
+      </PropertyRow>
+    </Section>
   );
 }

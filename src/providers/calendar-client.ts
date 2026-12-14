@@ -1,6 +1,7 @@
 import type { Provider } from "../config";
 import type { BatchResult } from "../sync/throttle";
 import type { ExistingBlock, SourceEvent, SyncAction } from "../sync/types";
+import type { EventChanges, EventFields, OwnBlockCheck, WrittenEvent } from "./event-write";
 import { GoogleCalendar } from "./google-calendar";
 import { GraphCalendar } from "./graph-calendar";
 
@@ -98,6 +99,35 @@ export interface CalendarClient {
    * write can use. Only a provider that fixes the time of an all-day block has this method.
    */
   mailboxZone?(address: string): Promise<string | null>;
+  /**
+   * Create a single event for the user, without attendees or recurrence. `idempotencyKey` lets the
+   * provider recognise a repeated create after a timeout. Only the provider adapters have the event
+   * writes; the fake calendar of the load tests has none.
+   *
+   * `allDayZone` is the mailbox zone of `mailboxZone`, for a provider that fixes the time of an
+   * all-day event. It has no default, so that no caller writes an all-day event at UTC midnight by
+   * accident.
+   */
+  createEvent?(
+    calendarId: string,
+    fields: EventFields,
+    idempotencyKey: string,
+    allDayZone: string,
+  ): Promise<WrittenEvent>;
+  /**
+   * Change a single event or one occurrence. Throws `EventWriteRefused` for a slotmirror block, a
+   * series master, an event with attendees, a cancelled event or one that is gone. A block is
+   * known from `isOwnBlock` before any provider call, and from its marker after the read.
+   */
+  updateEvent?(
+    calendarId: string,
+    eventId: string,
+    changes: EventChanges,
+    isOwnBlock: OwnBlockCheck,
+    allDayZone: string,
+  ): Promise<WrittenEvent>;
+  /** Delete a single event or one occurrence, with the same guard as `updateEvent`. */
+  deleteEvent?(calendarId: string, eventId: string, isOwnBlock: OwnBlockCheck): Promise<void>;
 }
 
 /**
@@ -108,6 +138,9 @@ export function oneCallAtATime(
   run: <T>(call: () => Promise<T>) => Promise<T>,
 ): CalendarClient {
   const mailboxZone = client.mailboxZone?.bind(client);
+  const createEvent = client.createEvent?.bind(client);
+  const updateEvent = client.updateEvent?.bind(client);
+  const deleteEvent = client.deleteEvent?.bind(client);
   return {
     batchLimit: client.batchLimit,
     listCalendars: (...args) => run(() => client.listCalendars(...args)),
@@ -120,6 +153,9 @@ export function oneCallAtATime(
     unwatch: (...args) => run(() => client.unwatch(...args)),
     changesSince: (...args) => run(() => client.changesSince(...args)),
     ...(mailboxZone ? { mailboxZone: (address) => run(() => mailboxZone(address)) } : {}),
+    ...(createEvent ? { createEvent: (...args) => run(() => createEvent(...args)) } : {}),
+    ...(updateEvent ? { updateEvent: (...args) => run(() => updateEvent(...args)) } : {}),
+    ...(deleteEvent ? { deleteEvent: (...args) => run(() => deleteEvent(...args)) } : {}),
   };
 }
 

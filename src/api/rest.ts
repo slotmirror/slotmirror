@@ -1,7 +1,13 @@
 import { Hono, type Context, type MiddlewareHandler } from "hono";
 import { bodyLimit } from "hono/body-limit";
 import type { AppEnv } from "../app-env";
-import { mcpEnabled, mcpSyncWriteEnabled, permissionOffered, setupStatus } from "../config";
+import {
+  mcpEnabled,
+  mcpEventsWriteEnabled,
+  mcpSyncWriteEnabled,
+  permissionOffered,
+  setupStatus,
+} from "../config";
 import type { Messages } from "../i18n";
 import { can } from "../permissions";
 import { log } from "../telemetry";
@@ -10,6 +16,8 @@ import { authenticate } from "./authenticate";
 import { callErrorText, ERROR_STATUS, type CallError, type ErrorCode } from "./errors";
 import { invokeOperation } from "./invoke";
 import { apiMessages } from "./language";
+import allWritesOpenApiDocument from "./openapi-all-writes.json";
+import eventsWriteOpenApiDocument from "./openapi-events-write.json";
 import openApiDocument from "./openapi.json";
 import syncWriteOpenApiDocument from "./openapi-sync-write.json";
 import { OPERATIONS, type InputSchema, type Operation } from "./operations";
@@ -17,8 +25,9 @@ import { OPERATIONS, type InputSchema, type Operation } from "./operations";
 /**
  * The REST API below `/api/v1`: one route per operation of the catalog, and the OpenAPI document.
  * Each route is a thin wrapper: the same operation, permission, limits and answer as the MCP tool
- * of the same name. A read is a GET whose query parameters are the tool's arguments. A write is a
- * POST, only with MCP_SYNC_WRITE_ENABLED=1: its path parameters and a JSON body are the arguments.
+ * of the same name. A read is a GET whose query parameters are the tool's arguments. A write takes
+ * the method of its `WriteEffect`, only with its flag (MCP_SYNC_WRITE_ENABLED=1 or
+ * MCP_EVENTS_WRITE_ENABLED=1): its path parameters and a JSON body are the arguments.
  *
  * The router is mounted before the language and session middleware and never reads a cookie. The
  * user comes only from the bearer token. Changes in `v1` are additive, as for the migrations.
@@ -28,8 +37,11 @@ export const REST_BASE = "/api/v1";
 
 const OPENAPI_PATH = "/openapi.json";
 const DAY_MS = 86_400_000;
-/** The body of a write: a few arguments, never more. */
-const MAX_WRITE_BODY_BYTES = 4096;
+/**
+ * The body of a write. The largest event write, with every character of its texts sent as a JSON
+ * `\u` escape, is about 15 KB.
+ */
+const MAX_WRITE_BODY_BYTES = 32 * 1024;
 
 /** The HTTP reason phrase of each code: the `title` of a problem with type `about:blank`. */
 const TITLES: Readonly<Record<ErrorCode, string>> = {
@@ -38,21 +50,26 @@ const TITLES: Readonly<Record<ErrorCode, string>> = {
   forbidden: "Forbidden",
   not_found: "Not Found",
   method_not_allowed: "Method Not Allowed",
+  conflict: "Conflict",
   limit: "Too Many Requests",
   failed: "Internal Server Error",
   not_ready: "Service Unavailable",
 };
 
-/** An RFC 9457 problem. `code` is the code of the error catalog, `detail` its text. */
+/**
+ * An RFC 9457 problem. `code` is the code of the error catalog, `detail` its text. `extra` holds
+ * extension members, such as the `reason` of a conflict.
+ */
 function problem(
   c: Context<AppEnv>,
   code: ErrorCode,
   detail: string,
   headers: Record<string, string> = {},
+  extra: Record<string, string> = {},
 ): Response {
   const status = ERROR_STATUS[code];
   return c.body(
-    JSON.stringify({ type: "about:blank", title: TITLES[code], status, code, detail }),
+    JSON.stringify({ type: "about:blank", title: TITLES[code], status, code, detail, ...extra }),
     {
       status,
       headers: {
@@ -74,11 +91,13 @@ function callProblem(c: Context<AppEnv>, t: Messages, error: CallError): Respons
     return problem(c, error.code, t.api.errors.noParameters);
   }
   const detail = callErrorText(t.mcp.errors, error);
+  if (error.code === "conflict")
+    return problem(c, error.code, detail, {}, { reason: error.reason });
   if (error.code !== "limit") return problem(c, error.code, detail);
-  // A call that crossed midnight may go again at once; a sync request waits for its minute; every
-  // other limit lasts the day.
+  // A call that crossed midnight may go again at once; a sync request waits for its minute, a
+  // provider for the seconds it named; every other limit lasts the day.
   const wait =
-    error.limit === "sync"
+    error.limit === "sync" || error.limit === "provider"
       ? error.retryAfterSeconds
       : error.limit === "day"
         ? 1
@@ -131,9 +150,19 @@ restApi.use("*", async (c, next) => {
 
 // The same document for every deployment and user, so it needs no credential. It lists the writes
 // only where the deployment offers them.
-restApi.get(OPENAPI_PATH, (c) =>
-  c.json(mcpSyncWriteEnabled(c.env) ? syncWriteOpenApiDocument : openApiDocument),
-);
+restApi.get(OPENAPI_PATH, (c) => {
+  const sync = mcpSyncWriteEnabled(c.env);
+  const events = mcpEventsWriteEnabled(c.env);
+  return c.json(
+    sync && events
+      ? allWritesOpenApiDocument
+      : events
+        ? eventsWriteOpenApiDocument
+        : sync
+          ? syncWriteOpenApiDocument
+          : openApiDocument,
+  );
+});
 
 /** The Hono pattern of a catalog path: `{name}` becomes `:name`. */
 function routeOf(path: Operation["path"]): string {
@@ -213,18 +242,20 @@ function writeArguments(
   return { ...body, ...params };
 }
 
-/** A write exists only with its flag: without it, the path answers as an unknown one. */
+/**
+ * A write exists only with its flag: without it, the request gets the answer of a method that the
+ * path does not take, as if the route were not there.
+ */
 function offered(operation: Operation): MiddlewareHandler<AppEnv> {
   return async (c, next) => {
-    if (!permissionOffered(c.env, operation.permission)) {
-      return problem(c, "not_found", apiMessages(c.req.raw).api.errors.notFound);
-    }
+    if (!permissionOffered(c.env, operation.permission)) return unmatched(c);
     await next();
   };
 }
 
 for (const operation of OPERATIONS.filter((candidate) => candidate.write)) {
-  restApi.post(
+  restApi.on(
+    operation.write?.method ?? "POST",
     routeOf(operation.path),
     offered(operation),
     bodyLimit({
@@ -255,23 +286,34 @@ const READ_PATHS = new Set([
 ]);
 const WRITES = OPERATIONS.filter((operation) => operation.write).map((operation) => ({
   operation,
+  method: operation.write?.method ?? "POST",
   pattern: pathPattern(operation.path),
 }));
 
-// Paths below /api/v1 end here, so that no request with a bearer token reaches the session
-// middleware. A read answers GET and HEAD; a write, where the deployment offers it, POST.
-restApi.all("*", (c) => {
+/**
+ * The answer to a request that no route took: 405 with the methods that the path takes on this
+ * deployment, or 404 if it takes none. A read answers GET and HEAD; a write, where the deployment
+ * offers it, its own method.
+ */
+function unmatched(c: Context<AppEnv>): Response {
   const t = apiMessages(c.req.raw);
   const path = c.req.path.slice(REST_BASE.length);
-  if (READ_PATHS.has(path)) {
-    return problem(c, "method_not_allowed", t.api.errors.methodNotAllowed, {
-      Allow: "GET, HEAD",
-    });
-  }
-  const write = WRITES.find(
+  const reads = READ_PATHS.has(path) ? ["GET", "HEAD"] : [];
+  const writes = WRITES.filter(
     ({ operation, pattern }) =>
       pattern.test(path) && permissionOffered(c.env, operation.permission),
-  );
-  if (!write) return problem(c, "not_found", t.api.errors.notFound);
-  return problem(c, "method_not_allowed", t.api.errors.postOnly, { Allow: "POST" });
-});
+  ).map(({ method }) => method);
+  const allowed = [...reads, ...writes];
+  if (allowed.length === 0) return problem(c, "not_found", t.api.errors.notFound);
+  const detail =
+    writes.length === 0
+      ? t.api.errors.methodNotAllowed
+      : reads.length === 0 && writes.length === 1 && writes[0] === "POST"
+        ? t.api.errors.postOnly
+        : t.api.errors.methodsAllowed(allowed.join(", "));
+  return problem(c, "method_not_allowed", detail, { Allow: allowed.join(", ") });
+}
+
+// Paths below /api/v1 end here, so that no request with a bearer token reaches the session
+// middleware.
+restApi.all("*", unmatched);

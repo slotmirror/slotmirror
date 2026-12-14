@@ -136,7 +136,8 @@ export async function verifyPayload<T extends { exp: number }>(
 /** Imported keys per secret. Importing on every request costs CPU on the Free plan's 10 ms budget. */
 const hmacKeys = new Map<string, Promise<CryptoKey>>();
 
-function hmacKey(secret: string): Promise<CryptoKey> {
+/** The HMAC-SHA256 key of a secret, imported once per isolate. */
+export function hmacKey(secret: string): Promise<CryptoKey> {
   let key = hmacKeys.get(secret);
   if (!key) {
     key = crypto.subtle.importKey(

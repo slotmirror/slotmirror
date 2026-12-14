@@ -230,6 +230,7 @@ export function graphSourceEvent(event: GraphEvent): SourceEvent | null {
     location: event.location?.displayName ?? "",
     body: event.body?.content ?? event.bodyPreview ?? "",
     isMirror,
+    providerEventId: event.id,
   };
   return source;
 }

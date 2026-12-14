@@ -158,6 +158,22 @@ export const describeEn = {
       mcp_app_connected: () => "App connected",
       mcp_app_disconnected: () => "App disconnected",
       mcp_policy_changed: () => "App access for members changed",
+      event_created: (name) =>
+        name ? `An app created an event in ${name}` : "An app created an event",
+      event_updated: (name) =>
+        name ? `An app changed an event in ${name}` : "An app changed an event",
+      event_deleted: (name) =>
+        name ? `An app deleted an event in ${name}` : "An app deleted an event",
+      event_write_refused: (name) =>
+        name ? `An event write in ${name} was refused` : "An event write was refused",
+      calendar_writes_opened: (name) =>
+        name
+          ? `A calendar of ${name} was opened for event writes`
+          : "A calendar was opened for event writes",
+      calendar_writes_closed: (name) =>
+        name
+          ? `A calendar of ${name} was closed for event writes`
+          : "A calendar was closed for event writes",
     } satisfies Record<AuditKind, (name: string | null) => string>,
     /** The detail line of a row: what its audit entry records, in the words of the glossary. */
     detail: {
@@ -359,6 +375,30 @@ export const describeDe: DescribeMessages = {
       mcp_app_connected: () => "App verbunden",
       mcp_app_disconnected: () => "App getrennt",
       mcp_policy_changed: () => "App-Zugriff für Mitglieder geändert",
+      event_created: (name) =>
+        name
+          ? `Eine App hat einen Termin in ${name} angelegt`
+          : "Eine App hat einen Termin angelegt",
+      event_updated: (name) =>
+        name
+          ? `Eine App hat einen Termin in ${name} geändert`
+          : "Eine App hat einen Termin geändert",
+      event_deleted: (name) =>
+        name
+          ? `Eine App hat einen Termin in ${name} gelöscht`
+          : "Eine App hat einen Termin gelöscht",
+      event_write_refused: (name) =>
+        name
+          ? `Ein Terminschreiben in ${name} wurde abgelehnt`
+          : "Ein Terminschreiben wurde abgelehnt",
+      calendar_writes_opened: (name) =>
+        name
+          ? `Ein Kalender von ${name} wurde für Terminschreiben geöffnet`
+          : "Ein Kalender wurde für Terminschreiben geöffnet",
+      calendar_writes_closed: (name) =>
+        name
+          ? `Ein Kalender von ${name} wurde für Terminschreiben geschlossen`
+          : "Ein Kalender wurde für Terminschreiben geschlossen",
     },
     detail: {
       preview: (changes) => `Vorschau ${changes}`,

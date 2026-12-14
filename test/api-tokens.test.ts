@@ -472,6 +472,30 @@ describe("tokens that control the sync", () => {
     expect(await page(on, cookie)).toContain("Controls sync");
   });
 
+  it("writes events only if its own box was ticked, while the deployment offers it", async () => {
+    const writes = { ...env, MCP_EVENTS_WRITE_ENABLED: "1" };
+    const { cookie, user } = await signIn("owner@example.com");
+    const html = await page(writes, cookie);
+    expect(html).toContain('type="checkbox" name="eventsWrite" value="1"');
+    expect(html).not.toMatch(/name="eventsWrite"[^>]*checked/);
+    expect(html).toContain("only in calendars that I open for it");
+    await create(writes, { name: "writer", eventsWrite: "1" }, cookie);
+    await create(writes, { name: "reader", events: "1" }, cookie);
+    // Without the flag, a posted field is ignored.
+    await create(env, { name: "ignored", eventsWrite: "1" }, cookie);
+    expect(await scopes(user.id)).toEqual([
+      { name: "ignored", scope: "read" },
+      { name: "reader", scope: "read events" },
+      { name: "writer", scope: "read events:write" },
+    ]);
+    const listed = await listApiTokens(env.DB, user.id);
+    expect(listed.filter((token) => token.eventsWrite).map((token) => token.name)).toEqual([
+      "writer",
+    ]);
+    expect(await page(writes, cookie)).toContain("Writes events");
+    expect(await page(env, cookie)).not.toContain('name="eventsWrite"');
+  });
+
   it("ignores the box while the deployment does not offer sync control", async () => {
     const { cookie, user } = await signIn("owner@example.com");
     const html = await page(env, cookie);

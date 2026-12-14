@@ -1,11 +1,13 @@
 import * as z from "zod/mini";
 import { detailLevelResolver, type DetailLevel } from "./detail-policy";
 import { accountSync } from "./durable";
+import { encodeEventId } from "./event-id";
 import {
   readEventSources,
   type EventReadError,
   type EventSource,
   type EventsAnswer,
+  type EventsAnswerWithIds,
   type EventView,
 } from "./read-model";
 import { isoFromTime } from "./sync/iso-time";
@@ -553,7 +555,9 @@ export const LIST_EVENTS_INPUT_SCHEMA = {
 /** Why the arguments of a call were refused. The MCP route turns it into a tool error. */
 export type ListEventsProblem = "arguments" | "time" | "zone" | "window";
 
-export type ListEventsResult = { ok: EventsAnswer } | { problem: ListEventsProblem };
+export type ListEventsResult =
+  | { ok: EventsAnswer | EventsAnswerWithIds }
+  | { problem: ListEventsProblem };
 
 /** Check the arguments before any read: a refused call costs no query. */
 export function parseListEventsInput(
@@ -581,7 +585,7 @@ export function windowArgumentsProblem(
 }
 
 /** An instant from a checked argument. A date is midnight in `zone`. NaN if it is no real time. */
-function instantOf(value: string, zone: string): number {
+export function instantOf(value: string, zone: string): number {
   const date = DATE.exec(value);
   if (date) {
     const day = realDate(date[1] as string, date[2] as string, date[3] as string);
@@ -746,12 +750,17 @@ function sortKey(event: SourceEvent, zone: string): number {
  * Run `list_events` for a user with checked input. `db` is the counting database of the call, so
  * that the query of the source calendars is charged; the reads through the Durable Objects cost
  * no D1 rows.
+ *
+ * With `withIds`, while the deployment offers event writes, each listed event that is not a block
+ * carries the `eventId` that `update_event` and `delete_event` take. The IDs are signed for this
+ * user only, after the cut to `MAX_EVENTS`.
  */
 export async function listEvents(
   env: Env,
   userId: string,
   input: ListEventsInput,
   now = Date.now(),
+  withIds = false,
 ): Promise<ListEventsResult> {
   const {
     sources,
@@ -779,7 +788,7 @@ export async function listEvents(
   const levelFor = detailLevelResolver(env);
   const external = { email: "", tenantId: null };
   const query = input.query?.trim().toLowerCase() ?? "";
-  const found: { key: number; view: EventView }[] = [];
+  const found: { key: number; view: EventView; ref: { calendarId: string; id?: string } }[] = [];
   const errors: EventReadError[] = [];
   for (const read of reads) {
     if ("error" in read) {
@@ -796,17 +805,41 @@ export async function listEvents(
         const shown = `${view.title ?? ""}\n${view.location ?? ""}`.toLowerCase();
         if (!shown.includes(query)) continue;
       }
-      found.push({ key: sortKey(event, zone), view });
+      found.push({
+        key: sortKey(event, zone),
+        view,
+        // A block never gets an ID: no write may change it.
+        ref: {
+          calendarId: source.calendarId,
+          ...(event.isMirror ? {} : { id: event.providerEventId }),
+        },
+      });
     }
   }
   // Stable: events with the same start keep the order of accounts and calendars.
   found.sort((a, b) => a.key - b.key || Number(b.view.allDay) - Number(a.view.allDay));
+  const listed = found.slice(0, MAX_EVENTS);
+  const events = withIds
+    ? await Promise.all(
+        listed.map(async ({ view, ref }) =>
+          ref.id === undefined
+            ? view
+            : {
+                ...view,
+                eventId: await encodeEventId(env.SESSION_SECRET, userId, {
+                  calendarId: ref.calendarId,
+                  providerEventId: ref.id,
+                }),
+              },
+        ),
+      )
+    : listed.map((item) => item.view);
   return {
     ok: {
       start: localIso(zone, window.start),
       end: localIso(zone, window.end),
       timeZone: zone,
-      events: found.slice(0, MAX_EVENTS).map((item) => item.view),
+      events,
       errors,
       truncated: found.length > MAX_EVENTS,
       calendarsTruncated,

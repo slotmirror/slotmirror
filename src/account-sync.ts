@@ -29,6 +29,17 @@ import {
 } from "./providers/calendar-client";
 import { clientCredentials, oauthClient } from "./providers/oauth-clients";
 import { TokenError, type TokenResponse } from "./providers/oauth-token";
+import { EventWriteRefused } from "./providers/event-write";
+import { claimEventWrite, returnEventWrite } from "./event-write-cap";
+import {
+  EVENT_WRITES_KEY,
+  liveRecords,
+  replayOf,
+  type EventWriteOutcome,
+  type EventWriteRequest,
+  type WriteDone,
+  type WriteRecords,
+} from "./event-write-ledger";
 import {
   blocksAtEdge,
   claimsFrom,
@@ -345,6 +356,19 @@ const RENEW_BEFORE_MS = 24 * 60 * 60 * 1000;
  * sync keeps waiting through its alarm.
  */
 const THROTTLED_UNTIL_KEY = "throttledUntil";
+
+/**
+ * The outcome of an event write that threw. Each outcome but "failed" says that the provider
+ * changed nothing.
+ */
+function eventWriteFailure(error: unknown): Exclude<EventWriteOutcome, { done: WriteDone }> {
+  if (error instanceof EventWriteRefused) return { refused: error.code };
+  if (error instanceof PenaltyActive) return { throttled: error.retryAfterMs };
+  const delay = throttleDelayMs(error);
+  if (delay !== null) return { throttled: delay };
+  if (error instanceof TokenError && RECONNECT_CODES.has(error.code)) return { reconnect: true };
+  return { failed: true };
+}
 
 /** A comparison read reached the provider queue during a penalty; it made no provider call. */
 class PenaltyActive extends Error {
@@ -1576,6 +1600,125 @@ export class AccountSync extends DurableObject<Env> {
         return { throttled: { message: error.message, waitMs } };
       }
     });
+  }
+
+  /**
+   * Write one event of this account for the API (`src/event-writes.ts`). The Worker checked the
+   * user, the credential and the calendar's opt-in; this instance runs the parts that need its
+   * state, in this order:
+   * 1. A request with a key that finished within 24 hours answers as it did then, at no cost. A key
+   *    with other input, or one whose first call still runs, is refused.
+   * 2. The write claims one of the user's daily event writes.
+   * 3. The provider call runs in the queue of `client()`, and respects a provider penalty. The
+   *    client refuses a block (marker, or an ID that a rule of this instance wrote within the last
+   *    minutes), a series master, an event with attendees and a cancelled one.
+   * A write of the API is no block: its ID stays out of `rememberWrites()`, so that a change
+   * notification for it reaches the rules that read this calendar as a source.
+   */
+  async writeEvent(request: EventWriteRequest, from?: Carrier): Promise<EventWriteOutcome> {
+    return this.inRequest(from, async () => {
+      const now = Date.now();
+      const { requestKey } = request;
+      // Read and mark in one turn of storage calls, so that a parallel call with the same key
+      // sees the mark.
+      if (requestKey) {
+        const records = liveRecords(
+          await this.ctx.storage.get<WriteRecords>(EVENT_WRITES_KEY),
+          now,
+        );
+        const seen = replayOf(records, requestKey, request.input);
+        if (seen.kind === "replay") return { done: seen.done, replayed: true };
+        if (seen.kind !== "new") return { conflict: seen.kind };
+        records[requestKey] = { input: request.input, at: now };
+        await this.ctx.storage.put(EVENT_WRITES_KEY, records);
+      }
+      const day = new Date(now).toISOString().slice(0, 10);
+      if (!(await claimEventWrite(this.env.DB, request.userId, day))) {
+        await this.forgetWriteRecord(requestKey);
+        return { limit: true };
+      }
+      let done: WriteDone;
+      try {
+        done = await this.runEventWrite(request);
+      } catch (error) {
+        await this.forgetWriteRecord(requestKey);
+        const outcome = eventWriteFailure(error);
+        // Nothing changed at the provider: the claim goes back.
+        if (!("failed" in outcome)) await returnEventWrite(this.env.DB, request.userId, day);
+        else log.error("events.write_failed", { operation: request.write.kind }, error);
+        return outcome;
+      }
+      if (requestKey) {
+        const records = liveRecords(
+          await this.ctx.storage.get<WriteRecords>(EVENT_WRITES_KEY),
+          Date.now(),
+        );
+        records[requestKey] = { input: request.input, at: now, done };
+        await this.ctx.storage.put(EVENT_WRITES_KEY, records);
+      }
+      return { done, replayed: false };
+    });
+  }
+
+  private async forgetWriteRecord(requestKey: string | undefined): Promise<void> {
+    if (!requestKey) return;
+    const records = (await this.ctx.storage.get<WriteRecords>(EVENT_WRITES_KEY)) ?? {};
+    delete records[requestKey];
+    await this.ctx.storage.put(EVENT_WRITES_KEY, records);
+  }
+
+  /** The provider call of `writeEvent`. Throws what the client throws. */
+  private async runEventWrite(request: EventWriteRequest): Promise<WriteDone> {
+    const readsBefore = this.providerReads;
+    const client = await this.client({ respectPenalty: true });
+    // A block that a rule of this instance wrote in the last minutes, known without a provider
+    // call. The marker on the event is the other signal, read by the client.
+    const isOwnBlock = async (providerEventId: string) =>
+      Object.hasOwn(await this.recentWrites(), providerEventId);
+    // Outlook fixes the time of an all-day event: it takes the mailbox zone, or UTC.
+    const zoneFor = async (allDay: boolean | undefined): Promise<string> => {
+      if (!allDay) return "UTC";
+      const lookup = await this.allDayZone(
+        client,
+        request.mailbox,
+        this.providerReads - readsBefore,
+      );
+      if (lookup.waitMs !== undefined) throw new PenaltyActive(lookup.waitMs);
+      return lookup.zone ?? "UTC";
+    };
+    const { write } = request;
+    switch (write.kind) {
+      case "create": {
+        if (!client.createEvent || !request.requestKey) throw new Error("create is not available");
+        const zone = await zoneFor(write.fields.allDay);
+        // The provider key holds the arguments too. After the record of a requestId expires, a
+        // reuse with other arguments must not meet the first event at Google.
+        const created = await client.createEvent(
+          request.remoteCalendarId,
+          write.fields,
+          `${request.requestKey}\u0000${request.input}`,
+          zone,
+        );
+        return { providerEventId: created.id };
+      }
+      case "update": {
+        if (!client.updateEvent) throw new Error("update is not available");
+        const zone = await zoneFor(write.changes.times?.allDay);
+        const updated = await client.updateEvent(
+          request.remoteCalendarId,
+          write.providerEventId,
+          write.changes,
+          isOwnBlock,
+          zone,
+        );
+        return { providerEventId: updated.id };
+      }
+      case "delete": {
+        if (!client.deleteEvent) throw new Error("delete is not available");
+        await client.deleteEvent(request.remoteCalendarId, write.providerEventId, isOwnBlock);
+        return { deleted: true };
+      }
+    }
   }
 
   /** Local load tests only: replace this account's simulated events. */

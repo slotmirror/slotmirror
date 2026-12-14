@@ -117,7 +117,16 @@ export interface EditorAccount {
   /** Main calendar; null until the calendars are loaded or if the account has none it can write. */
   calendar: { id: string; remoteId: string; canEdit: boolean } | null;
   /** Every calendar of the account, for the choice of sources. */
-  calendars: { id: string; name: string; isMain: boolean; isSource: boolean }[];
+  calendars: {
+    id: string;
+    name: string;
+    isMain: boolean;
+    isSource: boolean;
+    /** The account can write to the calendar. */
+    canEdit: boolean;
+    /** The owner opened the calendar for event writes through the API (`setCalendarEventsWrite`). */
+    eventsWrite: boolean;
+  }[];
   /** Working hours of the account (see `setAccountWorkHours`); null if it has none. */
   workHours: AccountWorkHours | null;
   /**
@@ -251,6 +260,7 @@ interface CalendarRow {
   canEdit: number;
   isMain: number;
   isSource: number;
+  eventsWrite: number;
 }
 
 interface RuleRow {
@@ -284,7 +294,8 @@ export function editorStatements(db: D1Database, userId: string): D1PreparedStat
     db
       .prepare(
         `SELECT c.id, c.account_id AS accountId, c.remote_id AS remoteId, c.name,
-              c.can_edit AS canEdit, c.is_default AS isMain, c.is_source AS isSource
+              c.can_edit AS canEdit, c.is_default AS isMain, c.is_source AS isSource,
+              c.events_write AS eventsWrite
        FROM calendars c JOIN accounts a ON a.id = c.account_id
        WHERE a.user_id = ? ORDER BY c.is_default DESC, c.name`,
       )
@@ -380,6 +391,8 @@ export function parseEditorState(
         name: calendar.name,
         isMain: calendar.isMain === 1,
         isSource: calendar.isSource === 1,
+        canEdit: calendar.canEdit === 1,
+        eventsWrite: calendar.eventsWrite === 1,
       })),
       workHours: parseAccountHours(row.workHours),
       workHoursJson: row.workHours,
@@ -2402,6 +2415,42 @@ export function previousDetail(previous: { choice: Choice; markPrivate: boolean 
   return previous.choice === "off"
     ? { previousChoice: "off" }
     : { previousChoice: previous.choice, previousMarkPrivate: previous.markPrivate };
+}
+
+/**
+ * Open or close one of the user's calendars for event writes through the API. Only a calendar that
+ * the account can write to opens. Only the calendars page calls this, for the account's owner: no
+ * API operation can open a calendar. With `checked`, the caller read the other value in this
+ * request: if another request switched it since, `EditorConflict` is thrown and nothing is written.
+ * A change leaves one audit row with the calendar ID.
+ */
+export async function setCalendarEventsWrite(
+  env: Env,
+  user: CurrentUser,
+  calendarId: string,
+  open: boolean,
+  checked?: boolean,
+): Promise<void> {
+  const updated = await env.DB.prepare(
+    `UPDATE calendars SET events_write = ?2
+     WHERE id = ?1 AND events_write <> ?2 AND (?2 = 0 OR can_edit = 1)
+       AND account_id IN (SELECT id FROM accounts WHERE user_id = ?3)
+     RETURNING account_id AS accountId`,
+  )
+    .bind(calendarId, open ? 1 : 0, user.id)
+    .first<{ accountId: string }>();
+  if (!updated) {
+    if (checked) throw new EditorConflict();
+    return;
+  }
+  // IDs only: the calendar name is the account's or the user's own label.
+  await recordAudit(env.DB, {
+    orgId: user.orgId,
+    userId: user.id,
+    accountId: updated.accountId,
+    kind: open ? "calendar_writes_opened" : "calendar_writes_closed",
+    detail: { calendarId },
+  });
 }
 
 /**

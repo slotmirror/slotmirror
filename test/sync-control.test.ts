@@ -258,8 +258,13 @@ describe("permissions", () => {
     // The run button of the rules page needs it too.
     expect(byName.get("trigger_sync")?.roleAlsoNeeds).toBe("rules:write");
     for (const name of WRITE_TOOLS) expect(byName.get(name)?.permission).toBe("sync:write");
-    // Every other operation reads.
-    expect(OPERATIONS.filter((op) => op.write).map((op) => op.name)).toEqual(WRITE_TOOLS);
+    // Every other operation reads, or writes events with a permission of its own.
+    expect(
+      OPERATIONS.filter((op) => op.write && op.permission === "sync:write").map((op) => op.name),
+    ).toEqual(WRITE_TOOLS);
+    expect(
+      OPERATIONS.filter((op) => op.write && op.permission !== "sync:write").map((op) => op.name),
+    ).toEqual(["create_event", "update_event", "delete_event"]);
   });
 });
 

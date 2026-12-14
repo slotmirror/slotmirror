@@ -11,6 +11,7 @@ import {
   ruleDetailsProblem,
   setAccountColor,
   setAccountWorkHours,
+  setCalendarEventsWrite,
   setDefaultBlockTitle,
   setRuleDetails,
   setSourceCalendar,
@@ -52,6 +53,8 @@ export interface CalendarDraft {
   };
   /** The calendars of the account that were switched on. */
   sources: string[];
+  /** The calendars that were switched open for event writes. */
+  eventsWrite: string[];
   /** Null if the form had no buffer fields. */
   buffer: { before: string; after: string } | null;
   /**
@@ -77,6 +80,7 @@ export function calendarDraft(form: FormData): CalendarDraft {
       zoneDefault: text(form, "workTimeZoneDefault"),
     },
     sources: form.getAll("source").filter((value) => typeof value === "string"),
+    eventsWrite: form.getAll("eventsWrite").filter((value) => typeof value === "string"),
     buffer: form.has("bufferShown")
       ? { before: text(form, "bufferBefore"), after: text(form, "bufferAfter") }
       : null,
@@ -217,6 +221,8 @@ export async function saveCalendar(
   t: Messages,
   accountId: string,
   form: FormData,
+  /** The deployment offers event writes to this user; without it, the switches are ignored. */
+  eventsWriteOffered = false,
 ): Promise<SaveResult> {
   const state = await loadEditorState(env, user.id);
   const account = state.accounts.find((entry) => entry.id === accountId);
@@ -288,6 +294,25 @@ export async function saveCalendar(
           .map((calendar) => ({ id: calendar.id, on: on.has(calendar.id) }));
       })()
     : [];
+  // Only calendars that the account can write to have the switch; a form that names another is
+  // ignored for it.
+  const writeChanges =
+    eventsWriteOffered && form.has("eventsWriteShown")
+      ? (() => {
+          const shown = new Set(
+            form.getAll("eventsWriteShown").filter((value) => typeof value === "string"),
+          );
+          const on = new Set(form.getAll("eventsWrite"));
+          return account.calendars
+            .filter(
+              (calendar) =>
+                calendar.canEdit &&
+                shown.has(calendar.id) &&
+                calendar.eventsWrite !== on.has(calendar.id),
+            )
+            .map((calendar) => ({ id: calendar.id, on: on.has(calendar.id) }));
+        })()
+      : [];
   const colorChanged =
     colorValue !== null && colorValue !== (account.colorChosen ? account.color : "auto");
   const nameChanged =
@@ -320,6 +345,9 @@ export async function saveCalendar(
     // stops the save here.
     for (const change of sourceChanges) {
       await setSourceCalendar(env, user, change.id, change.on, syncs, true);
+    }
+    for (const change of writeChanges) {
+      await setCalendarEventsWrite(env, user, change.id, change.on, true);
     }
     if (colorChanged) {
       await setAccountColor(
