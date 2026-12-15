@@ -1,6 +1,6 @@
 import process from "node:process";
 import { describe, expect, it } from "vitest";
-import { secretTool, StoreFailed } from "../src/login/index.ts";
+import { secretTool, StoreBlocked } from "../src/login/index.ts";
 import { runProcess } from "../src/node/process-runner.ts";
 
 const ORIGIN = "https://sync.example.com";
@@ -49,22 +49,46 @@ describe.skipIf(process.platform !== "linux" || !process.env["SLOTMIRROR_SECRET_
       console.log(`Secret Service round trip: ${Date.now() - started} ms for 8 secret-tool calls`);
     });
 
-    // Keep this case last: it leaves the keyring locked. Headless, no prompter can unlock it, so a
-    // delete either fails or unlocks and removes. It must never answer "nothing there" while the
-    // item exists (`clear` alone exits 1 without a message for a locked item).
-    it("does not report a locked item as missing on delete", async () => {
+    // Keep this case last: it leaves the keyring locked. Headless, no prompter can unlock it, so
+    // `lookup` and `clear` cannot see the item (both exit 1 without a message, like a miss). The
+    // store must say "locked" (`StoreBlocked`), never "not there" and never `false` from a delete.
+    it("reports a locked item as blocked on get and delete, never as missing", async () => {
       const service = `slotmirror-test-${process.pid}-${Date.now()}`;
       const store = secretTool(runProcess, service);
       await store.set(ORIGIN, SECRET);
       const locked = await runProcess("secret-tool", ["lock"], { timeoutMs: 20_000 });
-      console.log(`secret-tool lock: ${JSON.stringify(locked)}`);
-      expect(locked).toMatchObject({ kind: "exited", code: 0 });
-      const outcome = await store.delete(ORIGIN).then(
-        (deleted) => ({ deleted }),
-        (error: unknown) => ({ failed: error instanceof StoreFailed, message: String(error) }),
+      const lookup = await runProcess("secret-tool", ["lookup", ...attributes(service, ORIGIN)], {
+        timeoutMs: 20_000,
+      });
+      const search = await runProcess(
+        "secret-tool",
+        ["search", "--all", ...attributes(service, ORIGIN)],
+        { timeoutMs: 20_000 },
       );
-      console.log(`delete after lock: ${JSON.stringify(outcome)}`);
-      expect(outcome).not.toEqual({ deleted: false });
+      // Only a locked keyring is read: its items carry no secret. Redact a `secret =` line anyway.
+      const shown = (result: unknown) =>
+        JSON.stringify(result).replace(/secret = [^\\]*/g, "secret = <redacted>");
+      console.log(`secret-tool lock: ${shown(locked)}`);
+      console.log(`secret-tool lookup after lock: ${shown(lookup)}`);
+      console.log(`secret-tool search --all after lock: ${shown(search)}`);
+      expect(locked).toMatchObject({ kind: "exited", code: 0 });
+      // The lock took effect: lookup cannot read the item, and search still lists it.
+      expect(lookup).toMatchObject({ kind: "exited", code: 1, stdout: "" });
+      expect(search).toMatchObject({ kind: "exited", code: 0 });
+      expect(search.kind === "exited" ? search.stdout : "").toMatch(/^\[[^\]\n]+\]$/m);
+      const outcome = (call: () => Promise<unknown>) =>
+        call().then(
+          (value) => ({ value, error: undefined as unknown }),
+          (error: unknown) => ({ value: undefined as unknown, error }),
+        );
+      const got = await outcome(() => store.get(ORIGIN));
+      const deleted = await outcome(() => store.delete(ORIGIN));
+      console.log(`get after lock: ${String(got.error ?? got.value)}`);
+      console.log(`delete after lock: ${String(deleted.error ?? deleted.value)}`);
+      expect(got.error).toBeInstanceOf(StoreBlocked);
+      // A delete may also unlock and remove the item; it must never answer false.
+      if (deleted.error === undefined) expect(deleted.value).toBe(true);
+      else expect(deleted.error).toBeInstanceOf(StoreBlocked);
     });
   },
 );

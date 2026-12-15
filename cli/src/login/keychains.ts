@@ -1,4 +1,5 @@
 import {
+  StoreBlocked,
   StoreDamaged,
   StoreFailed,
   StoreUnavailable,
@@ -59,11 +60,14 @@ export function decode(store: string, key: string, text: string, strict = false)
 }
 
 /**
- * A GLib warning or message line of `secret-tool`, such as
- * `(secret-tool:123): libsecret-WARNING **: ...`. A `-CRITICAL` line is no noise: it can stand next
- * to a swallowed failure, such as an unlock that did not happen.
+ * A GLib warning line of `secret-tool`: `(secret-tool:123): libsecret-WARNING **: ...`, or
+ * `** (secret-tool:123): WARNING **: ...` without a log domain (`g_log_writer_format_fields` in
+ * GLib). A `-CRITICAL` line is no noise: it can stand next to a swallowed failure, such as an
+ * unlock that did not happen. No `Message` branch: GLib puts the `(program:pid): ` prefix only on
+ * ERROR, WARNING, CRITICAL and DEBUG lines (`g_log_msg_prefix` in `glib-init.c`), so a message
+ * never matches this form.
  */
-const GLIB_WARNING = /^\(secret-tool:\d+\): \S+-(?:WARNING|Message) \*\*: /;
+const GLIB_WARNING = /^(?:\*\* )?\(secret-tool:\d+\): (?:\S+-)?WARNING \*\*: /;
 
 export function failure(store: string, action: string, result: ProcessResult): StoreFailed {
   if (result.kind === "timeout") {
@@ -161,6 +165,19 @@ export function secretTool(run: ProcessRunner, service = SERVICE): SecretStore {
     return result;
   };
   const attributes = (key: string) => ["service", service, "account", key];
+  /**
+   * `lookup` exits 1 without a message for a missing item and for a locked one that it cannot
+   * unlock (no prompter, or a dismissed prompt). `search --all` without `--unlock` lists locked
+   * items too: each item prints a `[id]` line and its label on stdout (`on_retrieve_secret` in
+   * `secret-tool.c`), and its attributes on stderr. A locked item has no secret to print. Only the
+   * presence of the `[id]` line is read; stdout is never passed on, because an item that was
+   * unlocked in the meantime would print its secret there.
+   */
+  const lockedItem = async (key: string): Promise<boolean> => {
+    const result = await call(["search", "--all", ...attributes(key)]);
+    if (result.kind === "exited" && result.code === 0) return /^\[[^\]\n]+\]$/m.test(result.stdout);
+    throw failure(name, "read the sign-in", result);
+  };
   return {
     name,
     async get(key) {
@@ -169,7 +186,13 @@ export function secretTool(run: ProcessRunner, service = SERVICE): SecretStore {
       if (result.kind === "exited" && result.code === 0 && result.stdout.trim() !== "") {
         return decode(name, key, result.stdout);
       }
-      if (isMiss(result)) return undefined;
+      if (isMiss(result)) {
+        if (!(await lockedItem(key))) return undefined;
+        throw new StoreBlocked(
+          `${name} is locked and this session cannot unlock it, so the sign-in cannot be read. ` +
+            "Unlock it in a desktop session, use --insecure-storage or set SLOTMIRROR_TOKEN.",
+        );
+      }
       throw failure(name, "read the sign-in", result);
     },
     async set(key, value) {
