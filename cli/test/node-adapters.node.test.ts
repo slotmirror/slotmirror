@@ -20,6 +20,7 @@ import {
   macosKeychain,
   secretTool,
   StoreDamaged,
+  LockFailed,
   StoreFailed,
   StoreUnavailable,
   type ProcessResult,
@@ -194,6 +195,19 @@ describe("the refresh lock", () => {
     await Promise.all([first, second]);
     expect(order).toEqual(["first starts", "first ends", "second starts"]);
     expect(await readdir(dir)).toEqual([]);
+  });
+
+  it("names the folder and the way out when it cannot create its lock file", async () => {
+    // A folder below a regular file cannot be created, whoever runs the test.
+    const blocker = join(dir, "..", "not-a-folder");
+    await writeFile(blocker, "");
+    const error = await fileLock(join(blocker, "slotmirror"))
+      .withLock(ORIGIN, () => Promise.resolve())
+      .catch((caught: unknown) => caught);
+    expect(error).toBeInstanceOf(LockFailed);
+    expect((error as Error).message).toContain("Could not create");
+    expect((error as Error).message).toContain("lock file");
+    expect((error as Error).message).toContain("XDG_CONFIG_HOME");
   });
 
   it("waits for a holder that still runs, however old its lock", async () => {
@@ -376,16 +390,40 @@ describe("secret-tool", () => {
     await expect(store.get(ORIGIN)).rejects.toThrow("spawn failed");
   });
 
-  it("reports a value that is not base64 as a damaged store, and still deletes it", async () => {
-    const { run, calls } = fakeRunner([
-      exited(0, "%%% not base64"),
-      exited(0, "%%% not base64"),
-      exited(0),
+  it("reads a miss through GLib warnings on stderr, and fails on any other message", async () => {
+    const warning = "(secret-tool:4242): libsecret-WARNING **: 10:00:00.000: some noise\n";
+    const { run } = fakeRunner([
+      exited(1, "", warning),
+      exited(1, "", `${warning}secret-tool: The name is not activatable\n`),
+      exited(1, "", "something unknown\n"),
     ]);
+    const store = secretTool(run);
+    expect(await store.get(ORIGIN)).toBeUndefined();
+    await expect(store.get(ORIGIN)).rejects.toThrow("The name is not activatable");
+    await expect(store.get(ORIGIN)).rejects.toThrow(StoreFailed);
+  });
+
+  it("reports a value that is not base64 as a damaged store, and deletes it with one clear", async () => {
+    const { run, calls } = fakeRunner([exited(0, "%%% not base64"), exited(0)]);
     const store = secretTool(run);
     await expect(store.get(ORIGIN)).rejects.toThrow(StoreDamaged);
     expect(await store.delete(ORIGIN)).toBe(true);
-    expect(calls.at(-1)?.args[0]).toBe("clear");
+    expect(calls.map((call) => call.args[0])).toEqual(["lookup", "clear"]);
+  });
+
+  it("deletes: exit 0 removed an item, a silent exit 1 found none, a message is a failure", async () => {
+    const warning = "(secret-tool:4242): GLib-WARNING **: noise\n";
+    const { run } = fakeRunner([
+      exited(0),
+      exited(1),
+      exited(1, "", warning),
+      exited(1, "", "secret-tool: Cannot autolaunch D-Bus without X11 $DISPLAY\n"),
+    ]);
+    const store = secretTool(run);
+    expect(await store.delete(ORIGIN)).toBe(true);
+    expect(await store.delete(ORIGIN)).toBe(false);
+    expect(await store.delete(ORIGIN)).toBe(false);
+    await expect(store.delete(ORIGIN)).rejects.toThrow("Cannot autolaunch D-Bus");
   });
 
   it("is unavailable without secret-tool, and fails on a timeout", async () => {

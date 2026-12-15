@@ -58,12 +58,22 @@ export function decode(store: string, key: string, text: string, strict = false)
   }
 }
 
+/** A GLib warning line of `secret-tool`, such as `(secret-tool:123): libsecret-WARNING **: ...`. */
+const GLIB_WARNING = /^\(secret-tool:\d+\): /;
+
 export function failure(store: string, action: string, result: ProcessResult): StoreFailed {
   if (result.kind === "timeout") {
     return new StoreFailed(`${store} did not answer within ${KEYCHAIN_TIMEOUT_MS / 1000} s.`);
   }
   // The tool's own message names the cause, such as a locked keychain. It holds no value.
-  const detail = result.kind === "exited" ? result.stderr.trim().split("\n")[0] : "";
+  // GLib warnings of `secret-tool` are noise and come first now and then; the cause follows.
+  const detail =
+    result.kind === "exited"
+      ? (result.stderr
+          .split("\n")
+          .map((line) => line.trim())
+          .find((line) => line !== "" && !GLIB_WARNING.test(line)) ?? "")
+      : "";
   return new StoreFailed(`${store} could not ${action}${detail ? `: ${detail}` : "."}`);
 }
 
@@ -114,6 +124,27 @@ export function macosKeychain(run: ProcessRunner, service = SERVICE): SecretStor
   };
 }
 
+/**
+ * `secret-tool lookup` and `secret-tool clear` exit with 1 and print nothing on stdout when no item
+ * matches (`tool/secret-tool.c` in libsecret: `lookup` returns 1 for a NULL value, `clear` for a
+ * FALSE result without an error). An error of the tool exits with 1 as well, with a message on
+ * stderr. So the exit code cannot tell them apart; stderr can: a miss prints nothing, or only GLib
+ * warnings of the form `(secret-tool:123): ...`. Any other line on stderr is an error. This fails
+ * closed: an unknown message is a failure of the store, never a missing sign-in.
+ */
+
+function isMiss(result: ProcessResult): boolean {
+  return (
+    result.kind === "exited" &&
+    result.code === 1 &&
+    result.stdout.trim() === "" &&
+    result.stderr
+      .split("\n")
+      .map((line) => line.trim())
+      .every((line) => line === "" || GLIB_WARNING.test(line))
+  );
+}
+
 /** The Secret Service of a Linux desktop (GNOME Keyring, KWallet), through `secret-tool`. */
 export function secretTool(run: ProcessRunner, service = SERVICE): SecretStore {
   const name = "the Secret Service (secret-tool)";
@@ -134,18 +165,7 @@ export function secretTool(run: ProcessRunner, service = SERVICE): SecretStore {
       if (result.kind === "exited" && result.code === 0 && result.stdout.trim() !== "") {
         return decode(name, key, result.stdout);
       }
-      // Assumption: secret-tool documents no exit code for a missing item. In libsecret's
-      // `lookup`, a missing item exits with 1 and prints nothing at all. Any message on stderr
-      // (a D-Bus error, a locked collection) or another exit code is a failure of the store, not
-      // a missing sign-in.
-      if (
-        result.kind === "exited" &&
-        result.code === 1 &&
-        result.stdout.trim() === "" &&
-        result.stderr.trim() === ""
-      ) {
-        return undefined;
-      }
+      if (isMiss(result)) return undefined;
       throw failure(name, "read the sign-in", result);
     },
     async set(key, value) {
@@ -157,16 +177,11 @@ export function secretTool(run: ProcessRunner, service = SERVICE): SecretStore {
     },
     async delete(key) {
       checkKey(key);
-      // A damaged value is still there, and `clear` removes it.
-      const known = await this.get(key).then(
-        (value) => value !== undefined,
-        (error: unknown) => {
-          if (error instanceof StoreDamaged) return true;
-          throw error;
-        },
-      );
+      // `clear` removes every matching item, a damaged value too, and exits with 0 only if it
+      // removed one.
       const result = await call(["clear", ...attributes(key)]);
-      if (result.kind === "exited" && result.code === 0) return known;
+      if (result.kind === "exited" && result.code === 0) return true;
+      if (isMiss(result)) return false;
       throw failure(name, "delete the sign-in", result);
     },
   };
