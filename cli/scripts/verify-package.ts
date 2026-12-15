@@ -4,7 +4,7 @@
 // Run after `pnpm build`. Usage: node scripts/verify-package.ts [--out <folder for the tarball>]
 import { execFileSync } from "node:child_process";
 import { existsSync, readFileSync } from "node:fs";
-import { mkdir, mkdtemp, readFile, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readdir, readFile, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import process from "node:process";
@@ -17,16 +17,22 @@ const WINDOWS = process.platform === "win32";
 const MAX_PACKED_BYTES = 120_000;
 const MAX_UNPACKED_BYTES = 400_000;
 
-// What a user needs: the compiled command and client, and the three files npm always shows.
-const ALLOWED_FILE = /^(package\.json|README\.md|LICENSE|dist\/.+\.(js|d\.ts))$/;
-const REQUIRED_FILES = [
-  "package.json",
-  "README.md",
-  "LICENSE",
-  "dist/bin.js",
-  "dist/client/index.js",
-  "dist/client/index.d.ts",
-];
+// What a user needs: the three files npm always shows, and the compiled command and client. The
+// compiled files must be exactly what `tsc -p tsconfig.build.json` emits from src/: a `.js` and a
+// `.d.ts` per `.ts` source. An extra file (a stale build, a test, a map) or a missing one fails.
+const FIXED_FILES = ["package.json", "README.md", "LICENSE"];
+
+/** The `dist/` paths that `tsc` emits for the sources: `src/a/b.ts` gives `dist/a/b.js` and `.d.ts`. */
+async function expectedDistFiles(): Promise<string[]> {
+  const sources = await readdir(join(PACKAGE_DIR, "src"), { recursive: true });
+  return sources
+    .map((path) => path.split("\\").join("/"))
+    .filter((path) => path.endsWith(".ts"))
+    .flatMap((path) => {
+      const stem = path.slice(0, -".ts".length);
+      return [`dist/${stem}.js`, `dist/${stem}.d.ts`];
+    });
+}
 const INSTALL_SCRIPTS = ["preinstall", "install", "postinstall", "prepare"];
 
 interface PackEntry {
@@ -37,6 +43,12 @@ interface PackEntry {
 }
 
 const problems: string[] = [];
+/** Prints every finding and ends the process with exit code 1. */
+function fail(): never {
+  console.error(`verify-package failed:\n${problems.map((problem) => `- ${problem}`).join("\n")}`);
+  process.exit(1);
+}
+
 const check = (ok: boolean, message: string): void => {
   if (!ok) problems.push(message);
 };
@@ -120,9 +132,11 @@ if (problems.length === 0) {
   if (packed === undefined) throw new Error("npm pack printed no result");
   const paths = packed.files.map((file) => file.path);
 
-  for (const path of paths)
-    check(ALLOWED_FILE.test(path), `the tarball holds an unexpected file: ${path}`);
-  for (const path of REQUIRED_FILES) check(paths.includes(path), `the tarball lacks ${path}`);
+  const expected = [...FIXED_FILES, ...(await expectedDistFiles())];
+  for (const path of paths) {
+    check(expected.includes(path), `the tarball holds an unexpected file: ${path}`);
+  }
+  for (const path of expected) check(paths.includes(path), `the tarball lacks ${path}`);
   check(
     !paths.some((path) => path.endsWith(".map")),
     "the tarball holds a source map; the package ships none",
@@ -139,6 +153,9 @@ if (problems.length === 0) {
   const tarball = join(out, packed.filename);
   console.log(`tarball: ${tarball}`);
   console.log(`files: ${paths.length}, packed ${packed.size} B, unpacked ${packed.unpackedSize} B`);
+
+  // A wrong file list or size makes an install pointless. Report it now, with every finding.
+  if (problems.length > 0) fail();
 
   // An empty folder with no registry: the package has no dependencies, so the install needs only
   // the tarball. `--offline` makes any registry request fail the install.
@@ -205,7 +222,4 @@ if (problems.length === 0) {
   console.log("types of slotmirror/client resolve in a consumer");
 }
 
-if (problems.length > 0) {
-  console.error(`verify-package failed:\n${problems.map((problem) => `- ${problem}`).join("\n")}`);
-  process.exitCode = 1;
-}
+if (problems.length > 0) fail();

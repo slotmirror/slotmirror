@@ -370,7 +370,7 @@ jobs:
           fetch-depth: 2
       - id: changes
         run: |
-          paths='^(cli/|src/api/|package\.json$|pnpm-lock\.yaml$|pnpm-workspace\.yaml$|vitest\.config\.ts$|test/bindings\.ts$|test/asset-manifest-setup\.ts$|scripts/asset-manifest[^/]*\.m?js$|migrations/|tsconfig[^/]*\.json$|\.github/workflows/ci\.yml$)'
+          paths='^(cli/|src/api/|package\.json$|pnpm-lock\.yaml$|pnpm-workspace\.yaml$|vitest\.config\.ts$|test/bindings\.ts$|test/asset-manifest-setup\.ts$|scripts/asset-manifest[^/]*\.m?js$|migrations/|tsconfig[^/]*\.json$|\.github/workflows/(ci|cli-publish)\.yml$|LICENSE$|release-please-config\.json$|\.release-please-manifest\.json$)'
           git diff --name-only -z --no-renames HEAD^1 HEAD > "$RUNNER_TEMP/changed"
           rc=0
           grep -zqE "$paths" "$RUNNER_TEMP/changed" || rc=$?
@@ -408,8 +408,10 @@ jobs:
   # cli/ with `npm pack`, asserts the file list, the size budget and an empty `dependencies`,
   # installs the tarball into an empty folder with `--offline`, runs the installed `slotmirror
   # --version` and `--help`, and type-checks an import of `slotmirror/client`. The matrix runs the
-  # oldest Node that `engines.node` allows (22) and the newest on Linux, plus Windows and macOS on
-  # the newest. The Node 22 leg also runs the CLI node tests, so that an API that needs a newer Node
+  # oldest Node that `engines.node` allows (22) and the newest on Linux, plus Windows on the newest.
+  # No macOS leg: the tarball holds no native code and no platform branch (`cli-macos-keychain`
+  # covers the macOS code), and a macOS runner queued for over 6 minutes. The Node 22 leg also runs the CLI node
+  # tests, so that an API that needs a newer Node
   # turns it red. The release workflow `cli-publish.yml` runs the same script before it publishes.
   cli-pack:
     needs: cli-changes
@@ -423,7 +425,6 @@ jobs:
           - { os: ubuntu-latest, node: 22 }
           - { os: ubuntu-latest, node: 26 }
           - { os: windows-latest, node: 26 }
-          - { os: macos-latest, node: 26 }
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
