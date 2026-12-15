@@ -140,19 +140,21 @@ export function macosKeychain(run: ProcessRunner, service = SERVICE): SecretStor
         );
       }
       const result = await call(["-i"], line);
-      // In `-i` mode a failed command can leave the exit code at 0; its message is on stderr.
-      if (result.kind === "exited" && result.code === 0 && result.stderr.trim() === "") return;
+      // A failed command of `-i` does not reach the exit code: a GitHub macOS runner measured exit 0
+      // with empty stdout and stderr for an `add-generic-password` into a keychain that does not
+      // exist. So only a read-back shows that the value is stored. A non-zero exit is a failure
+      // at once and needs no read-back.
       if (isLocked(result)) throw lockedError("be stored");
-      // A message on stderr with exit 0 may be a failure that `-i` did not pass on, or a harmless
-      // warning. Apple localizes the text, so read the item back: only the value decides.
-      if (result.kind === "exited" && result.code === 0) {
-        const check = await call(["find-generic-password", "-s", service, "-a", key, "-w"]);
-        if (check.kind === "exited" && check.code === 0 && check.stdout.trim() === encode(value)) {
-          return;
-        }
-        if (isLocked(check)) throw lockedError("be stored");
+      if (!(result.kind === "exited" && result.code === 0)) {
+        throw failure(name, "store the sign-in", result);
       }
-      throw failure(name, "store the sign-in", result);
+      const check = await call(["find-generic-password", "-s", service, "-a", key, "-w"]);
+      if (check.kind === "exited" && check.code === 0 && check.stdout.trim() === encode(value)) {
+        return;
+      }
+      if (isLocked(check)) throw lockedError("be stored");
+      if (check.kind === "timeout") throw failure(name, "read the sign-in back", check);
+      throw new StoreFailed(`${name} did not store the sign-in.`);
     },
     async delete(key) {
       checkKey(key);

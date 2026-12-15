@@ -97,6 +97,10 @@ with every keychain entry of a command-line tool. The token never stands in the 
 process: it goes to `security`, `secret-tool` and `powershell.exe` on standard input. A keychain that does not answer
 within 20 seconds, such as a locked keyring without a desktop session, fails the command.
 
+On macOS, `security -i` can end a failed write with exit 0 and no message. So after each write the CLI reads
+the item back and fails with exit 15 if the value is not there. That is one extra `security` call per
+login, about 20 ms on a GitHub Actions macOS runner.
+
 On Windows, the CLI starts Windows PowerShell 5.1 (`powershell.exe` in the Windows folder, part of every
 Windows; PowerShell 7 is not needed). It calls the Credential Manager functions of Windows (`CredWriteW`,
 `CredReadW`, `CredDeleteW`) from a short script, which PowerShell compiles at each call. Each call takes

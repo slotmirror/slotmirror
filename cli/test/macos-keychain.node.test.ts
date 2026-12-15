@@ -1,4 +1,4 @@
-import { mkdtemp, rm } from "node:fs/promises";
+import { chmod, mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import process from "node:process";
@@ -179,6 +179,60 @@ describe.skipIf(!enabled)("the real macOS keychain through security", () => {
     );
     console.log(`security find-generic-password on a missing keychain: ${JSON.stringify(direct)}`);
     expect(direct.kind).toBe("exited");
+  });
+
+  // `security -i` can end a failed write with exit 0 and no message (measured in CI for a keychain
+  // that does not exist), so the store reads every write back. The default keychain is made one that
+  // cannot take the item, and `set` must end as a failure, never as a success. Two ways are tried,
+  // because the outcome of each is measured here first: a default keychain whose file is missing,
+  // and a keychain file without write permission. Any `set` that resolves must have stored the value.
+  it("fails a set into a default keychain that cannot take it", async () => {
+    const readonly = join(dir, "readonly.keychain-db");
+    const missing = join(dir, "missing-default.keychain-db");
+    await security("create-keychain", "-p", PASSWORD, readonly);
+    await security("unlock-keychain", "-p", PASSWORD, readonly);
+    await chmod(readonly, 0o444);
+    const failures: string[] = [];
+    try {
+      for (const [label, path] of [
+        ["missing file", missing],
+        ["read-only file", readonly],
+      ] as const) {
+        const made = exited(
+          await runProcess(SECURITY, ["default-keychain", "-d", "user", "-s", path], {
+            timeoutMs: 20_000,
+          }),
+        );
+        console.log(`default keychain set to a ${label}: ${JSON.stringify(made)}`);
+        if (made.code !== 0) continue;
+        try {
+          const service = `slotmirror-test-${process.pid}-${Date.now()}`;
+          const raw = await runProcess(SECURITY, ["-i"], {
+            input: `add-generic-password -s "${service}" -a "raw" -w "eA=="\n`,
+            timeoutMs: 20_000,
+          });
+          console.log(`security -i add into the ${label}: ${JSON.stringify(raw)}`);
+          const store = macosKeychain(runProcess, service);
+          const set = await outcome(() => store.set(ORIGIN, SECRET));
+          console.log(
+            `set into the ${label}: ${set.error instanceof Error ? set.error.message : "resolved"}`,
+          );
+          if (set.error === undefined) {
+            expect(await store.get(ORIGIN)).toBe(SECRET);
+            await store.delete(ORIGIN);
+          } else {
+            expect(set.error).toBeInstanceOf(StoreFailed);
+            failures.push(label);
+          }
+        } finally {
+          await security("default-keychain", "-d", "user", "-s", keychain);
+        }
+      }
+    } finally {
+      await chmod(readonly, 0o644);
+      await security("delete-keychain", readonly);
+    }
+    expect(failures.length).toBeGreaterThan(0);
   });
 
   // Keep this case last: it leaves the keychain locked. Measured on a GitHub macOS runner with a GUI
