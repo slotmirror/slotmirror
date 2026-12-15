@@ -23,6 +23,8 @@ import { runProcess } from "./process-runner.ts";
  * on web APIs, also in the Workers test runtime.
  */
 
+const DRIVE_PATH = /^[A-Za-z]:[\\/]/;
+
 /** The keychain of the platform, or undefined if the CLI has none for it. */
 export function systemKeychain(
   platform: string,
@@ -31,9 +33,11 @@ export function systemKeychain(
 ): SecretStore | undefined {
   if (platform === "darwin") return macosKeychain(run);
   if (platform === "win32") {
-    // A relative `SystemRoot` could start a program of the current folder.
+    // Only a drive path is trusted. A relative path could start a program of the current folder;
+    // a UNC path (`\\host\share`) could start one from a network share; a rooted path
+    // (`\\foo`) depends on the current drive.
     const configured = env["SystemRoot"] ?? "";
-    const root = win32.isAbsolute(configured) ? configured : "C:\\Windows";
+    const root = DRIVE_PATH.test(configured) ? configured : "C:\\Windows";
     return windowsCredentialManager(
       run,
       win32.join(root, "System32", "WindowsPowerShell", "v1.0", "powershell.exe"),

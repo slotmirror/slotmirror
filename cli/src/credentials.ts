@@ -7,6 +7,8 @@ export interface Credentials {
   token?: string;
   /** Where the token came from, so that a refusal can name the fix. */
   source?: "environment" | "login";
+  /** True if the keychain could not be read, so that a sign-in may sit there unseen. */
+  keychainSkipped?: true;
 }
 
 export interface CredentialStore {
@@ -68,7 +70,8 @@ export function credentialsInOrder(
         }
       }
       const stored = await storedLogin(origin);
-      return stored.token ? stored : set;
+      if (stored.token) return stored;
+      return stored.keychainSkipped ? { ...set, keychainSkipped: true } : set;
     },
   };
 }

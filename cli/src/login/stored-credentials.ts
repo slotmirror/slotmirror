@@ -2,7 +2,7 @@ import type { Fetch } from "../client/index.ts";
 import { CredentialError, type Credentials } from "../credentials.ts";
 import { EXIT, PROBLEM_EXIT } from "../exit-codes.ts";
 import { plain } from "../table.ts";
-import type { Found, LoginStore, StoredLogin } from "./login-store.ts";
+import type { Found, LoginStore, Lookup, StoredLogin } from "./login-store.ts";
 import { discover, refreshTokens, type OAuthFailure } from "./oauth.ts";
 import { StoreFailed, StoreUnavailable, type Lock } from "./ports.ts";
 
@@ -67,13 +67,16 @@ const credentials = (login: StoredLogin): Credentials => ({
 export function storedLoginCredentials(
   deps: StoredCredentialsDependencies,
 ): (origin: string | undefined) => Promise<Credentials> {
-  const read = async (origin: string): Promise<Found | undefined> => {
+  const lookup = async (origin: string): Promise<Lookup> => {
     try {
-      return await deps.store.read(origin);
+      return await deps.store.lookup(origin);
     } catch (error) {
       return storeError(error);
     }
   };
+  const read = async (origin: string): Promise<Found | undefined> => (await lookup(origin)).found;
+  const nothing = (keychainSkipped: boolean): Credentials =>
+    keychainSkipped ? { keychainSkipped: true } : {};
 
   async function refresh(found: Found): Promise<StoredLogin> {
     const { login } = found;
@@ -127,16 +130,17 @@ export function storedLoginCredentials(
 
   return async (origin) => {
     let key = origin;
+    let skipped = false;
     if (key === undefined) {
       try {
-        key = await deps.store.defaultOrigin();
+        ({ origin: key, keychainSkipped: skipped } = await deps.store.defaultOrigin());
       } catch (error) {
         return storeError(error);
       }
     }
-    if (key === undefined) return {};
-    const found = await read(key);
-    if (!found) return {};
+    if (key === undefined) return nothing(skipped);
+    const { found, keychainSkipped } = await lookup(key);
+    if (!found) return nothing(skipped || keychainSkipped);
     if (found.insecure) {
       deps.warn(
         `warning: the sign-in for ${key} is stored unencrypted in ${deps.store.fileName} ` +

@@ -14,6 +14,7 @@ export {
 export {
   StoreDamaged,
   StoreFailed,
+  StoreBlocked,
   StoreUnavailable,
   type BrowserOpener,
   type CallbackAnswer,

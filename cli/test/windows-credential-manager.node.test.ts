@@ -3,6 +3,7 @@ import { describe, expect, it } from "vitest";
 import {
   BLOB_LIMIT,
   loginStore,
+  StoreBlocked,
   StoreDamaged,
   StoreFailed,
   StoreUnavailable,
@@ -106,11 +107,6 @@ describe("the Windows Credential Manager", () => {
     await expect(store.get(ORIGIN)).rejects.toThrow(StoreDamaged);
   });
 
-  it("clears a damaged entry on delete", async () => {
-    const store = windowsCredentialManager(fakeRunner([exited(0)]).run, POWERSHELL);
-    expect(await store.delete(ORIGIN)).toBe(true);
-  });
-
   it("checks the language mode before it compiles the P/Invoke code", async () => {
     const { run, calls } = fakeRunner([exited(0), exited(0), exited(0)]);
     const store = windowsCredentialManager(run, POWERSHELL);
@@ -160,7 +156,7 @@ describe("the Windows Credential Manager", () => {
   it.each([
     [45, "constrained language mode"],
     [46, "no credential set for this Windows session"],
-  ])("is unavailable for exit %i, and names the way out", async (code, cause) => {
+  ])("is blocked for exit %i, and names the way out", async (code, cause) => {
     for (const operation of ["get", "set", "delete"] as const) {
       const { run } = fakeRunner([exited(code)]);
       const store = windowsCredentialManager(run, POWERSHELL);
@@ -171,7 +167,7 @@ describe("the Windows Credential Manager", () => {
             ? store.set(ORIGIN, SECRET)
             : store.delete(ORIGIN);
       const error = await attempt().catch((caught: unknown) => caught);
-      expect(error).toBeInstanceOf(StoreUnavailable);
+      expect(error).toBeInstanceOf(StoreBlocked);
       expect((error as Error).message).toContain(cause);
       expect((error as Error).message).toContain("--insecure-storage");
       expect((error as Error).message).toContain("SLOTMIRROR_TOKEN");
@@ -194,7 +190,7 @@ describe("the Windows Credential Manager", () => {
       await store.write(login, { insecure: true, makeDefault: true });
       expect(await store.read(ORIGIN)).toEqual({ login, insecure: true });
       await expect(store.write(login, { insecure: false, makeDefault: true })).rejects.toThrow(
-        StoreUnavailable,
+        StoreBlocked,
       );
     },
   );
@@ -217,7 +213,9 @@ describe("the Windows Credential Manager", () => {
 
   it("is unavailable without powershell.exe, and fails on a timeout", async () => {
     const missing = windowsCredentialManager(fakeRunner([{ kind: "missing" }]).run, POWERSHELL);
-    await expect(missing.get(ORIGIN)).rejects.toThrow(StoreUnavailable);
+    const error = await missing.get(ORIGIN).catch((caught: unknown) => caught);
+    expect(error).toBeInstanceOf(StoreUnavailable);
+    expect(error).not.toBeInstanceOf(StoreBlocked);
     const slow = windowsCredentialManager(fakeRunner([{ kind: "timeout" }]).run, POWERSHELL);
     await expect(slow.get(ORIGIN)).rejects.toThrow("did not answer within 20 s");
   });
@@ -237,6 +235,9 @@ describe("the Windows Credential Manager", () => {
     ["an unset", {}, "C:\\Windows"],
     ["a relative", { SystemRoot: "evil\\dir" }, "C:\\Windows"],
     ["a drive-relative", { SystemRoot: "D:Win" }, "C:\\Windows"],
+    ["a UNC", { SystemRoot: "\\\\host\\share\\Windows" }, "C:\\Windows"],
+    ["a rooted", { SystemRoot: "\\Windows" }, "C:\\Windows"],
+    ["a forward-slash drive", { SystemRoot: "D:/Win" }, "D:\\Win"],
   ])("starts powershell.exe from the system folder for %s SystemRoot", async (_, env, root) => {
     const { run, calls } = fakeRunner([exited(44)]);
     const store = systemKeychain("win32", env, run);

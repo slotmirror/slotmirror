@@ -310,10 +310,11 @@ async function login(values: OptionValues, ports: SessionPorts, out: SessionOutp
     expiresAt: new Date(tokens.expiresAt).toISOString(),
   };
   let leftover: string | undefined;
+  let keychainSkipped: boolean | undefined;
   try {
     // A refresh that runs now holds the lock. It ends first, and this write comes after it, so
     // that its older pair never replaces the new one.
-    ({ leftover } = await ports.lock.withLock(origin, () =>
+    ({ leftover, keychainSkipped } = await ports.lock.withLock(origin, () =>
       ports.store.write(stored, { insecure, makeDefault: true }),
     ));
   } catch (error) {
@@ -343,6 +344,13 @@ async function login(values: OptionValues, ports: SessionPorts, out: SessionOutp
       `slotmirror: warning: an old sign-in stays in ${ports.store.fileName}: ${plain(leftover)}\n`,
     );
   }
+  if (keychainSkipped) {
+    out.stderr(
+      `slotmirror: warning: ${ports.store.keychainName ?? "the keychain"} could not be used, so it ` +
+        "may still hold a sign-in that shadows the file in a normal session. Run " +
+        "`slotmirror logout` there.\n",
+    );
+  }
   const writes = tokens.scopes.some((scope) => (WRITE_SCOPES as readonly string[]).includes(scope));
   if (values["write"] === true && !writes) {
     out.stderr(
@@ -361,6 +369,19 @@ async function logout(values: OptionValues, ports: SessionPorts, out: SessionOut
   };
   try {
     let origin: string | undefined;
+    let keychainSkipped = false;
+    // A keychain that could not be used may hold a sign-in that logout neither saw nor ended.
+    // The command still exits 0, like a failed revocation: the file copy is gone, and a sign-in
+    // that may not exist is no known failure.
+    const warnSkipped = (skipped: boolean) => {
+      if (!skipped) return;
+      out.stderr(
+        `slotmirror logout: warning: ${ports.store.keychainName ?? "the keychain"} could not be ` +
+          "checked, so it may still hold a sign-in, which this command did not remove or end. Run " +
+          "`slotmirror logout` in a normal session (a local desktop session, not SSH or a " +
+          "restricted PowerShell) to remove it.\n",
+      );
+    };
     if (typeof values["url"] === "string") {
       try {
         origin = signInOrigin(values["url"]);
@@ -368,10 +389,11 @@ async function logout(values: OptionValues, ports: SessionPorts, out: SessionOut
         return fail(plain((error as Error).message), EXIT.usage);
       }
     } else {
-      origin = await ports.store.defaultOrigin();
+      ({ origin, keychainSkipped } = await ports.store.defaultOrigin());
     }
     if (origin === undefined) {
       out.stdout("Not signed in.\n");
+      warnSkipped(keychainSkipped);
       return EXIT.ok;
     }
     const target = origin;
@@ -400,8 +422,9 @@ async function logout(values: OptionValues, ports: SessionPorts, out: SessionOut
           );
         }
       }
-      const deleted = await ports.store.delete(target);
+      const { deleted, keychainSkipped: skipped } = await ports.store.delete(target);
       out.stdout(deleted ? `Signed out of ${target}.\n` : `Not signed in to ${target}.\n`);
+      warnSkipped(skipped);
     });
     return EXIT.ok;
   } catch (error) {

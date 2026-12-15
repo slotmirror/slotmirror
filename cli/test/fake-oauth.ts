@@ -1,5 +1,6 @@
 import type { Fetch } from "../src/client/index.ts";
 import {
+  StoreBlocked,
   StoreUnavailable,
   type CallbackAnswer,
   type CallbackListener,
@@ -111,24 +112,33 @@ export function fakeServer(options: FakeServerOptions = {}) {
   };
 }
 
-/** A keychain in memory. `unavailable` makes it behave as a missing `secret-tool`. */
-export function memoryStore(name: string, unavailable = false) {
+/**
+ * A keychain in memory. `unavailable: "missing"` makes it behave as a missing `secret-tool`;
+ * `"blocked"` as a Windows keychain that this session cannot use (SSH, constrained PowerShell).
+ */
+export function memoryStore(name: string, unavailable?: "missing" | "blocked") {
+  const refuse = () =>
+    Promise.reject(
+      unavailable === "blocked"
+        ? new StoreBlocked(`${name} is blocked.`)
+        : new StoreUnavailable(`${name} is missing.`),
+    );
   const values = new Map<string, string>();
   let reads = 0;
   const store: SecretStore = {
     name,
     get(key) {
       reads += 1;
-      if (unavailable) return Promise.reject(new StoreUnavailable(`${name} is missing.`));
+      if (unavailable) return refuse();
       return Promise.resolve(values.get(key));
     },
     set(key, value) {
-      if (unavailable) return Promise.reject(new StoreUnavailable(`${name} is missing.`));
+      if (unavailable) return refuse();
       values.set(key, value);
       return Promise.resolve();
     },
     delete(key) {
-      if (unavailable) return Promise.reject(new StoreUnavailable(`${name} is missing.`));
+      if (unavailable) return refuse();
       return Promise.resolve(values.delete(key));
     },
   };
