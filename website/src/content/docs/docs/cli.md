@@ -43,7 +43,10 @@ it, the command uses the stored sign-in of the address in `SLOTMIRROR_URL`, or, 
 either, the sign-in of your last `slotmirror login`.
 So without `SLOTMIRROR_TOKEN`, every command reads the stored sign-in. If the keychain or the
 credentials file is locked or damaged, the command exits with 15. A locked macOS keychain can show
-an unlock prompt, and the command waits up to 20 seconds for it.
+an unlock prompt, and the command waits up to 20 seconds for it. If macOS cannot show the prompt, for
+example in an SSH session, or if you dismiss it, the CLI reports that the keychain could not be unlocked
+or that the access was refused. It never reads that case as "no sign-in". If the prompt does not answer in
+20 seconds, the command fails with exit 15. Unlock the keychain, use `--insecure-storage` or set `SLOTMIRROR_TOKEN`.
 
 ### Login
 
@@ -93,6 +96,10 @@ Each deployment has one entry, named by its address. Programs that run as your u
 with every keychain entry of a command-line tool. The token never stands in the argument list of a
 process: it goes to `security`, `secret-tool` and `powershell.exe` on standard input. A keychain that does not answer
 within 20 seconds, such as a locked keyring without a desktop session, fails the command.
+
+On macOS, `security -i` can end a failed write with exit 0 and no message. So after each write the CLI reads
+the item back and fails with exit 15 if the value is not there. That is one extra `security` call per
+login, about 20 ms on a GitHub Actions macOS runner.
 
 On Windows, the CLI starts Windows PowerShell 5.1 (`powershell.exe` in the Windows folder, part of every
 Windows; PowerShell 7 is not needed). It calls the Credential Manager functions of Windows (`CredWriteW`,

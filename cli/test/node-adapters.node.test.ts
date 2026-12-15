@@ -308,16 +308,17 @@ describe("the refresh lock", () => {
 
 describe("the macOS keychain", () => {
   it("passes the value on stdin, never in the arguments", async () => {
-    const { run, calls } = fakeRunner([exited(0)]);
+    const encoded = Buffer.from(SECRET).toString("base64");
+    const { run, calls } = fakeRunner([exited(0), exited(0, `${encoded}\n`)]);
     await macosKeychain(run).set(ORIGIN, SECRET);
-    expect(calls).toHaveLength(1);
+    expect(calls).toHaveLength(2);
     expect(calls[0]?.command).toBe("/usr/bin/security");
     expect(calls[0]?.args).toEqual(["-i"]);
-    const encoded = Buffer.from(SECRET).toString("base64");
     expect(calls[0]?.input).toBe(
       `add-generic-password -U -s "slotmirror" -a "${ORIGIN}" -l "slotmirror" -w "${encoded}"\n`,
     );
-    expect(calls[0]?.args.join(" ")).not.toContain("sm_oat_secret-value");
+    expect(calls.map((call) => call.args.join(" ")).join(" ")).not.toContain("sm_oat_secret-value");
+    expect(calls.map((call) => call.args.join(" ")).join(" ")).not.toContain(encoded);
   });
 
   it("reads and decodes a value, and knows exit 44 as not found", async () => {
@@ -341,18 +342,92 @@ describe("the macOS keychain", () => {
     await expect(store.get(ORIGIN)).rejects.toThrow(StoreDamaged);
   });
 
-  it("fails a write whose message reached stderr, and a value over the line limit", async () => {
-    const { run } = fakeRunner([
-      exited(0, "", "security: SecKeychainItemCreateFromContent: denied"),
-    ]);
+  it("fails a write that exits non-zero with the message, and reads nothing back", async () => {
+    const calls: string[] = [];
+    const run: ProcessRunner = (_command, args) => {
+      calls.push(args.join(" "));
+      if (calls.length > 1) throw new Error("unexpected read-back");
+      return Promise.resolve(exited(1, "", "security: SecKeychainItemCreateFromContent: denied"));
+    };
     await expect(macosKeychain(run).set(ORIGIN, SECRET)).rejects.toThrow(
       "could not store the sign-in: security: SecKeychainItemCreateFromContent: denied",
     );
+    expect(calls).toEqual(["-i"]);
+  });
+
+  it("fails a value over the line limit before any call", async () => {
     const long = fakeRunner([]);
     await expect(macosKeychain(long.run).set(ORIGIN, "x".repeat(3100))).rejects.toThrow(
       "more than 4095 bytes",
     );
     expect(long.calls).toEqual([]);
+  });
+
+  it("reads a locked keychain as blocked on get, set and delete, never as missing", async () => {
+    const message = "security: SecKeychainSearchCopyNext: User interaction is not allowed.";
+    const store = macosKeychain(
+      fakeRunner([exited(36, "", message), exited(0, "", message), exited(128, "", "")]).run,
+    );
+    await expect(store.get(ORIGIN)).rejects.toThrow(StoreBlocked);
+    await expect(store.set(ORIGIN, SECRET)).rejects.toThrow(StoreBlocked);
+    await expect(store.delete(ORIGIN)).rejects.toThrow(
+      "use --insecure-storage or set SLOTMIRROR_TOKEN",
+    );
+  });
+
+  it("maps exit 36 alone, without a message, to blocked", async () => {
+    const store = macosKeychain(fakeRunner([exited(36)]).run);
+    await expect(store.get(ORIGIN)).rejects.toThrow(StoreBlocked);
+  });
+
+  it("does not claim a lock for a refused access", async () => {
+    const store = macosKeychain(fakeRunner([exited(128)]).run);
+    await expect(store.get(ORIGIN)).rejects.toThrow(
+      "could not be unlocked, or the access was refused or canceled",
+    );
+  });
+
+  it("accepts an exit-0 set only if the read-back equals the value", async () => {
+    const encoded = Buffer.from(SECRET).toString("base64");
+    for (const stderr of ["", "localized warning"]) {
+      const ok = fakeRunner([exited(0, "", stderr), exited(0, `${encoded}\n`)]);
+      await macosKeychain(ok.run).set(ORIGIN, SECRET);
+      expect(ok.calls[1]?.args).toEqual([
+        "find-generic-password",
+        "-s",
+        "slotmirror",
+        "-a",
+        ORIGIN,
+        "-w",
+      ]);
+    }
+    const silent = fakeRunner([
+      exited(0),
+      exited(44, "", "The specified item could not be found."),
+    ]);
+    await expect(macosKeychain(silent.run).set(ORIGIN, SECRET)).rejects.toThrow(
+      "the macOS keychain did not store the sign-in",
+    );
+    const stale = fakeRunner([exited(0), exited(0, `${Buffer.from("old").toString("base64")}\n`)]);
+    await expect(macosKeychain(stale.run).set(ORIGIN, SECRET)).rejects.toThrow(
+      "did not store the sign-in",
+    );
+    const refused = fakeRunner([exited(0), exited(36)]);
+    await expect(macosKeychain(refused.run).set(ORIGIN, SECRET)).rejects.toThrow(StoreBlocked);
+  });
+
+  it("reports the timeout of the read-back, not a message of the write", async () => {
+    const store = macosKeychain(fakeRunner([exited(0, "", "a warning"), { kind: "timeout" }]).run);
+    await expect(store.set(ORIGIN, SECRET)).rejects.toThrow(
+      "the macOS keychain did not answer within 20 s.",
+    );
+  });
+
+  it("keeps any other failure a failure, not a lock", async () => {
+    const store = macosKeychain(fakeRunner([exited(1, "", "security: boom")]).run);
+    const error = await store.get(ORIGIN).catch((caught: unknown) => caught);
+    expect(error).toBeInstanceOf(StoreFailed);
+    expect(error).not.toBeInstanceOf(StoreBlocked);
   });
 
   it("refuses a key that could break out of the quoted command", async () => {
@@ -590,25 +665,3 @@ describe("the loopback listener", () => {
     }
   });
 });
-
-// Writes, reads and deletes one item with a throwaway service name in the real login keychain.
-// Opt-in only: SLOTMIRROR_KEYCHAIN_TEST=1 on a Mac. CI never sets it.
-describe.skipIf(process.platform !== "darwin" || process.env["SLOTMIRROR_KEYCHAIN_TEST"] !== "1")(
-  "the real macOS keychain",
-  () => {
-    it("stores, reads and deletes a value under a throwaway service", async () => {
-      const service = `slotmirror-test-${process.pid}-${Date.now()}`;
-      const keychain = macosKeychain(runProcess, service);
-      try {
-        expect(await keychain.get(ORIGIN)).toBeUndefined();
-        await keychain.set(ORIGIN, SECRET);
-        expect(await keychain.get(ORIGIN)).toBe(SECRET);
-        await keychain.set(ORIGIN, `${SECRET} again`);
-        expect(await keychain.get(ORIGIN)).toBe(`${SECRET} again`);
-      } finally {
-        expect(await keychain.delete(ORIGIN)).toBe(true);
-      }
-      expect(await keychain.get(ORIGIN)).toBeUndefined();
-    });
-  },
-);

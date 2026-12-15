@@ -30,6 +30,23 @@ const SECURITY = "/usr/bin/security";
 /** `security` exits with 44 (errSecItemNotFound) for a key without a value. */
 const NOT_FOUND = 44;
 
+/**
+ * A keychain that this session cannot use without a prompt (SSH, launchd) or whose prompt was
+ * dismissed. `security` exits with the low byte of the OSStatus: 36 for errSecInteractionNotAllowed
+ * (-25308, https://developer.apple.com/documentation/security/errsecinteractionnotallowed) and 128
+ * for errSecUserCanceled (-128, https://developer.apple.com/documentation/security/errsecusercanceled).
+ * The values come from the Security headers and are not measured: a GitHub macOS runner with a GUI
+ * session never returned them, its `find-generic-password` on a locked keychain waits for the
+ * unlock prompt and times out. In `-i` mode the exit code may stay 0, so the English message on
+ * stderr counts as an extra; Apple localizes it, so no other path relies on it. Anything else is a
+ * failure, never a lock.
+ */
+const LOCKED_CODES = new Set([36, 128]);
+const LOCKED_MESSAGE = /User interaction is not allowed|User canceled the operation/i;
+
+const isLocked = (result: ProcessResult): boolean =>
+  result.kind === "exited" && (LOCKED_CODES.has(result.code) || LOCKED_MESSAGE.test(result.stderr));
+
 /** Keys are origins or "default": letters, digits and the characters of an origin. */
 const KEY_TEXT = /^[A-Za-z0-9:/.[\]-]{1,200}$/;
 
@@ -85,7 +102,7 @@ export function failure(store: string, action: string, result: ProcessResult): S
   return new StoreFailed(`${store} could not ${action}${detail ? `: ${detail}` : "."}`);
 }
 
-/** The macOS login keychain. `service` is a parameter only for the opt-in integration test. */
+/** The macOS default keychain, the login keychain of a normal session. `service` is a parameter only for the integration test. */
 export function macosKeychain(run: ProcessRunner, service = SERVICE): SecretStore {
   const name = "the macOS keychain";
   const call = async (args: readonly string[], input?: string) => {
@@ -96,6 +113,11 @@ export function macosKeychain(run: ProcessRunner, service = SERVICE): SecretStor
     if (result.kind === "missing") throw new StoreUnavailable(`${SECURITY} is missing.`);
     return result;
   };
+  const lockedError = (outcome: string) =>
+    new StoreBlocked(
+      `${name} could not be unlocked, or the access was refused or canceled, so the sign-in cannot ${outcome}. ` +
+        "Unlock it in Keychain Access, use --insecure-storage or set SLOTMIRROR_TOKEN.",
+    );
   return {
     name,
     async get(key) {
@@ -105,7 +127,7 @@ export function macosKeychain(run: ProcessRunner, service = SERVICE): SecretStor
         return decode(name, key, result.stdout);
       }
       if (result.kind === "exited" && result.code === NOT_FOUND) return undefined;
-      throw failure(name, "read the sign-in", result);
+      throw isLocked(result) ? lockedError("be read") : failure(name, "read the sign-in", result);
     },
     async set(key, value) {
       checkKey(key);
@@ -118,16 +140,30 @@ export function macosKeychain(run: ProcessRunner, service = SERVICE): SecretStor
         );
       }
       const result = await call(["-i"], line);
-      // In `-i` mode a failed command can leave the exit code at 0; its message is on stderr.
-      if (result.kind === "exited" && result.code === 0 && result.stderr.trim() === "") return;
-      throw failure(name, "store the sign-in", result);
+      // A failed command of `-i` does not reach the exit code: a GitHub macOS runner measured exit 0
+      // with empty stdout and stderr for an `add-generic-password` into a keychain that does not
+      // exist. So only a read-back shows that the value is stored. A non-zero exit is a failure
+      // at once and needs no read-back.
+      if (isLocked(result)) throw lockedError("be stored");
+      if (!(result.kind === "exited" && result.code === 0)) {
+        throw failure(name, "store the sign-in", result);
+      }
+      const check = await call(["find-generic-password", "-s", service, "-a", key, "-w"]);
+      if (check.kind === "exited" && check.code === 0 && check.stdout.trim() === encode(value)) {
+        return;
+      }
+      if (isLocked(check)) throw lockedError("be stored");
+      if (check.kind === "timeout") throw failure(name, "read the sign-in back", check);
+      throw new StoreFailed(`${name} did not store the sign-in.`);
     },
     async delete(key) {
       checkKey(key);
       const result = await call(["delete-generic-password", "-s", service, "-a", key]);
       if (result.kind === "exited" && result.code === 0) return true;
       if (result.kind === "exited" && result.code === NOT_FOUND) return false;
-      throw failure(name, "delete the sign-in", result);
+      throw isLocked(result)
+        ? lockedError("be removed")
+        : failure(name, "delete the sign-in", result);
     },
   };
 }

@@ -270,9 +270,19 @@ jobs:
   # becomes a warning and does not fail the job. A checkout error, a lost runner or a
   # `timeout-minutes` hit can still turn the job red. The job reads no duration of its needs: it
   # waits for them, so that the wall time includes the slowest. `!cancelled()` runs it also when a
-  # need was skipped (`browser`, `cli-windows`, `cli-linux-keyring`) or failed.
+  # need was skipped (`browser`, `cli-windows`, `cli-linux-keyring`, `cli-macos-keychain`) or
+  # failed.
   duration-budget:
-    needs: [check, browser-changes, browser, cli-changes, cli-windows, cli-linux-keyring]
+    needs:
+      [
+        check,
+        browser-changes,
+        browser,
+        cli-changes,
+        cli-windows,
+        cli-linux-keyring,
+        cli-macos-keychain,
+      ]
     if: ${{ !cancelled() && github.event_name == 'pull_request' }}
     runs-on: ubuntu-latest
     timeout-minutes: 2
@@ -343,7 +353,8 @@ jobs:
   # The CLI on Windows: its node tests, and one round trip through the real Windows Credential
   # Manager (cli/test/windows-credential-manager.node.test.ts, which runs on win32 only). Same
   # pattern as `browser-changes`: the job runs on every pull request and push, `cli-changes`
-  # decides, and `cli-windows` and `cli-linux-keyring` are skipped, not missing, when nothing that
+  # decides, and `cli-windows`, `cli-linux-keyring` and `cli-macos-keychain` are skipped, not
+  # missing, when nothing that
   # the CLI is built or tested from changed. The CLI reads the OpenAPI documents in `src/api/`.
   cli-changes:
     runs-on: ubuntu-latest
@@ -366,7 +377,7 @@ jobs:
             echo "cli=true" >> "$GITHUB_OUTPUT"
           else
             echo "cli=false" >> "$GITHUB_OUTPUT"
-            echo "No path of the CLI changed. The Windows and Linux keyring jobs are skipped."
+            echo "No path of the CLI changed. The Windows, Linux and macOS keychain jobs are skipped."
           fi
 
   cli-windows:
@@ -425,6 +436,31 @@ jobs:
           SLOTMIRROR_SECRET_SERVICE_TEST: "1"
         run: |
           dbus-run-session -- sh -c "printf 'ci-keyring-password' | gnome-keyring-daemon --unlock --components=secrets >/dev/null && pnpm exec vitest run --project node cli/test/secret-tool.node.test.ts"
+
+  # One round trip through the real `/usr/bin/security` and a throwaway keychain (cli/test/
+  # macos-keychain.node.test.ts). The store always uses the default keychain, so the test creates a
+  # keychain in RUNNER_TEMP, makes it the default for the runner user and puts the old default back.
+  # The runner is discarded after the job. No secrets are used. The test runs only when
+  # SLOTMIRROR_MACOS_KEYCHAIN_TEST is set and `CI` and `RUNNER_TEMP` exist.
+  cli-macos-keychain:
+    needs: cli-changes
+    if: needs.cli-changes.outputs.cli == 'true'
+    runs-on: macos-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 26
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile --filter slotmirror
+      - name: CLI keychain test through the real macOS keychain
+        env:
+          SLOTMIRROR_MACOS_KEYCHAIN_TEST: "1"
+        run: pnpm exec vitest run --project node cli/test/macos-keychain.node.test.ts
 
   browser:
     needs: browser-changes
