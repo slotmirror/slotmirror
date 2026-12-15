@@ -367,6 +367,44 @@ describe("the macOS keychain", () => {
     );
   });
 
+  it("maps exit 36 alone, without a message, to blocked", async () => {
+    const store = macosKeychain(fakeRunner([exited(36)]).run);
+    await expect(store.get(ORIGIN)).rejects.toThrow(StoreBlocked);
+  });
+
+  it("does not claim a lock for a refused access", async () => {
+    const store = macosKeychain(fakeRunner([exited(128)]).run);
+    await expect(store.get(ORIGIN)).rejects.toThrow(
+      "could not be unlocked, or the access was refused or canceled",
+    );
+  });
+
+  it("accepts a set with a warning on stderr only if the read-back equals the value", async () => {
+    const encoded = Buffer.from(SECRET).toString("base64");
+    const ok = fakeRunner([exited(0, "", "localized warning"), exited(0, `${encoded}\n`)]);
+    await macosKeychain(ok.run).set(ORIGIN, SECRET);
+    expect(ok.calls[1]?.args).toEqual([
+      "find-generic-password",
+      "-s",
+      "slotmirror",
+      "-a",
+      ORIGIN,
+      "-w",
+    ]);
+    expect(ok.calls[1]?.args.join(" ")).not.toContain(encoded);
+    const wrong = fakeRunner([exited(0, "", "localized failure"), exited(44)]);
+    await expect(macosKeychain(wrong.run).set(ORIGIN, SECRET)).rejects.toThrow(
+      "could not store the sign-in: localized failure",
+    );
+    const stale = fakeRunner([
+      exited(0, "", "x"),
+      exited(0, `${Buffer.from("old").toString("base64")}\n`),
+    ]);
+    await expect(macosKeychain(stale.run).set(ORIGIN, SECRET)).rejects.toThrow(StoreFailed);
+    const refused = fakeRunner([exited(0, "", "x"), exited(36)]);
+    await expect(macosKeychain(refused.run).set(ORIGIN, SECRET)).rejects.toThrow(StoreBlocked);
+  });
+
   it("keeps any other failure a failure, not a lock", async () => {
     const store = macosKeychain(fakeRunner([exited(1, "", "security: boom")]).run);
     const error = await store.get(ORIGIN).catch((caught: unknown) => caught);

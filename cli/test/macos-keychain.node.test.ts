@@ -20,13 +20,14 @@ const PASSWORD = "ci-keychain-password";
 // Runs `/usr/bin/security` against a real macOS keychain. The store always uses the default
 // keychain, so the test creates a throwaway keychain in RUNNER_TEMP, makes it the default for the
 // user and puts the old default back at the end. That changes the keychain settings of the user
-// that runs it: it runs only in CI (`CI`) on a runner (`RUNNER_TEMP`), and only when
+// that runs it: it runs only on a GitHub Actions runner (`CI`, `GITHUB_ACTIONS`, `RUNNER_TEMP`), and only when
 // SLOTMIRROR_MACOS_KEYCHAIN_TEST is set, which the CI job `cli-macos-keychain` does. Locally it is
 // skipped and never touches a login keychain.
 const enabled =
   process.platform === "darwin" &&
   Boolean(process.env["SLOTMIRROR_MACOS_KEYCHAIN_TEST"]) &&
   Boolean(process.env["CI"]) &&
+  process.env["GITHUB_ACTIONS"] === "true" &&
   Boolean(process.env["RUNNER_TEMP"]);
 
 const exited = (result: ProcessResult): { code: number; stdout: string; stderr: string } => {
@@ -70,10 +71,18 @@ describe.skipIf(!enabled)("the real macOS keychain through security", () => {
 
   afterAll(async () => {
     if (keychain === "") return;
-    await security("default-keychain", "-d", "user", "-s", ...previousDefault);
-    await security("list-keychains", "-d", "user", "-s", ...previousList);
-    await security("delete-keychain", keychain);
-    await rm(dir, { recursive: true, force: true });
+    try {
+      if (previousDefault.length > 0) {
+        await security("default-keychain", "-d", "user", "-s", ...previousDefault);
+      }
+      await security("list-keychains", "-d", "user", "-s", ...previousList);
+    } finally {
+      try {
+        await security("delete-keychain", keychain);
+      } finally {
+        await rm(dir, { recursive: true, force: true });
+      }
+    }
   }, 60_000);
 
   const recording = () => {
@@ -147,39 +156,76 @@ describe.skipIf(!enabled)("the real macOS keychain through security", () => {
     expect(await store.get(ORIGIN)).toBeUndefined();
   });
 
-  // Keep this case last: it leaves the keychain locked. Headless, no prompt can unlock it. The
-  // store must say "locked" (`StoreBlocked`), never "not there" and never `false` from a delete.
-  it("reports a locked keychain as blocked on get and delete, never as missing", async () => {
+  // Whether `security -i` passes a command failure on in its exit code. The failures cannot
+  // prompt: the keychain file does not exist. The result is logged; the store reads a set that
+  // leaves a message on stderr back (see `macosKeychain`), so it does not depend on the answer.
+  it("measures the exit code of `security -i` for a failed command", async () => {
+    const missing = join(dir, "missing.keychain-db");
+    const lines = [
+      `add-generic-password -s "slotmirror-test-x" -a "y" -w "z" "${missing}"\n`,
+      `find-generic-password -s "slotmirror-test-x" -a "y" -w "${missing}"\n`,
+    ];
+    for (const line of lines) {
+      const interactive = await runProcess(SECURITY, ["-i"], { input: line, timeoutMs: 20_000 });
+      console.log(
+        `security -i ${line.split(" ")[0]} on a missing keychain: ${JSON.stringify(interactive)}`,
+      );
+      expect(interactive.kind).toBe("exited");
+    }
+    const direct = await runProcess(
+      SECURITY,
+      ["find-generic-password", "-s", "slotmirror-test-x", "-a", "y", "-w", missing],
+      { timeoutMs: 20_000 },
+    );
+    console.log(`security find-generic-password on a missing keychain: ${JSON.stringify(direct)}`);
+    expect(direct.kind).toBe("exited");
+  });
+
+  // Keep this case last: it leaves the keychain locked. Measured on a GitHub macOS runner with a GUI
+  // session: `find-generic-password` on a locked keychain waits for the unlock prompt and does not
+  // return, and `delete-generic-password` removes the item without an unlock. So `get` times out
+  // (StoreFailed); a runner without a GUI may answer at once (StoreBlocked). It must never be a miss.
+  it("reads a locked keychain as a failure or a block, never as missing", async () => {
     const service = `slotmirror-test-${process.pid}-${Date.now()}`;
     const store = macosKeychain(runProcess, service);
     await store.set(ORIGIN, SECRET);
     await security("lock-keychain", keychain);
+    // A read only: it must not change the state that the store is tested against.
     const find = await runProcess(
       SECURITY,
       ["find-generic-password", "-s", service, "-a", ORIGIN, "-w"],
       { timeoutMs: 10_000 },
     );
-    const remove = await runProcess(
-      SECURITY,
-      ["delete-generic-password", "-s", service, "-a", ORIGIN],
-      { timeoutMs: 10_000 },
+    // A read that unlocked the keychain would print the value: log only its length.
+    console.log(
+      `security find-generic-password after lock: ${JSON.stringify(
+        find.kind === "exited" ? { ...find, stdout: `<${find.stdout.length} chars>` } : find,
+      )}`,
     );
-    // A read that unlocked the keychain would print the value: log only that it did.
-    const shown = (result: ProcessResult) =>
-      JSON.stringify(
-        result.kind === "exited"
-          ? { ...result, stdout: `<${result.stdout.length} chars>` }
-          : result,
-      );
-    console.log(`security find-generic-password after lock: ${shown(find)}`);
-    console.log(`security delete-generic-password after lock: ${shown(remove)}`);
     const got = await outcome(() => store.get(ORIGIN));
-    const deleted = await outcome(() => store.delete(ORIGIN));
     console.log(`get after lock: ${String(got.error ?? got.value)}`);
+    expect(got.value).toBeUndefined();
+    if (got.error instanceof StoreFailed) {
+      expect(got.error.message).toContain("did not answer within 20 s");
+    } else {
+      expect(got.error).toBeInstanceOf(StoreBlocked);
+    }
+    const set = await outcome(() => store.set(ORIGIN, `${SECRET} again`));
+    console.log(`set after lock: ${set.error instanceof Error ? set.error.message : "resolved"}`);
+    if (set.error !== undefined) {
+      expect(set.error instanceof StoreFailed || set.error instanceof StoreBlocked).toBe(true);
+    }
+    // `delete-generic-password` needs no unlock: the item goes, and the store must say so.
+    const deleted = await outcome(() => store.delete(ORIGIN));
     console.log(`delete after lock: ${String(deleted.error ?? deleted.value)}`);
-    expect(got.error).toBeInstanceOf(StoreBlocked);
-    // A delete may also remove the item without an unlock; it must never answer false.
-    if (deleted.error === undefined) expect(deleted.value).toBe(true);
-    else expect(deleted.error).toBeInstanceOf(StoreBlocked);
-  }, 90_000);
+    expect(deleted.error).toBeUndefined();
+    expect(deleted.value).toBe(true);
+    await security("unlock-keychain", "-p", PASSWORD, keychain);
+    const after = await runProcess(
+      SECURITY,
+      ["find-generic-password", "-s", service, "-a", ORIGIN, "-w"],
+      { timeoutMs: 20_000 },
+    );
+    expect(after).toMatchObject({ kind: "exited", code: 44, stdout: "" });
+  }, 120_000);
 });

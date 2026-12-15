@@ -31,10 +31,15 @@ const SECURITY = "/usr/bin/security";
 const NOT_FOUND = 44;
 
 /**
- * A locked keychain that this session cannot unlock. `security` exits with the low byte of the
- * OSStatus: 36 for errSecInteractionNotAllowed (-25308, "User interaction is not allowed.") and
- * 128 for errSecUserCanceled (-128, a dismissed unlock prompt). In `-i` mode the exit code can stay
- * at 0, so the message on stderr counts as well. Anything else is a failure, never a lock.
+ * A keychain that this session cannot use without a prompt (SSH, launchd) or whose prompt was
+ * dismissed. `security` exits with the low byte of the OSStatus: 36 for errSecInteractionNotAllowed
+ * (-25308, https://developer.apple.com/documentation/security/errsecinteractionnotallowed) and 128
+ * for errSecUserCanceled (-128, https://developer.apple.com/documentation/security/errsecusercanceled).
+ * The values come from the Security headers and are not measured: a GitHub macOS runner with a GUI
+ * session never returned them, its `find-generic-password` on a locked keychain waits for the
+ * unlock prompt and times out. In `-i` mode the exit code may stay 0, so the English message on
+ * stderr counts as an extra; Apple localizes it, so no other path relies on it. Anything else is a
+ * failure, never a lock.
  */
 const LOCKED_CODES = new Set([36, 128]);
 const LOCKED_MESSAGE = /User interaction is not allowed|User canceled the operation/i;
@@ -97,7 +102,7 @@ export function failure(store: string, action: string, result: ProcessResult): S
   return new StoreFailed(`${store} could not ${action}${detail ? `: ${detail}` : "."}`);
 }
 
-/** The macOS default keychain, the login keychain of a normal session. `service` is a parameter only for the opt-in integration test. */
+/** The macOS default keychain, the login keychain of a normal session. `service` is a parameter only for the integration test. */
 export function macosKeychain(run: ProcessRunner, service = SERVICE): SecretStore {
   const name = "the macOS keychain";
   const call = async (args: readonly string[], input?: string) => {
@@ -110,7 +115,7 @@ export function macosKeychain(run: ProcessRunner, service = SERVICE): SecretStor
   };
   const lockedError = (outcome: string) =>
     new StoreBlocked(
-      `${name} is locked and this session cannot unlock it, so the sign-in cannot ${outcome}. ` +
+      `${name} could not be unlocked, or the access was refused or canceled, so the sign-in cannot ${outcome}. ` +
         "Unlock it in Keychain Access, use --insecure-storage or set SLOTMIRROR_TOKEN.",
     );
   return {
@@ -137,9 +142,17 @@ export function macosKeychain(run: ProcessRunner, service = SERVICE): SecretStor
       const result = await call(["-i"], line);
       // In `-i` mode a failed command can leave the exit code at 0; its message is on stderr.
       if (result.kind === "exited" && result.code === 0 && result.stderr.trim() === "") return;
-      throw isLocked(result)
-        ? lockedError("be stored")
-        : failure(name, "store the sign-in", result);
+      if (isLocked(result)) throw lockedError("be stored");
+      // A message on stderr with exit 0 may be a failure that `-i` did not pass on, or a harmless
+      // warning. Apple localizes the text, so read the item back: only the value decides.
+      if (result.kind === "exited" && result.code === 0) {
+        const check = await call(["find-generic-password", "-s", service, "-a", key, "-w"]);
+        if (check.kind === "exited" && check.code === 0 && check.stdout.trim() === encode(value)) {
+          return;
+        }
+        if (isLocked(check)) throw lockedError("be stored");
+      }
+      throw failure(name, "store the sign-in", result);
     },
     async delete(key) {
       checkKey(key);
