@@ -27,42 +27,42 @@ Local secrets live in `.dev.vars` (copy `.dev.vars.example`). Never commit `.dev
 
 ## Layout
 
-| Path                              | Content                                                                           |
-| --------------------------------- | --------------------------------------------------------------------------------- |
-| `src/index.tsx`                   | Hono app: middleware, pages, webhooks, cron handler                               |
-| `src/routes/`                     | Route groups (OAuth in `auth.tsx`)                                                |
-| `src/api/operations.ts`           | The operation catalog: each API read once, with permission, schemas and handler   |
-| `src/api/authenticate.ts`         | Bearer authentication for every API: personal tokens and OAuth access tokens      |
-| `src/api/rest.ts`                 | REST API `/api/v1`: GET per read, the write's own method per write, problem+json  |
-| `src/api/errors.ts`, `invoke.ts`  | Error catalog and call path (limits, row count) that MCP and REST share           |
-| `src/api/openapi.ts`              | OpenAPI 3.1 documents, one per write flag set; `openapi:generate` writes all four |
-| `cli/`                            | The `slotmirror` CLI on the REST API; `cli/src/client/` is the typed client (SDK) |
-| `src/mcp.ts`, `src/read-model.ts` | MCP endpoint: protocol, and the fields that tools may show                        |
-| `src/mcp-sync-control.ts`         | MCP tools that change the sync: trigger_sync, pause_rule, resume_rule             |
-| `src/event-writes.ts`             | create_event, update_event, delete_event: arguments, calendar opt-in, audit       |
-| `src/event-write-ledger.ts`       | Replay records of event writes (24 h per `requestId`) and the write request shape |
-| `src/event-write-cap.ts`          | The daily cap of event writes per user in `api_usage`                             |
-| `src/rule-control.ts`             | Pause, resume and sync requests, for the rules page and the sync control tools    |
-| `src/permissions.ts`              | Actions, roles and credentials as a permitkit policy; `can` decides through it    |
-| `src/availability.ts`             | Free/busy and free time from event times: pure, no I/O                            |
-| `src/mcp-availability.ts`         | MCP tools `get_free_busy` and `find_free_time`: arguments, reads, answers         |
-| `src/api-tokens.ts`               | Personal API tokens: hashes, expiry, the daily limit of tool calls                |
-| `src/mcp-oauth.ts`                | OAuth for MCP: metadata, client registration, codes, grants, signed access tokens |
-| `src/account-sync.ts`             | `AccountSync` Durable Object, one per connected account: tokens, mappings, alarms |
-| `src/telemetry.ts`                | Logger, spans and request context behind a port; adapters in `src/runtime/`       |
-| `src/error-fields.ts`             | What a log may hold of an error: name, safe code and message, stack frames        |
-| `src/offboarding.ts`              | Removing accounts and users: rule holds, jobs, retirement                         |
-| `src/cleanup.ts`                  | Tombstones of offboarding jobs: end state and the blocks left per calendar        |
-| `src/providers/`                  | Microsoft Graph and Google Calendar clients, plain `fetch`                        |
-| `src/access.ts`, `src/users.ts`   | Orgs, users, roles, access policy                                                 |
-| `src/i18n/`                       | Message catalogs. `en.ts` defines the shape; every locale must match it           |
-| `src/pages/`                      | Server-rendered Hono JSX pages                                                    |
-| `migrations/`                     | D1 migrations (registry: orgs, users, accounts, calendars, rules, runs)           |
-| `test/`                           | Vitest tests with `@cloudflare/vitest-plugin`                                     |
-| `suite/`                          | Scenario suite: frozen list in `v1/`, own oracle, drivers. Not in the Worker      |
-| `public/`                         | Static sources: CSS, scripts, fonts, icons. Served via `dist/public`              |
-| `scripts/asset-manifest*.mjs`     | Asset build: minify, hashed names, `dist/public`, manifest                        |
-| `design/`                         | Logo and design assets                                                            |
+| Path                              | Content                                                                                                           |
+| --------------------------------- | ----------------------------------------------------------------------------------------------------------------- |
+| `src/index.tsx`                   | Hono app: middleware, pages, webhooks, cron handler                                                               |
+| `src/routes/`                     | Route groups (OAuth in `auth.tsx`)                                                                                |
+| `src/api/operations.ts`           | The operation catalog: each API read once, with permission, schemas and handler                                   |
+| `src/api/authenticate.ts`         | Bearer authentication for every API: personal tokens and OAuth access tokens                                      |
+| `src/api/rest.ts`                 | REST API `/api/v1`: GET per read, the write's own method per write, problem+json                                  |
+| `src/api/errors.ts`, `invoke.ts`  | Error catalog and call path (limits, row count) that MCP and REST share                                           |
+| `src/api/openapi.ts`              | OpenAPI 3.1 documents, one per write flag set; `openapi:generate` writes all four                                 |
+| `cli/`                            | The `slotmirror` CLI (npm package `slotmirror`, Node 22+, no dependencies); `cli/src/client/` is the typed client |
+| `src/mcp.ts`, `src/read-model.ts` | MCP endpoint: protocol, and the fields that tools may show                                                        |
+| `src/mcp-sync-control.ts`         | MCP tools that change the sync: trigger_sync, pause_rule, resume_rule                                             |
+| `src/event-writes.ts`             | create_event, update_event, delete_event: arguments, calendar opt-in, audit                                       |
+| `src/event-write-ledger.ts`       | Replay records of event writes (24 h per `requestId`) and the write request shape                                 |
+| `src/event-write-cap.ts`          | The daily cap of event writes per user in `api_usage`                                                             |
+| `src/rule-control.ts`             | Pause, resume and sync requests, for the rules page and the sync control tools                                    |
+| `src/permissions.ts`              | Actions, roles and credentials as a permitkit policy; `can` decides through it                                    |
+| `src/availability.ts`             | Free/busy and free time from event times: pure, no I/O                                                            |
+| `src/mcp-availability.ts`         | MCP tools `get_free_busy` and `find_free_time`: arguments, reads, answers                                         |
+| `src/api-tokens.ts`               | Personal API tokens: hashes, expiry, the daily limit of tool calls                                                |
+| `src/mcp-oauth.ts`                | OAuth for MCP: metadata, client registration, codes, grants, signed access tokens                                 |
+| `src/account-sync.ts`             | `AccountSync` Durable Object, one per connected account: tokens, mappings, alarms                                 |
+| `src/telemetry.ts`                | Logger, spans and request context behind a port; adapters in `src/runtime/`                                       |
+| `src/error-fields.ts`             | What a log may hold of an error: name, safe code and message, stack frames                                        |
+| `src/offboarding.ts`              | Removing accounts and users: rule holds, jobs, retirement                                                         |
+| `src/cleanup.ts`                  | Tombstones of offboarding jobs: end state and the blocks left per calendar                                        |
+| `src/providers/`                  | Microsoft Graph and Google Calendar clients, plain `fetch`                                                        |
+| `src/access.ts`, `src/users.ts`   | Orgs, users, roles, access policy                                                                                 |
+| `src/i18n/`                       | Message catalogs. `en.ts` defines the shape; every locale must match it                                           |
+| `src/pages/`                      | Server-rendered Hono JSX pages                                                                                    |
+| `migrations/`                     | D1 migrations (registry: orgs, users, accounts, calendars, rules, runs)                                           |
+| `test/`                           | Vitest tests with `@cloudflare/vitest-plugin`                                                                     |
+| `suite/`                          | Scenario suite: frozen list in `v1/`, own oracle, drivers. Not in the Worker                                      |
+| `public/`                         | Static sources: CSS, scripts, fonts, icons. Served via `dist/public`                                              |
+| `scripts/asset-manifest*.mjs`     | Asset build: minify, hashed names, `dist/public`, manifest                                                        |
+| `design/`                         | Logo and design assets                                                                                            |
 
 ## Rules
 

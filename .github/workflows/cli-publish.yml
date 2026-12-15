@@ -1,0 +1,96 @@
+name: Publish CLI
+
+# Publishes the `slotmirror` npm package from cli/ with npm trusted publishing: GitHub proves the
+# workflow to npm through OIDC, so the workflow holds no npm token (no NPM_TOKEN secret). It has
+# provenance, which links the package to this commit and run.
+#
+# It is inert until the maintainer does these steps, none of which a workflow can do:
+#   1. Publish the first version by hand. A trusted publisher can be set only on a package that
+#      exists on npm (https://docs.npmjs.com/cli/v11/commands/npm-trust).
+#   2. On npmjs.com, open the package settings, "Trusted Publisher", choose GitHub Actions and enter
+#      owner `slotmirror`, repository `slotmirror`, workflow file `cli-publish.yml`, environment `npm`.
+#   3. In this repository, create the environment `npm` (Settings, Environments) with a required
+#      reviewer, and limit it to the `main` branch.
+#
+# It never runs on push, tag or pull request. A run starts by hand (Actions, "Publish CLI", "Run
+# workflow") and waits for the reviewer of the `npm` environment before its first step. To publish
+# a release: merge the release pull request of the CLI, then run this workflow on `main`.
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: cli-publish
+  cancel-in-progress: false
+
+jobs:
+  publish:
+    # Only the default branch publishes. The environment holds the approval; the trusted publisher
+    # on npmjs.com names the environment too.
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    environment: npm
+    permissions:
+      contents: read
+      # Lets the job request the OIDC token that npm accepts instead of a token, and that signs the
+      # provenance statement.
+      id-token: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 26
+          registry-url: https://registry.npmjs.org
+          # No cache in a release build: a poisoned cache must not reach the package.
+          package-manager-cache: false
+      # Trusted publishing needs npm 11.5.1 or later (https://docs.npmjs.com/trusted-publishers).
+      # The npm that ships with Node 26 is newer. If it is not, fail here, not at the publish.
+      - name: Check the npm version
+        run: |
+          node --version
+          npm --version
+          node -e '
+            const [a, b, c] = process.argv[1].split(".").map(Number);
+            if (a < 11 || (a === 11 && (b < 5 || (b === 5 && c < 1)))) {
+              console.error("npm " + process.argv[1] + " is older than 11.5.1: no trusted publishing");
+              process.exit(1);
+            }
+          ' "$(npm --version)"
+      - run: pnpm install --frozen-lockfile --filter ./cli
+      - run: pnpm --filter ./cli build
+      # The same proof as the `cli-pack` job of CI: file list, size budget, no dependencies, install
+      # of the tarball into an empty folder, the installed command, the types of the client.
+      - name: Pack and verify the tarball
+        run: pnpm --filter ./cli verify-package --out "$RUNNER_TEMP/pack"
+      # One version is published once. npm answers E404 for a version it does not know. Any other
+      # answer, including a network error, stops the run: it must not publish on a guess.
+      - name: Check that the version is not published yet
+        working-directory: cli
+        run: |
+          name="$(node -p 'require("./package.json").name')"
+          version="$(node -p 'require("./package.json").version')"
+          status=0
+          npm view "${name}@${version}" version > "$RUNNER_TEMP/view.txt" 2>&1 || status=$?
+          if [ "$status" -eq 0 ]; then
+            echo "::error title=Already published::${name}@${version} is on npm. Raise the version through a release pull request."
+            exit 1
+          fi
+          if ! grep -q "E404" "$RUNNER_TEMP/view.txt"; then
+            cat "$RUNNER_TEMP/view.txt"
+            echo "::error title=Registry check::npm view failed for a reason other than 404 (exit ${status})."
+            exit 1
+          fi
+          echo "${name}@${version} is not on npm yet."
+      # Publishes the verified tarball, not the folder. OIDC gives the credentials; there is no token.
+      - name: Publish with provenance
+        run: |
+          tarball="$(ls "$RUNNER_TEMP"/pack/slotmirror-*.tgz)"
+          echo "Publishing ${tarball}"
+          npm publish "$tarball" --provenance --access public

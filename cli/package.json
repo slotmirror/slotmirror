@@ -1,31 +1,56 @@
 {
-  "name": "slotmirror-cli",
+  "name": "slotmirror",
   "version": "0.1.0",
-  "private": true,
   "description": "Command line client for the REST API of a slotmirror deployment.",
+  "keywords": [
+    "calendar",
+    "calendar-sync",
+    "cli",
+    "google-calendar",
+    "microsoft-365",
+    "self-hosted",
+    "slotmirror"
+  ],
+  "homepage": "https://slotmirror.com/docs/cli/",
+  "bugs": {
+    "url": "https://github.com/slotmirror/slotmirror/issues"
+  },
   "license": "AGPL-3.0-only",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/slotmirror/slotmirror.git",
+    "directory": "cli"
+  },
   "bin": {
     "slotmirror": "./dist/bin.js"
   },
   "files": [
-    "dist"
+    "dist",
+    "README.md",
+    "LICENSE"
   ],
   "type": "module",
   "exports": {
     "./client": {
       "types": "./dist/client/index.d.ts",
       "default": "./dist/client/index.js"
-    }
+    },
+    "./package.json": "./package.json"
+  },
+  "publishConfig": {
+    "access": "public",
+    "provenance": true
   },
   "scripts": {
     "build": "tsc -p tsconfig.build.json",
-    "typecheck": "tsc --noEmit -p tsconfig.json"
+    "typecheck": "tsc --noEmit -p tsconfig.json",
+    "verify-package": "node scripts/verify-package.ts"
   },
   "devDependencies": {
     "@types/node": "26.6.12",
     "typescript": "7.0.2"
   },
   "engines": {
-    "node": ">=24.21"
+    "node": ">=22"
   }
 }

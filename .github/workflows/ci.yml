@@ -57,7 +57,7 @@ jobs:
           node-version: 24.21.0
           cache: pnpm
       - run: node --version
-      - run: pnpm install --frozen-lockfile --filter slotmirror
+      - run: pnpm install --frozen-lockfile --filter slotmirror-worker
       - run: pnpm exec vitest run --project node
 
   # Property tests (test/*.property.node.test.ts) in warn mode: a failure gives a warning, the
@@ -150,7 +150,7 @@ jobs:
         with:
           node-version: 26
           cache: pnpm
-      - run: pnpm install --frozen-lockfile --filter slotmirror
+      - run: pnpm install --frozen-lockfile --filter slotmirror-worker
       # A pull request can add its own violations to the baseline or change the rules. Both are
       # allowed, but the reviewer must see it. On a pull request, HEAD is the merge commit: HEAD^1
       # is the base and HEAD^2 the head.
@@ -270,7 +270,8 @@ jobs:
   # becomes a warning and does not fail the job. A checkout error, a lost runner or a
   # `timeout-minutes` hit can still turn the job red. The job reads no duration of its needs: it
   # waits for them, so that the wall time includes the slowest. `!cancelled()` runs it also when a
-  # need was skipped (`browser`, `cli-windows`, `cli-linux-keyring`, `cli-macos-keychain`) or
+  # need was skipped (`browser`, `cli-windows`, `cli-pack`, `cli-linux-keyring`,
+  # `cli-macos-keychain`) or
   # failed.
   duration-budget:
     needs:
@@ -280,6 +281,7 @@ jobs:
         browser,
         cli-changes,
         cli-windows,
+        cli-pack,
         cli-linux-keyring,
         cli-macos-keychain,
       ]
@@ -395,12 +397,53 @@ jobs:
           node-version: 26
           cache: pnpm
       # Only the root package: the CLI tests read cli/src and cli/test and resolve their tools from it.
-      - run: pnpm install --frozen-lockfile --filter slotmirror
+      - run: pnpm install --frozen-lockfile --filter slotmirror-worker
       # One run: it includes the real round trip of cli/test/windows-credential-manager.node.test.ts,
       # which runs on win32 only. (`--exclude` does not reach a project's own include list in
       # Vitest 5, so a second run of that file cannot be left out of this one.)
       - name: CLI node tests, with the round trip through the real Credential Manager
         run: pnpm exec vitest run --project node cli/test
+
+  # The npm package of the CLI, proven without publishing it: `cli/scripts/verify-package.ts` packs
+  # cli/ with `npm pack`, asserts the file list, the size budget and an empty `dependencies`,
+  # installs the tarball into an empty folder with `--offline`, runs the installed `slotmirror
+  # --version` and `--help`, and type-checks an import of `slotmirror/client`. The matrix runs the
+  # oldest Node that `engines.node` allows (22) and the newest on Linux, plus Windows and macOS on
+  # the newest. The Node 22 leg also runs the CLI node tests, so that an API that needs a newer Node
+  # turns it red. The release workflow `cli-publish.yml` runs the same script before it publishes.
+  cli-pack:
+    needs: cli-changes
+    if: needs.cli-changes.outputs.cli == 'true'
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 10
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { os: ubuntu-latest, node: 22 }
+          - { os: ubuntu-latest, node: 26 }
+          - { os: windows-latest, node: 26 }
+          - { os: macos-latest, node: 26 }
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: ${{ matrix.node }}
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile --filter ./cli
+      - run: pnpm --filter ./cli build
+      - run: node --version
+      - name: Pack, install the tarball and run it
+        run: pnpm --filter ./cli verify-package
+      # The root package holds Vitest. The tests read cli/src and cli/test.
+      - name: CLI node tests on the oldest Node
+        if: matrix.node == 22 && runner.os == 'Linux'
+        run: |
+          pnpm install --frozen-lockfile --filter slotmirror-worker
+          pnpm exec vitest run --project node cli/test
 
   # One round trip through the real `secret-tool` and a real Secret Service (cli/test/
   # secret-tool.node.test.ts): GNOME Keyring on a private D-Bus session, unlocked with a throwaway
@@ -421,7 +464,7 @@ jobs:
         with:
           node-version: 26
           cache: pnpm
-      - run: pnpm install --frozen-lockfile --filter slotmirror
+      - run: pnpm install --frozen-lockfile --filter slotmirror-worker
       - name: Install secret-tool and GNOME Keyring
         run: |
           sudo apt-get update -qq
@@ -456,7 +499,7 @@ jobs:
         with:
           node-version: 26
           cache: pnpm
-      - run: pnpm install --frozen-lockfile --filter slotmirror
+      - run: pnpm install --frozen-lockfile --filter slotmirror-worker
       - name: CLI keychain test through the real macOS keychain
         env:
           SLOTMIRROR_MACOS_KEYCHAIN_TEST: "1"

@@ -11,12 +11,20 @@ agents.
 
 ## Install
 
-The command needs Node.js 24.21 or later. It is not on npm yet. Build it from a clone of the
-repository:
+The command needs Node.js 22 or later.
+
+After the first release, install it from npm:
+
+```sh
+npm install --global slotmirror
+slotmirror --help
+```
+
+The package is not on npm yet. Until then, build it from a clone of the repository:
 
 ```sh
 pnpm install
-pnpm --filter slotmirror-cli build
+pnpm --filter slotmirror build
 node cli/dist/bin.js --help
 ```
 
