@@ -3,6 +3,7 @@ import { environmentCredentials } from "../src/credentials.ts";
 import { EXIT } from "../src/exit-codes.ts";
 import {
   loginStore,
+  LockFailed,
   StoreFailed,
   type BrowserOpener,
   type SessionPorts,
@@ -144,6 +145,33 @@ describe("slotmirror login", () => {
     await held;
     expect((await ran).code).toBe(EXIT.ok);
     expect(keychain.values.get(ORIGIN)).toBeDefined();
+  });
+
+  it("exits 15 with the --insecure-storage hint when a blocked keychain takes a secure login", async () => {
+    const { server, keychain, file, cli } = setUp({ keychain: "blocked" });
+    const ran = await cli(["login", "--url", ORIGIN]);
+    expect(ran.code).toBe(EXIT.store);
+    expect(ran.stderr).toContain("Could not store the sign-in: the test keychain is blocked.");
+    expect(ran.stderr).toContain("Pass --insecure-storage to use a file");
+    expect(keychain.values.size).toBe(0);
+    expect(file.values.size).toBe(0);
+    // The grant that no store holds is ended at the server.
+    expect(server.calls("/oauth/revoke")).toHaveLength(1);
+  });
+
+  it("exits 15 and names the folder when the lock file cannot be created, without the file hint", async () => {
+    const { session, server, cli } = setUp();
+    const lock = {
+      withLock: () =>
+        Promise.reject(
+          new LockFailed("Could not create /ro/slotmirror: EACCES. Make it writable."),
+        ),
+    };
+    const ran = await cli(["login", "--url", ORIGIN], { ...session, lock });
+    expect(ran.code).toBe(EXIT.store);
+    expect(ran.stderr).toContain("Could not create /ro/slotmirror");
+    expect(ran.stderr).not.toContain("--insecure-storage");
+    expect(server.calls("/oauth/revoke")).toHaveLength(1);
   });
 
   it("keeps the new sign-in and warns when an old file entry cannot be removed", async () => {
