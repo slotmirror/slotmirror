@@ -58,8 +58,12 @@ export function decode(store: string, key: string, text: string, strict = false)
   }
 }
 
-/** A GLib warning line of `secret-tool`, such as `(secret-tool:123): libsecret-WARNING **: ...`. */
-const GLIB_WARNING = /^\(secret-tool:\d+\): /;
+/**
+ * A GLib warning or message line of `secret-tool`, such as
+ * `(secret-tool:123): libsecret-WARNING **: ...`. A `-CRITICAL` line is no noise: it can stand next
+ * to a swallowed failure, such as an unlock that did not happen.
+ */
+const GLIB_WARNING = /^\(secret-tool:\d+\): \S+-(?:WARNING|Message) \*\*: /;
 
 export function failure(store: string, action: string, result: ProcessResult): StoreFailed {
   if (result.kind === "timeout") {
@@ -177,11 +181,20 @@ export function secretTool(run: ProcessRunner, service = SERVICE): SecretStore {
     },
     async delete(key) {
       checkKey(key);
-      // `clear` removes every matching item, a damaged value too, and exits with 0 only if it
-      // removed one.
+      // `clear` removes only unlocked items and asks for no unlock: for an item in a locked
+      // collection it exits 1 without a message, like a miss (libsecret `on_delete_searched`).
+      // `lookup` unlocks (`on_lookup_searched`). So a lookup decides if the item exists, and a
+      // `clear` after a hit must exit 0. A damaged value is still there, and `clear` removes it.
+      const known = await this.get(key).then(
+        (value) => value !== undefined,
+        (error: unknown) => {
+          if (error instanceof StoreDamaged) return true;
+          throw error;
+        },
+      );
+      if (!known) return false;
       const result = await call(["clear", ...attributes(key)]);
       if (result.kind === "exited" && result.code === 0) return true;
-      if (isMiss(result)) return false;
       throw failure(name, "delete the sign-in", result);
     },
   };

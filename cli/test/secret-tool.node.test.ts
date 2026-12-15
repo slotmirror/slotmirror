@@ -1,6 +1,6 @@
 import process from "node:process";
 import { describe, expect, it } from "vitest";
-import { secretTool } from "../src/login/index.ts";
+import { secretTool, StoreFailed } from "../src/login/index.ts";
 import { runProcess } from "../src/node/process-runner.ts";
 
 const ORIGIN = "https://sync.example.com";
@@ -47,6 +47,24 @@ describe.skipIf(process.platform !== "linux" || !process.env["SLOTMIRROR_SECRET_
       expect(await store.get(ORIGIN)).toBeUndefined();
       expect(await store.delete(ORIGIN)).toBe(false);
       console.log(`Secret Service round trip: ${Date.now() - started} ms for 8 secret-tool calls`);
+    });
+
+    // Keep this case last: it leaves the keyring locked. Headless, no prompter can unlock it, so a
+    // delete either fails or unlocks and removes. It must never answer "nothing there" while the
+    // item exists (`clear` alone exits 1 without a message for a locked item).
+    it("does not report a locked item as missing on delete", async () => {
+      const service = `slotmirror-test-${process.pid}-${Date.now()}`;
+      const store = secretTool(runProcess, service);
+      await store.set(ORIGIN, SECRET);
+      const locked = await runProcess("secret-tool", ["lock"], { timeoutMs: 20_000 });
+      console.log(`secret-tool lock: ${JSON.stringify(locked)}`);
+      expect(locked).toMatchObject({ kind: "exited", code: 0 });
+      const outcome = await store.delete(ORIGIN).then(
+        (deleted) => ({ deleted }),
+        (error: unknown) => ({ failed: error instanceof StoreFailed, message: String(error) }),
+      );
+      console.log(`delete after lock: ${JSON.stringify(outcome)}`);
+      expect(outcome).not.toEqual({ deleted: false });
     });
   },
 );

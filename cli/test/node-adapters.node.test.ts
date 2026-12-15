@@ -403,27 +403,42 @@ describe("secret-tool", () => {
     await expect(store.get(ORIGIN)).rejects.toThrow(StoreFailed);
   });
 
-  it("reports a value that is not base64 as a damaged store, and deletes it with one clear", async () => {
-    const { run, calls } = fakeRunner([exited(0, "%%% not base64"), exited(0)]);
+  it("reports a value that is not base64 as a damaged store, and still deletes it", async () => {
+    const { run, calls } = fakeRunner([
+      exited(0, "%%% not base64"),
+      exited(0, "%%% not base64"),
+      exited(0),
+    ]);
     const store = secretTool(run);
     await expect(store.get(ORIGIN)).rejects.toThrow(StoreDamaged);
     expect(await store.delete(ORIGIN)).toBe(true);
-    expect(calls.map((call) => call.args[0])).toEqual(["lookup", "clear"]);
+    expect(calls.map((call) => call.args[0])).toEqual(["lookup", "lookup", "clear"]);
   });
 
-  it("deletes: exit 0 removed an item, a silent exit 1 found none, a message is a failure", async () => {
-    const warning = "(secret-tool:4242): GLib-WARNING **: noise\n";
-    const { run } = fakeRunner([
-      exited(0),
+  it("deletes after a lookup: no item is false without a clear, a hit needs a clear with exit 0", async () => {
+    const encoded = Buffer.from(SECRET).toString("base64");
+    const { run, calls } = fakeRunner([
       exited(1),
-      exited(1, "", warning),
+      exited(0, encoded),
+      exited(0),
+      exited(0, encoded),
+      exited(1),
+      exited(0, encoded),
       exited(1, "", "secret-tool: Cannot autolaunch D-Bus without X11 $DISPLAY\n"),
     ]);
     const store = secretTool(run);
+    expect(await store.delete(ORIGIN)).toBe(false);
+    expect(calls.map((call) => call.args[0])).toEqual(["lookup"]);
     expect(await store.delete(ORIGIN)).toBe(true);
-    expect(await store.delete(ORIGIN)).toBe(false);
-    expect(await store.delete(ORIGIN)).toBe(false);
+    // A silent exit 1 of `clear` after a hit is a locked item that stays: no "not signed in".
+    await expect(store.delete(ORIGIN)).rejects.toThrow(StoreFailed);
     await expect(store.delete(ORIGIN)).rejects.toThrow("Cannot autolaunch D-Bus");
+  });
+
+  it("does not read a -CRITICAL line as noise next to a miss", async () => {
+    const critical = "(secret-tool:4242): libsecret-CRITICAL **: 10:00:00.000: unlock failed\n";
+    const { run } = fakeRunner([exited(1, "", critical)]);
+    await expect(secretTool(run).get(ORIGIN)).rejects.toThrow(StoreFailed);
   });
 
   it("is unavailable without secret-tool, and fails on a timeout", async () => {
