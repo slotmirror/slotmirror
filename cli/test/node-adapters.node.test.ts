@@ -20,6 +20,8 @@ import {
   macosKeychain,
   secretTool,
   StoreDamaged,
+  LockFailed,
+  StoreBlocked,
   StoreFailed,
   StoreUnavailable,
   type ProcessResult,
@@ -196,6 +198,19 @@ describe("the refresh lock", () => {
     expect(await readdir(dir)).toEqual([]);
   });
 
+  it("names the folder and the way out when it cannot create its lock file", async () => {
+    // A folder below a regular file cannot be created, whoever runs the test.
+    const blocker = join(dir, "..", "not-a-folder");
+    await writeFile(blocker, "");
+    const error = await fileLock(join(blocker, "slotmirror"))
+      .withLock(ORIGIN, () => Promise.resolve())
+      .catch((caught: unknown) => caught);
+    expect(error).toBeInstanceOf(LockFailed);
+    expect((error as Error).message).toContain("Could not create");
+    expect((error as Error).message).toContain("lock file");
+    expect((error as Error).message).toContain("XDG_CONFIG_HOME");
+  });
+
   it("waits for a holder that still runs, however old its lock", async () => {
     const path = await leaveLock(4242, 60_000);
     const lock = fileLock(dir, { runs: (pid) => pid === 4242 });
@@ -365,6 +380,7 @@ describe("secret-tool", () => {
   it("treats only exit 1 with no output as a missing sign-in", async () => {
     const { run } = fakeRunner([
       exited(1),
+      exited(0),
       exited(1, "", "Cannot autolaunch D-Bus without X11 $DISPLAY"),
       exited(2),
       exited(-1, "", "spawn failed: EACCES"),
@@ -376,6 +392,20 @@ describe("secret-tool", () => {
     await expect(store.get(ORIGIN)).rejects.toThrow("spawn failed");
   });
 
+  it("reads a miss through GLib warnings on stderr, and fails on any other message", async () => {
+    const warning = "(secret-tool:4242): libsecret-WARNING **: 10:00:00.000: some noise\n";
+    const { run } = fakeRunner([
+      exited(1, "", warning),
+      exited(0),
+      exited(1, "", `${warning}secret-tool: The name is not activatable\n`),
+      exited(1, "", "something unknown\n"),
+    ]);
+    const store = secretTool(run);
+    expect(await store.get(ORIGIN)).toBeUndefined();
+    await expect(store.get(ORIGIN)).rejects.toThrow("The name is not activatable");
+    await expect(store.get(ORIGIN)).rejects.toThrow(StoreFailed);
+  });
+
   it("reports a value that is not base64 as a damaged store, and still deletes it", async () => {
     const { run, calls } = fakeRunner([
       exited(0, "%%% not base64"),
@@ -385,7 +415,80 @@ describe("secret-tool", () => {
     const store = secretTool(run);
     await expect(store.get(ORIGIN)).rejects.toThrow(StoreDamaged);
     expect(await store.delete(ORIGIN)).toBe(true);
-    expect(calls.at(-1)?.args[0]).toBe("clear");
+    expect(calls.map((call) => call.args[0])).toEqual(["lookup", "lookup", "clear"]);
+  });
+
+  it("deletes after a lookup: no item is false without a clear, a hit needs a clear with exit 0", async () => {
+    const encoded = Buffer.from(SECRET).toString("base64");
+    const { run, calls } = fakeRunner([
+      exited(1),
+      exited(0),
+      exited(0, encoded),
+      exited(0),
+      exited(0, encoded),
+      exited(1),
+      exited(0, encoded),
+      exited(1, "", "secret-tool: Cannot autolaunch D-Bus without X11 $DISPLAY\n"),
+    ]);
+    const store = secretTool(run);
+    expect(await store.delete(ORIGIN)).toBe(false);
+    // A miss runs one more call, `search`, to tell a missing item from a locked one.
+    expect(calls.map((call) => call.args[0])).toEqual(["lookup", "search"]);
+    expect(await store.delete(ORIGIN)).toBe(true);
+    // A silent exit 1 of `clear` after a hit is a locked item that stays: no "not signed in".
+    await expect(store.delete(ORIGIN)).rejects.toThrow(StoreFailed);
+    await expect(store.delete(ORIGIN)).rejects.toThrow("Cannot autolaunch D-Bus");
+  });
+
+  const LABEL = "[1234]\nlabel = slotmirror\ncreated = 2026-12-15 10:00:00\n";
+
+  it("tells a locked item from a miss by `search --all`, without --unlock and without argv secrets", async () => {
+    const { run, calls } = fakeRunner([exited(1), exited(0, LABEL), exited(1), exited(0)]);
+    const store = secretTool(run);
+    const error = await store.get(ORIGIN).catch((caught: unknown) => caught);
+    expect(error).toBeInstanceOf(StoreBlocked);
+    expect((error as Error).message).toContain("locked");
+    expect((error as Error).message).toContain("--insecure-storage");
+    expect((error as Error).message).toContain("SLOTMIRROR_TOKEN");
+    expect(await store.get(ORIGIN)).toBeUndefined();
+    expect(calls.map((call) => call.args[0])).toEqual(["lookup", "search", "lookup", "search"]);
+    expect(calls[1]?.args).toEqual(["search", "--all", "service", "slotmirror", "account", ORIGIN]);
+  });
+
+  it("does not pass on what search prints, and fails on a search that fails", async () => {
+    const leaked = "[1234]\nlabel = slotmirror\nsecret = c2VjcmV0LXRva2Vu\n";
+    const { run } = fakeRunner([
+      exited(1),
+      exited(0, leaked),
+      exited(1),
+      exited(1, "", "secret-tool: Cannot autolaunch D-Bus\n"),
+    ]);
+    const store = secretTool(run);
+    const blocked = await store.get(ORIGIN).catch((caught: unknown) => caught);
+    expect(blocked).toBeInstanceOf(StoreBlocked);
+    expect(String((blocked as Error).message)).not.toContain("c2VjcmV0");
+    await expect(store.get(ORIGIN)).rejects.toThrow(StoreFailed);
+  });
+
+  it("blocks a delete of a locked item, and does not clear it", async () => {
+    const { run, calls } = fakeRunner([exited(1), exited(0, LABEL)]);
+    await expect(secretTool(run).delete(ORIGIN)).rejects.toThrow(StoreBlocked);
+    expect(calls.map((call) => call.args[0])).toEqual(["lookup", "search"]);
+  });
+
+  it("counts a domainless GLib warning as noise, and a message line as no noise", async () => {
+    const domainless = "\n** (secret-tool:4242): WARNING **: 10:00:00.000: noise\n";
+    const message = "(secret-tool:4242): libsecret-Message **: 10:00:00.000: not noise\n";
+    const { run } = fakeRunner([exited(1, "", domainless), exited(0), exited(1, "", message)]);
+    const store = secretTool(run);
+    expect(await store.get(ORIGIN)).toBeUndefined();
+    await expect(store.get(ORIGIN)).rejects.toThrow(StoreFailed);
+  });
+
+  it("does not read a -CRITICAL line as noise next to a miss", async () => {
+    const critical = "(secret-tool:4242): libsecret-CRITICAL **: 10:00:00.000: unlock failed\n";
+    const { run } = fakeRunner([exited(1, "", critical)]);
+    await expect(secretTool(run).get(ORIGIN)).rejects.toThrow(StoreFailed);
   });
 
   it("is unavailable without secret-tool, and fails on a timeout", async () => {

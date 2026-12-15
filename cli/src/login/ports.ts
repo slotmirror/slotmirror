@@ -30,6 +30,12 @@ export class StoreFailed extends Error {}
 /** A store whose content cannot be parsed. A sign-in to another store does not fail on it. */
 export class StoreDamaged extends StoreFailed {}
 
+/**
+ * The lock file of the CLI's folder cannot be created or read. The folder, not the store, is the
+ * problem: `--insecure-storage` needs the same folder and does not help.
+ */
+export class LockFailed extends StoreFailed {}
+
 /** A lock that other `slotmirror` processes on this machine see. */
 export interface Lock {
   /** Runs `task` while no other process holds the lock of `key`. */

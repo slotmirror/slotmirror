@@ -1,4 +1,5 @@
 import {
+  StoreBlocked,
   StoreDamaged,
   StoreFailed,
   StoreUnavailable,
@@ -58,12 +59,29 @@ export function decode(store: string, key: string, text: string, strict = false)
   }
 }
 
+/**
+ * A GLib warning line of `secret-tool`: `(secret-tool:123): libsecret-WARNING **: ...`, or
+ * `** (secret-tool:123): WARNING **: ...` without a log domain (`g_log_writer_format_fields` in
+ * GLib). A `-CRITICAL` line is no noise: it can stand next to a swallowed failure, such as an
+ * unlock that did not happen. No `Message` branch: GLib puts the `(program:pid): ` prefix only on
+ * ERROR, WARNING, CRITICAL and DEBUG lines (`g_log_msg_prefix` in `glib-init.c`), so a message
+ * never matches this form.
+ */
+const GLIB_WARNING = /^(?:\*\* )?\(secret-tool:\d+\): (?:\S+-)?WARNING \*\*: /;
+
 export function failure(store: string, action: string, result: ProcessResult): StoreFailed {
   if (result.kind === "timeout") {
     return new StoreFailed(`${store} did not answer within ${KEYCHAIN_TIMEOUT_MS / 1000} s.`);
   }
   // The tool's own message names the cause, such as a locked keychain. It holds no value.
-  const detail = result.kind === "exited" ? result.stderr.trim().split("\n")[0] : "";
+  // GLib warnings of `secret-tool` are noise and come first now and then; the cause follows.
+  const detail =
+    result.kind === "exited"
+      ? (result.stderr
+          .split("\n")
+          .map((line) => line.trim())
+          .find((line) => line !== "" && !GLIB_WARNING.test(line)) ?? "")
+      : "";
   return new StoreFailed(`${store} could not ${action}${detail ? `: ${detail}` : "."}`);
 }
 
@@ -114,6 +132,27 @@ export function macosKeychain(run: ProcessRunner, service = SERVICE): SecretStor
   };
 }
 
+/**
+ * `secret-tool lookup` and `secret-tool clear` exit with 1 and print nothing on stdout when no item
+ * matches (`tool/secret-tool.c` in libsecret: `lookup` returns 1 for a NULL value, `clear` for a
+ * FALSE result without an error). An error of the tool exits with 1 as well, with a message on
+ * stderr. So the exit code cannot tell them apart; stderr can: a miss prints nothing, or only GLib
+ * warnings of the form `(secret-tool:123): ...`. Any other line on stderr is an error. This fails
+ * closed: an unknown message is a failure of the store, never a missing sign-in.
+ */
+
+function isMiss(result: ProcessResult): boolean {
+  return (
+    result.kind === "exited" &&
+    result.code === 1 &&
+    result.stdout.trim() === "" &&
+    result.stderr
+      .split("\n")
+      .map((line) => line.trim())
+      .every((line) => line === "" || GLIB_WARNING.test(line))
+  );
+}
+
 /** The Secret Service of a Linux desktop (GNOME Keyring, KWallet), through `secret-tool`. */
 export function secretTool(run: ProcessRunner, service = SERVICE): SecretStore {
   const name = "the Secret Service (secret-tool)";
@@ -126,6 +165,19 @@ export function secretTool(run: ProcessRunner, service = SERVICE): SecretStore {
     return result;
   };
   const attributes = (key: string) => ["service", service, "account", key];
+  /**
+   * `lookup` exits 1 without a message for a missing item and for a locked one that it cannot
+   * unlock (no prompter, or a dismissed prompt). `search --all` without `--unlock` lists locked
+   * items too: each item prints a `[id]` line and its label on stdout (`on_retrieve_secret` in
+   * `secret-tool.c`), and its attributes on stderr. A locked item has no secret to print. Only the
+   * presence of the `[id]` line is read; stdout is never passed on, because an item that was
+   * unlocked in the meantime would print its secret there.
+   */
+  const lockedItem = async (key: string): Promise<boolean> => {
+    const result = await call(["search", "--all", ...attributes(key)]);
+    if (result.kind === "exited" && result.code === 0) return /^\[[^\]\n]+\]$/m.test(result.stdout);
+    throw failure(name, "read the sign-in", result);
+  };
   return {
     name,
     async get(key) {
@@ -134,17 +186,12 @@ export function secretTool(run: ProcessRunner, service = SERVICE): SecretStore {
       if (result.kind === "exited" && result.code === 0 && result.stdout.trim() !== "") {
         return decode(name, key, result.stdout);
       }
-      // Assumption: secret-tool documents no exit code for a missing item. In libsecret's
-      // `lookup`, a missing item exits with 1 and prints nothing at all. Any message on stderr
-      // (a D-Bus error, a locked collection) or another exit code is a failure of the store, not
-      // a missing sign-in.
-      if (
-        result.kind === "exited" &&
-        result.code === 1 &&
-        result.stdout.trim() === "" &&
-        result.stderr.trim() === ""
-      ) {
-        return undefined;
+      if (isMiss(result)) {
+        if (!(await lockedItem(key))) return undefined;
+        throw new StoreBlocked(
+          `${name} is locked and this session cannot unlock it, so the sign-in cannot be read. ` +
+            "Unlock it in a desktop session, use --insecure-storage or set SLOTMIRROR_TOKEN.",
+        );
       }
       throw failure(name, "read the sign-in", result);
     },
@@ -157,7 +204,10 @@ export function secretTool(run: ProcessRunner, service = SERVICE): SecretStore {
     },
     async delete(key) {
       checkKey(key);
-      // A damaged value is still there, and `clear` removes it.
+      // `clear` removes only unlocked items and asks for no unlock: for an item in a locked
+      // collection it exits 1 without a message, like a miss (libsecret `on_delete_searched`).
+      // `lookup` unlocks (`on_lookup_searched`). So a lookup decides if the item exists, and a
+      // `clear` after a hit must exit 0. A damaged value is still there, and `clear` removes it.
       const known = await this.get(key).then(
         (value) => value !== undefined,
         (error: unknown) => {
@@ -165,8 +215,9 @@ export function secretTool(run: ProcessRunner, service = SERVICE): SecretStore {
           throw error;
         },
       );
+      if (!known) return false;
       const result = await call(["clear", ...attributes(key)]);
-      if (result.kind === "exited" && result.code === 0) return known;
+      if (result.kind === "exited" && result.code === 0) return true;
       throw failure(name, "delete the sign-in", result);
     },
   };

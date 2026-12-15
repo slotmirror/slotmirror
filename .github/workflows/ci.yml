@@ -270,9 +270,9 @@ jobs:
   # becomes a warning and does not fail the job. A checkout error, a lost runner or a
   # `timeout-minutes` hit can still turn the job red. The job reads no duration of its needs: it
   # waits for them, so that the wall time includes the slowest. `!cancelled()` runs it also when a
-  # need was skipped (`browser`, `cli-windows`) or failed.
+  # need was skipped (`browser`, `cli-windows`, `cli-linux-keyring`) or failed.
   duration-budget:
-    needs: [check, browser-changes, browser, cli-changes, cli-windows]
+    needs: [check, browser-changes, browser, cli-changes, cli-windows, cli-linux-keyring]
     if: ${{ !cancelled() && github.event_name == 'pull_request' }}
     runs-on: ubuntu-latest
     timeout-minutes: 2
@@ -343,8 +343,8 @@ jobs:
   # The CLI on Windows: its node tests, and one round trip through the real Windows Credential
   # Manager (cli/test/windows-credential-manager.node.test.ts, which runs on win32 only). Same
   # pattern as `browser-changes`: the job runs on every pull request and push, `cli-changes`
-  # decides, and `cli-windows` is skipped, not missing, when nothing that the CLI is built or
-  # tested from changed. The CLI reads the OpenAPI documents in `src/api/`.
+  # decides, and `cli-windows` and `cli-linux-keyring` are skipped, not missing, when nothing that
+  # the CLI is built or tested from changed. The CLI reads the OpenAPI documents in `src/api/`.
   cli-changes:
     runs-on: ubuntu-latest
     timeout-minutes: 5
@@ -366,7 +366,7 @@ jobs:
             echo "cli=true" >> "$GITHUB_OUTPUT"
           else
             echo "cli=false" >> "$GITHUB_OUTPUT"
-            echo "No path of the CLI changed. The Windows job is skipped."
+            echo "No path of the CLI changed. The Windows and Linux keyring jobs are skipped."
           fi
 
   cli-windows:
@@ -390,6 +390,41 @@ jobs:
       # Vitest 5, so a second run of that file cannot be left out of this one.)
       - name: CLI node tests, with the round trip through the real Credential Manager
         run: pnpm exec vitest run --project node cli/test
+
+  # One round trip through the real `secret-tool` and a real Secret Service (cli/test/
+  # secret-tool.node.test.ts): GNOME Keyring on a private D-Bus session, unlocked with a throwaway
+  # password. It is its own job, not a step of `check`, so that the apt install stays off the
+  # critical path of every pull request, and `cli-changes` can skip it. The test runs only when
+  # SLOTMIRROR_SECRET_SERVICE_TEST is set.
+  cli-linux-keyring:
+    needs: cli-changes
+    if: needs.cli-changes.outputs.cli == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 26
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile --filter slotmirror
+      - name: Install secret-tool and GNOME Keyring
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq libsecret-tools gnome-keyring dbus
+          mkdir -p "$HOME/.local/share/keyrings"
+          chmod 700 -R "$HOME/.local"
+      # `gnome-keyring-daemon --unlock` reads the password of the login keyring from stdin, creates
+      # that keyring and unlocks it (gnome-keyring-daemon(1)); `dbus-run-session` gives it a private
+      # session bus. The same recipe runs the CI of zalando/go-keyring.
+      - name: CLI keychain test through the real Secret Service
+        env:
+          SLOTMIRROR_SECRET_SERVICE_TEST: "1"
+        run: |
+          dbus-run-session -- sh -c "printf 'ci-keyring-password' | gnome-keyring-daemon --unlock --components=secrets >/dev/null && pnpm exec vitest run --project node cli/test/secret-tool.node.test.ts"
 
   browser:
     needs: browser-changes

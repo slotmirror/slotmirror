@@ -17,6 +17,7 @@ import {
   type TokenSet,
 } from "./oauth.ts";
 import {
+  LockFailed,
   StoreFailed,
   StoreUnavailable,
   type BrowserOpener,
@@ -321,9 +322,10 @@ async function login(values: OptionValues, ports: SessionPorts, out: SessionOutp
     if (!storeProblem(error)) throw error;
     // A grant that no store holds is of no use; end it at the server.
     await revokeToken(fetch, metadata, stored);
-    const hint = insecure
-      ? ""
-      : ` Pass --insecure-storage to use a file, or set ${TOKEN_VARIABLE}.`;
+    const hint =
+      insecure || error instanceof LockFailed
+        ? ""
+        : ` Pass --insecure-storage to use a file, or set ${TOKEN_VARIABLE}.`;
     return fail(`Could not store the sign-in: ${plain(error.message)}${hint}`, EXIT.store);
   }
   // The earlier sign-in to this deployment is replaced; end its grant, so that grants do not pile

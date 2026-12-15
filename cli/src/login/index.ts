@@ -12,6 +12,7 @@ export {
   type WriteResult,
 } from "./login-store.ts";
 export {
+  LockFailed,
   StoreDamaged,
   StoreFailed,
   StoreBlocked,
