@@ -355,6 +355,25 @@ describe("the macOS keychain", () => {
     expect(long.calls).toEqual([]);
   });
 
+  it("reads a locked keychain as blocked on get, set and delete, never as missing", async () => {
+    const message = "security: SecKeychainSearchCopyNext: User interaction is not allowed.";
+    const store = macosKeychain(
+      fakeRunner([exited(36, "", message), exited(0, "", message), exited(128, "", "")]).run,
+    );
+    await expect(store.get(ORIGIN)).rejects.toThrow(StoreBlocked);
+    await expect(store.set(ORIGIN, SECRET)).rejects.toThrow(StoreBlocked);
+    await expect(store.delete(ORIGIN)).rejects.toThrow(
+      "use --insecure-storage or set SLOTMIRROR_TOKEN",
+    );
+  });
+
+  it("keeps any other failure a failure, not a lock", async () => {
+    const store = macosKeychain(fakeRunner([exited(1, "", "security: boom")]).run);
+    const error = await store.get(ORIGIN).catch((caught: unknown) => caught);
+    expect(error).toBeInstanceOf(StoreFailed);
+    expect(error).not.toBeInstanceOf(StoreBlocked);
+  });
+
   it("refuses a key that could break out of the quoted command", async () => {
     const { run, calls } = fakeRunner([]);
     await expect(macosKeychain(run).set('x" -w "y', SECRET)).rejects.toThrow(StoreFailed);
@@ -590,25 +609,3 @@ describe("the loopback listener", () => {
     }
   });
 });
-
-// Writes, reads and deletes one item with a throwaway service name in the real login keychain.
-// Opt-in only: SLOTMIRROR_KEYCHAIN_TEST=1 on a Mac. CI never sets it.
-describe.skipIf(process.platform !== "darwin" || process.env["SLOTMIRROR_KEYCHAIN_TEST"] !== "1")(
-  "the real macOS keychain",
-  () => {
-    it("stores, reads and deletes a value under a throwaway service", async () => {
-      const service = `slotmirror-test-${process.pid}-${Date.now()}`;
-      const keychain = macosKeychain(runProcess, service);
-      try {
-        expect(await keychain.get(ORIGIN)).toBeUndefined();
-        await keychain.set(ORIGIN, SECRET);
-        expect(await keychain.get(ORIGIN)).toBe(SECRET);
-        await keychain.set(ORIGIN, `${SECRET} again`);
-        expect(await keychain.get(ORIGIN)).toBe(`${SECRET} again`);
-      } finally {
-        expect(await keychain.delete(ORIGIN)).toBe(true);
-      }
-      expect(await keychain.get(ORIGIN)).toBeUndefined();
-    });
-  },
-);

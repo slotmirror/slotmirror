@@ -30,6 +30,18 @@ const SECURITY = "/usr/bin/security";
 /** `security` exits with 44 (errSecItemNotFound) for a key without a value. */
 const NOT_FOUND = 44;
 
+/**
+ * A locked keychain that this session cannot unlock. `security` exits with the low byte of the
+ * OSStatus: 36 for errSecInteractionNotAllowed (-25308, "User interaction is not allowed.") and
+ * 128 for errSecUserCanceled (-128, a dismissed unlock prompt). In `-i` mode the exit code can stay
+ * at 0, so the message on stderr counts as well. Anything else is a failure, never a lock.
+ */
+const LOCKED_CODES = new Set([36, 128]);
+const LOCKED_MESSAGE = /User interaction is not allowed|User canceled the operation/i;
+
+const isLocked = (result: ProcessResult): boolean =>
+  result.kind === "exited" && (LOCKED_CODES.has(result.code) || LOCKED_MESSAGE.test(result.stderr));
+
 /** Keys are origins or "default": letters, digits and the characters of an origin. */
 const KEY_TEXT = /^[A-Za-z0-9:/.[\]-]{1,200}$/;
 
@@ -85,7 +97,7 @@ export function failure(store: string, action: string, result: ProcessResult): S
   return new StoreFailed(`${store} could not ${action}${detail ? `: ${detail}` : "."}`);
 }
 
-/** The macOS login keychain. `service` is a parameter only for the opt-in integration test. */
+/** The macOS default keychain, the login keychain of a normal session. `service` is a parameter only for the opt-in integration test. */
 export function macosKeychain(run: ProcessRunner, service = SERVICE): SecretStore {
   const name = "the macOS keychain";
   const call = async (args: readonly string[], input?: string) => {
@@ -96,6 +108,11 @@ export function macosKeychain(run: ProcessRunner, service = SERVICE): SecretStor
     if (result.kind === "missing") throw new StoreUnavailable(`${SECURITY} is missing.`);
     return result;
   };
+  const lockedError = (outcome: string) =>
+    new StoreBlocked(
+      `${name} is locked and this session cannot unlock it, so the sign-in cannot ${outcome}. ` +
+        "Unlock it in Keychain Access, use --insecure-storage or set SLOTMIRROR_TOKEN.",
+    );
   return {
     name,
     async get(key) {
@@ -105,7 +122,7 @@ export function macosKeychain(run: ProcessRunner, service = SERVICE): SecretStor
         return decode(name, key, result.stdout);
       }
       if (result.kind === "exited" && result.code === NOT_FOUND) return undefined;
-      throw failure(name, "read the sign-in", result);
+      throw isLocked(result) ? lockedError("be read") : failure(name, "read the sign-in", result);
     },
     async set(key, value) {
       checkKey(key);
@@ -120,14 +137,18 @@ export function macosKeychain(run: ProcessRunner, service = SERVICE): SecretStor
       const result = await call(["-i"], line);
       // In `-i` mode a failed command can leave the exit code at 0; its message is on stderr.
       if (result.kind === "exited" && result.code === 0 && result.stderr.trim() === "") return;
-      throw failure(name, "store the sign-in", result);
+      throw isLocked(result)
+        ? lockedError("be stored")
+        : failure(name, "store the sign-in", result);
     },
     async delete(key) {
       checkKey(key);
       const result = await call(["delete-generic-password", "-s", service, "-a", key]);
       if (result.kind === "exited" && result.code === 0) return true;
       if (result.kind === "exited" && result.code === NOT_FOUND) return false;
-      throw failure(name, "delete the sign-in", result);
+      throw isLocked(result)
+        ? lockedError("be removed")
+        : failure(name, "delete the sign-in", result);
     },
   };
 }

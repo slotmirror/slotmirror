@@ -43,7 +43,9 @@ it, the command uses the stored sign-in of the address in `SLOTMIRROR_URL`, or, 
 either, the sign-in of your last `slotmirror login`.
 So without `SLOTMIRROR_TOKEN`, every command reads the stored sign-in. If the keychain or the
 credentials file is locked or damaged, the command exits with 15. A locked macOS keychain can show
-an unlock prompt, and the command waits up to 20 seconds for it.
+an unlock prompt, and the command waits up to 20 seconds for it. If macOS cannot show the prompt, for
+example in an SSH session, or if you dismiss it, the CLI reports the keychain as locked. It never reads that
+case as "no sign-in". Unlock the keychain, use `--insecure-storage` or set `SLOTMIRROR_TOKEN`.
 
 ### Login
 
