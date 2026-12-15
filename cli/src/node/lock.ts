@@ -3,7 +3,7 @@ import { mkdir, open, readFile, rm, stat } from "node:fs/promises";
 import { join } from "node:path";
 import process from "node:process";
 import { setTimeout as sleep } from "node:timers/promises";
-import { StoreFailed, type Lock } from "../login/index.ts";
+import { LockFailed, type Lock } from "../login/index.ts";
 
 /**
  * A lock file per key in the CLI's folder, created with O_EXCL: of two processes, one creates
@@ -23,6 +23,18 @@ const POLL_MS = 100;
 
 const lockName = (key: string) =>
   `lock-${createHash("sha256").update(key).digest("hex").slice(0, 16)}.lock`;
+
+/**
+ * The lock guards the refresh token, which a server may accept only once: two commands that
+ * refresh the same sign-in at the same time would lose it. A sign-in in the keychain refreshes the
+ * same way, so a keychain needs the lock too, and the folder must be writable.
+ */
+const lockProblem = (what: string, cause: unknown) =>
+  new LockFailed(
+    `${what}: ${(cause as Error).message}. slotmirror keeps a lock file in this folder, so that ` +
+      "two commands never refresh one sign-in at the same time. Make the folder writable, or " +
+      "set XDG_CONFIG_HOME (APPDATA on Windows) to a folder that is.",
+  );
 
 const code = (error: unknown) => (error as { code?: unknown }).code;
 
@@ -55,7 +67,7 @@ async function holderOf(path: string): Promise<Holder | undefined> {
     return { pid: Number(pid), owner: owner ?? "", ageMs: Date.now() - info.mtimeMs };
   } catch (error) {
     if (code(error) === "ENOENT") return undefined;
-    throw new StoreFailed(`Could not read ${path}: ${(error as Error).message}`);
+    throw lockProblem(`Could not read ${path}`, error);
   }
 }
 
@@ -108,7 +120,7 @@ export function fileLock(dir: string, options: LockOptions = {}): Lock {
       try {
         await mkdir(dir, { recursive: true, mode: 0o700 });
       } catch (error) {
-        throw new StoreFailed(`Could not create ${dir}: ${(error as Error).message}`);
+        throw lockProblem(`Could not create ${dir}`, error);
       }
       for (;;) {
         try {
@@ -126,7 +138,7 @@ export function fileLock(dir: string, options: LockOptions = {}): Lock {
           continue;
         } catch (error) {
           if (code(error) !== "EEXIST") {
-            throw new StoreFailed(`Could not create ${path}: ${(error as Error).message}`);
+            throw lockProblem(`Could not create ${path}`, error);
           }
         }
         const holder = await holderOf(path);
