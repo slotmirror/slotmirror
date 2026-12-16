@@ -20,3 +20,7 @@ overrides:
 
 # Supply-chain cooldown: install only versions older than three days.
 minimumReleaseAge: 4320
+
+# Refuse a version whose trust evidence (provenance, trusted publisher) is weaker than an earlier
+# release of the same package: a sign of a hijacked publish.
+trustPolicy: no-downgrade
