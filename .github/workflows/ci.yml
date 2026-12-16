@@ -263,6 +263,55 @@ jobs:
           echo "::error title=Commit messages::The check did not finish (exit $status)."
           exit 1
 
+  # Dead code (knip.jsonc) in warn mode: an unused file, dependency or unlisted dependency gives a
+  # warning and a job summary, never a red check. Unused exports and types are off in knip.jsonc
+  # until a separate change handles them. When the gate blocks, `pnpm knip` moves into `pnpm check`
+  # and this job goes away. The whole workspace is installed: knip reads every package.
+  # Signal: the "Dead code" warning annotations per pull request.
+  knip:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 26
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - name: Check for dead code (warn mode)
+        run: |
+          out="$RUNNER_TEMP/knip.txt"
+          status=0
+          pnpm --silent knip > "$out" 2>&1 || status=$?
+          # The output names files from the pull request. It must not run workflow commands.
+          token="$(openssl rand -hex 16)"
+          echo "::stop-commands::${token}"
+          cat "$out"
+          echo "::${token}::"
+          # The fence is one backtick longer than the longest run in the output, so no line closes it.
+          fence="$(awk '{ while (match($0, /`+/)) { if (RLENGTH > n) n = RLENGTH; $0 = substr($0, RSTART + RLENGTH) } }
+            END { if (n < 3) n = 3; for (i = 0; i <= n; i++) printf "`" }' "$out")"
+          {
+            echo "### Dead code (warn mode)"
+            echo "${fence}text"
+            cat "$out"
+            echo "${fence}"
+          } >> "$GITHUB_STEP_SUMMARY"
+          # knip exits 0 for no findings, 1 for findings and 2 or more for a crash. A crash must not
+          # look green.
+          if [ "$status" -eq 0 ]; then
+            exit 0
+          fi
+          if [ "$status" -eq 1 ]; then
+            echo "::warning title=Dead code::knip found unused files or dependencies, see the job summary. Warn mode: the job stays green."
+            exit 0
+          fi
+          echo "::error title=Dead code::The check did not finish (exit $status)."
+          exit 1
+
   # Warn mode: compares the wall time of this one workflow run with a budget and never fails on it.
   # The budget is an assumption (p50 under 5 minutes per pull request), not a measured value. One
   # run is not a p50, and the time of the other workflows is not counted. A "re-run failed jobs"

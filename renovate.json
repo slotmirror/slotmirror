@@ -1,0 +1,46 @@
+{
+  "$schema": "https://docs.renovatebot.com/renovate-schema.json",
+  "extends": ["config:best-practices", ":pinVersions", ":semanticCommits"],
+  "timezone": "Europe/Vienna",
+  "schedule": ["before 6am on monday"],
+  "minimumReleaseAge": "3 days",
+  "internalChecksFilter": "strict",
+  "lockFileMaintenance": { "enabled": false },
+  "packageRules": [
+    {
+      "description": "npm updates: `build(deps)` for dependencies, `build(deps-dev)` for development dependencies, as with the previous bot.",
+      "matchManagers": ["npm"],
+      "semanticCommitType": "build",
+      "semanticCommitScope": "deps"
+    },
+    {
+      "matchManagers": ["npm"],
+      "matchDepTypes": ["devDependencies"],
+      "semanticCommitScope": "deps-dev",
+      "groupName": "dev-dependencies"
+    },
+    {
+      "description": "GitHub Actions: `ci:` without a scope. Digests stay pinned (helpers:pinGitHubActionDigests, part of best-practices).",
+      "matchManagers": ["github-actions"],
+      "semanticCommitType": "ci",
+      "semanticCommitScope": null
+    },
+    {
+      "description": "All codeql-action steps in a workflow must run the same version, or analyze fails.",
+      "matchManagers": ["github-actions"],
+      "matchPackageNames": ["github/codeql-action", "github/codeql-action/**"],
+      "groupName": "codeql-action"
+    },
+    {
+      "description": "docs/adr/0001: stay on pnpm 11 until GitHub reads pnpm 12 lockfiles.",
+      "matchDepTypes": ["packageManager"],
+      "matchPackageNames": ["pnpm"],
+      "allowedVersions": "<12"
+    },
+    {
+      "description": "`engines.node` is the oldest Node that self-hosters may run. Raise it by hand, together with the node-floor job.",
+      "matchDepTypes": ["engines"],
+      "enabled": false
+    }
+  ]
+}

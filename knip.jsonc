@@ -1,0 +1,31 @@
+{
+  "$schema": "https://unpkg.com/knip@6/schema.json",
+  // Dead-code gate, warn mode in CI (job `knip`). Wrangler, Vitest and Astro entries come from
+  // the knip plugins. This file adds the entries that no plugin can see.
+  // Exports and types are off for now: the first run found 158 unused exports and types, mostly
+  // helpers that are exported for tests or kept as public types. Turn the rules on in a separate
+  // change that removes or justifies each one.
+  "rules": {
+    "exports": "off",
+    "types": "off",
+  },
+  "workspaces": {
+    ".": {
+      "entry": ["scripts/*.{ts,mjs}"],
+      "project": ["src/**", "scripts/**", "suite/**", "test/**"],
+      // The .d.mts files only type the .mjs scripts. The probe sink page script runs from the
+      // `build` hook in scripts/probe-sink/wrangler.jsonc.
+      "ignore": ["scripts/*.d.mts", "scripts/probe-sink/build-pages.ts"],
+    },
+    "cli": {
+      "entry": ["src/bin.ts"],
+      "project": ["src/**", "scripts/**", "test/**"],
+      // A CLI test reads the `tsc` binary by path from the root install.
+      "ignoreDependencies": ["tsc"],
+    },
+    "website": {
+      // `pnpm --filter website exec wrangler deploy` runs in website-deploy.yml.
+      "ignoreDependencies": ["wrangler"],
+    },
+  },
+}
