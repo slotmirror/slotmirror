@@ -5,7 +5,7 @@
  *
  * Rule: use the newest version of every dependency, tool and runtime, new majors included. A major
  * that is younger than the release cooldown is not yet a warning, because the install itself
- * refuses it (`minimumReleaseAge` in `pnpm-workspace.yaml`). Minor and patch gaps are Dependabot's
+ * refuses it (`minimumReleaseAge` in `pnpm-workspace.yaml`). Minor and patch gaps are Renovate's
  * job and show only in the summary. Below major 1, semver lets a minor bump break the API, so a
  * "line" is the major, or the `0.minor` pair for a 0.x package.
  */
