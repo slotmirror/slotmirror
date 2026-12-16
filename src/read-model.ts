@@ -3,13 +3,16 @@ import { SILENT_RULE_MS } from "./alerts";
 import { recentRuleRuns, statusOf, type RecentRun, type SyncRunDetail } from "./audit";
 import { parseRuleOptions } from "./config";
 import { detailLevelResolver } from "./detail-policy";
-import { hasWorkingHours } from "./sync/working-hours";
+import type { AvailabilityEvent } from "./availability";
+import type { EventTimes } from "./sync/types";
+import { hasWorkingHours, localInstant } from "./sync/working-hours";
 
 /**
  * What the read-only API may show. Each field is named here on purpose: the tools never pass on a
  * row, `rules.options` or an audit `detail`. Tenant IDs, remote calendar IDs, category names, block
  * titles and audit texts stay out. All queries read D1 and take the user from the token. Only
- * `list_events` also reads calendars, through each account's Durable Object; see `mcp-events.ts`.
+ * `list_events`, `get_free_busy` and `find_free_time` also read calendars, through each account's
+ * Durable Object; see `mcp-events.ts` and `mcp-availability.ts`.
  */
 
 /**
@@ -84,15 +87,29 @@ export const calendarsAnswer = z.strictObject({
   truncated: z.boolean(),
 });
 
+/**
+ * `calendarsAnswer` while the deployment offers event writes: each calendar also says whether its
+ * owner opened it for them, so that an agent need not learn it from a refused write.
+ */
+const calendarViewWithEventsWrite = z.strictObject({
+  ...calendarView.shape,
+  eventsWrite: z.boolean(),
+});
+export const calendarsAnswerWithEventsWrite = z.strictObject({
+  ...calendarsAnswer.shape,
+  calendars: z.array(calendarViewWithEventsWrite),
+});
+
 /** The calendars of the user's accounts, in the order of the accounts, then by name. */
 export async function readCalendars(
   db: D1Database,
   userId: string,
-): Promise<z.infer<typeof calendarsAnswer>> {
+  withEventsWrite = false,
+): Promise<z.infer<typeof calendarsAnswer> | z.infer<typeof calendarsAnswerWithEventsWrite>> {
   const { results } = await db
     .prepare(
       `SELECT c.id, c.account_id AS accountId, c.name, c.is_default AS isDefault,
-              c.is_source AS isSource, c.can_edit AS canEdit
+              c.is_source AS isSource, c.can_edit AS canEdit, c.events_write AS eventsWrite
        FROM accounts a JOIN calendars c ON c.account_id = a.id
        WHERE a.user_id = ? ORDER BY a.created_at, a.id, c.name, c.id LIMIT ?`,
     )
@@ -104,6 +121,7 @@ export async function readCalendars(
       isDefault: number;
       isSource: number;
       canEdit: number;
+      eventsWrite: number;
     }>();
   return {
     truncated: results.length > MAX_LISTED_CALENDARS,
@@ -114,8 +132,75 @@ export async function readCalendars(
       default: row.isDefault === 1,
       source: row.isSource === 1,
       writable: row.canEdit === 1,
+      ...(withEventsWrite
+        ? {
+            eventsWrite: acceptsEventWrites({
+              canEdit: row.canEdit === 1,
+              eventsWrite: row.eventsWrite === 1,
+            }),
+          }
+        : {}),
     })),
   };
+}
+
+/**
+ * Whether a calendar accepts event writes: its owner opened it, and the account may edit it. The
+ * calendar sync updates `can_edit` and leaves `events_write` alone, so both must hold.
+ */
+export function acceptsEventWrites(calendar: { canEdit: boolean; eventsWrite: boolean }): boolean {
+  return calendar.canEdit && calendar.eventsWrite;
+}
+
+/** A calendar of the user's accounts, as an event write needs it. Never shown in an answer. */
+export interface OwnedCalendar {
+  calendarId: string;
+  accountId: string;
+  /** The provider's calendar ID. A Google one is often an email address: never log it. */
+  remoteId: string;
+  provider: "microsoft" | "google";
+  canEdit: boolean;
+  /** The owner opened the calendar for event writes on the Calendars page. */
+  eventsWrite: boolean;
+  /** The account's address: the mailbox whose zone all-day events of Outlook take. */
+  email: string;
+  /** The account needs a new connection: no provider call can succeed. */
+  needsReconnect: boolean;
+}
+
+/**
+ * The calendar with this slotmirror ID if it belongs to an account of the user, otherwise null. The
+ * user comes from the credential, so a calendar ID of another user finds nothing. One row at most.
+ */
+export async function ownedCalendar(
+  db: D1Database,
+  userId: string,
+  calendarId: string,
+): Promise<OwnedCalendar | null> {
+  const row = await db
+    .prepare(
+      `SELECT c.id AS calendarId, c.account_id AS accountId, c.remote_id AS remoteId,
+              a.provider, c.can_edit AS canEdit, c.events_write AS eventsWrite, a.email,
+              a.needs_reconnect AS needsReconnect
+       FROM calendars c JOIN accounts a ON a.id = c.account_id
+       WHERE c.id = ? AND a.user_id = ?`,
+    )
+    .bind(calendarId, userId)
+    .first<
+      Omit<OwnedCalendar, "canEdit" | "eventsWrite" | "needsReconnect"> & {
+        canEdit: number;
+        eventsWrite: number;
+        needsReconnect: number;
+      }
+    >();
+  return row
+    ? {
+        ...row,
+        canEdit: row.canEdit === 1,
+        eventsWrite: row.eventsWrite === 1,
+        needsReconnect: row.needsReconnect === 1,
+      }
+    : null;
 }
 
 const calendarRef = z.strictObject({ accountId: z.string(), calendar: z.string() });
@@ -517,6 +602,17 @@ const eventView = z.strictObject({
 });
 export type EventView = z.infer<typeof eventView>;
 
+/**
+ * An event of `list_events` while the deployment offers event writes: with the ID that
+ * `update_event` and `delete_event` take. A block that slotmirror wrote has none, because no write
+ * may change it.
+ */
+const eventViewWithId = z.strictObject({
+  ...eventView.shape,
+  eventId: z.optional(z.string()),
+});
+export type EventViewWithId = z.infer<typeof eventViewWithId>;
+
 const eventReadError = z.strictObject({
   accountId: z.string(),
   calendar: z.string(),
@@ -542,3 +638,130 @@ export const eventsAnswer = z.strictObject({
   calendarsTruncated: z.boolean(),
 });
 export type EventsAnswer = z.infer<typeof eventsAnswer>;
+
+/** `eventsAnswer` while the deployment offers event writes; see `eventViewWithId`. */
+export const eventsAnswerWithIds = z.strictObject({
+  ...eventsAnswer.shape,
+  events: z.array(eventViewWithId),
+});
+export type EventsAnswerWithIds = z.infer<typeof eventsAnswerWithIds>;
+
+/**
+ * The fields of an event that `get_free_busy` and `find_free_time` read: its times, whether it is
+ * all-day, and how it shows. Null for an event that the user declined.
+ *
+ * A block that slotmirror wrote counts like any event. Its original may lie in a calendar that the
+ * call does not read: one left out by `calendars` or `accounts`, one that failed, or one past the
+ * limit of calendars. Where both are read, the merge joins their times.
+ *
+ * An all-day event carries dates. Its day runs from midnight to midnight in `zone`, the zone of
+ * the answer: the calendar's own zone is not stored.
+ */
+export function availabilityView(event: EventTimes, zone: string): AvailabilityEvent | null {
+  if (event.declined) return null;
+  const parse = (value: string) =>
+    event.allDay
+      ? localInstant(zone, Date.parse(`${value.slice(0, 10)}T00:00:00Z`), 0)
+      : Date.parse(value);
+  return {
+    start: parse(event.start),
+    end: parse(event.end),
+    showAs: event.showAs,
+  };
+}
+
+/** Busy or free stretches in one answer. The rest is cut, and `truncated` says so. */
+export const MAX_AVAILABILITY_INTERVALS = 500;
+
+/** A stretch of time, in ISO 8601 with the offset of the answer's time zone. `end` is exclusive. */
+const intervalView = z.strictObject({ start: z.string(), end: z.string() });
+
+export const freeBusyAnswer = z.strictObject({
+  start: z.string(),
+  end: z.string(),
+  timeZone: z.string(),
+  /** The busy time of all read calendars together, joined where it overlaps or touches. */
+  busy: z.array(intervalView),
+  /** Calendars that could not be read. Their busy time is missing from `busy`. */
+  errors: z.array(eventReadError),
+  /** More busy stretches than one answer lists. */
+  truncated: z.boolean(),
+  /** The user has more source calendars than one call reads; the rest were not read. */
+  calendarsTruncated: z.boolean(),
+});
+export type FreeBusyAnswer = z.infer<typeof freeBusyAnswer>;
+
+export const freeTimeAnswer = z.strictObject({
+  start: z.string(),
+  end: z.string(),
+  timeZone: z.string(),
+  durationMinutes: z.number(),
+  /** Free stretches of at least `durationMinutes` within the working hours, if any were given. */
+  free: z.array(intervalView),
+  /** Calendars that could not be read. Their busy time is missing, so `free` may hold it. */
+  errors: z.array(eventReadError),
+  /** More free stretches than one answer lists. */
+  truncated: z.boolean(),
+  /** The user has more source calendars than one call reads; the rest were not read. */
+  calendarsTruncated: z.boolean(),
+});
+export type FreeTimeAnswer = z.infer<typeof freeTimeAnswer>;
+
+/**
+ * The answers of the tools that change the sync (`src/mcp-sync-control.ts`). They name IDs and
+ * states only, as the audit log does.
+ */
+export const syncRequestAnswer = z.strictObject({
+  /** The accounts that took the request. Their syncs run later, in their own alarms. */
+  requested: z.array(z.string()),
+  /** The accounts that refused the request. The hourly full cycle of the cron syncs them. */
+  failed: z.array(z.string()),
+  /** More accounts have enabled rules than one request starts. */
+  truncated: z.boolean(),
+});
+export type SyncRequestAnswer = z.infer<typeof syncRequestAnswer>;
+
+export const pauseRuleAnswer = z.strictObject({
+  ruleId: z.string(),
+  enabled: z.literal(false),
+  /** False if the rule was paused already. */
+  changed: z.boolean(),
+  copies: z.enum(["kept", "removal_queued", "removal_failed"]),
+});
+export type PauseRuleAnswer = z.infer<typeof pauseRuleAnswer>;
+
+export const resumeRuleAnswer = z.strictObject({
+  ruleId: z.string(),
+  enabled: z.literal(true),
+  /** False if the rule ran already. */
+  changed: z.boolean(),
+  /** The target account took the request for a sync. False if the rule ran already. */
+  syncRequested: z.boolean(),
+});
+export type ResumeRuleAnswer = z.infer<typeof resumeRuleAnswer>;
+
+/**
+ * The answers of the tools that write events (`src/event-writes.ts`). They name IDs only: the
+ * caller sent the content, and an answer never repeats it.
+ */
+export const createEventAnswer = z.strictObject({
+  /** The ID that `update_event` and `delete_event` take. */
+  eventId: z.string(),
+  calendarId: z.string(),
+  /** True if this answer repeats the answer to an earlier call with the same `requestId`. */
+  replayed: z.boolean(),
+});
+export type CreateEventAnswer = z.infer<typeof createEventAnswer>;
+
+export const updateEventAnswer = z.strictObject({
+  eventId: z.string(),
+  replayed: z.boolean(),
+});
+export type UpdateEventAnswer = z.infer<typeof updateEventAnswer>;
+
+export const deleteEventAnswer = z.strictObject({
+  eventId: z.string(),
+  deleted: z.literal(true),
+  replayed: z.boolean(),
+});
+export type DeleteEventAnswer = z.infer<typeof deleteEventAnswer>;

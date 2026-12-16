@@ -5,6 +5,7 @@ import type { AccountSync } from "../src/account-sync";
 import { errorCode } from "../src/audit";
 import { errorFields, stackFrames } from "../src/error-fields";
 import { en } from "../src/i18n/en";
+import { setRuleEnabled } from "../src/rule-control";
 import { runErrorText } from "../src/routes/rules";
 import { DEDUP_PROPERTY_ID, MARKER_PROPERTY_ID } from "../src/sync/graph-events";
 import { inPrecedenceOrder, ruleTagFor } from "../src/sync/plan";
@@ -1005,6 +1006,52 @@ describe("alarm queue", () => {
     await runDurableObjectAlarm(stub);
     expect(graph.tried).toEqual([]);
     expect(await removalsOf(stub)).toBeUndefined();
+  });
+
+  /** A rule with two blocks in its target calendar, its tokens, and its owner. */
+  async function ruleWithBlocks(accountId: string) {
+    const { stub, ruleId } = await setupRule(accountId);
+    await stub.storeTokens(accountId, {
+      refreshToken: "r",
+      accessToken: "a",
+      accessExpiresAt: Date.now() + 3_600_000,
+    });
+    const graph = await partlyStuckGraph(ruleId);
+    const { user } = await signIn("owner@example.com");
+    return { stub, ruleId, graph, user };
+  }
+
+  it("keeps the blocks of a paused rule that a resume turned on before the removal ran", async () => {
+    const { stub, ruleId, graph, user } = await ruleWithBlocks("acc-pause-resume");
+    const paused = await setRuleEnabled(env, user, ruleId, false, { removeCopies: true });
+    expect(paused).toMatchObject({ changed: true, copies: "removal_queued" });
+    const resumed = await setRuleEnabled(env, user, ruleId, true);
+    expect(resumed).toMatchObject({ changed: true, syncRequested: true });
+
+    await runDurableObjectAlarm(stub);
+    expect(graph.tried).toEqual([]);
+    expect(await removalsOf(stub)).toBeUndefined();
+  });
+
+  it("removes the blocks of a paused rule at the first attempt", async () => {
+    const { stub, ruleId, graph, user } = await ruleWithBlocks("acc-pause-only");
+    await setRuleEnabled(env, user, ruleId, false, { removeCopies: true });
+    await runDurableObjectAlarm(stub);
+    expect(graph.tried.sort()).toEqual(["/me/events/gone", "/me/events/stuck"]);
+  });
+
+  it("runs the first attempt of a removal that a request queued again before it stopped the rule", async () => {
+    const { stub, ruleId, graph } = await ruleWithBlocks("acc-removal-requeued");
+    await env.DB.prepare("UPDATE rules SET enabled = 0 WHERE id = ?").bind(ruleId).run();
+    await stub.queueRemoval(ruleId, TARGET_CAL, { ruleStored: true });
+    expect((await removalsOf(stub))?.[0]).toMatchObject({ ruleId, ruleStored: true });
+    // The second request may still be changing the rule, so the rule that runs now proves nothing.
+    await stub.queueRemoval(ruleId, TARGET_CAL);
+    expect((await removalsOf(stub))?.[0]).not.toHaveProperty("ruleStored");
+    await env.DB.prepare("UPDATE rules SET enabled = 1 WHERE id = ?").bind(ruleId).run();
+
+    await runDurableObjectAlarm(stub);
+    expect(graph.tried.sort()).toEqual(["/me/events/gone", "/me/events/stuck"]);
   });
 
   it("treats a stored removal with attempts and no started mark as started", async () => {

@@ -51,6 +51,13 @@ export const calendarsEn = {
   copyCalendar: (name: string) => `Copy ${name}`,
   mainCalendar: "Main",
   mirroredHint: "Only calendars that are on are copied into your other calendars.",
+  /** The section that opens calendars for event writes through the API. */
+  sectionEventsWrite: "Event writes by agents",
+  eventsWriteLabel: "Allow writes in these calendars",
+  openForWrites: (name: string) => `Allow event writes in ${name}`,
+  eventsWriteHint:
+    "A token or app that you allowed to write events can create, change and delete events in the calendars that are on. It cannot invite anyone, and it cannot change events with other attendees, whole series or slotmirror blocks.",
+  eventsWriteNone: "This account cannot write to any of its calendars.",
   noCalendars: "No calendars loaded yet.",
   reload: "Reload calendars",
   bufferBefore: "Buffer before",
@@ -136,6 +143,12 @@ export const calendarsDe: CalendarsMessages = {
   copyCalendar: (name) => `${name} kopieren`,
   mainCalendar: "Hauptkalender",
   mirroredHint: "Nur eingeschaltete Kalender werden in deine anderen Kalender kopiert.",
+  sectionEventsWrite: "Termine schreiben durch Agenten",
+  eventsWriteLabel: "In diesen Kalendern schreiben erlauben",
+  openForWrites: (name) => `Termine schreiben in ${name} erlauben`,
+  eventsWriteHint:
+    "Ein Token oder eine App, der du das Schreiben von Terminen erlaubt hast, kann in eingeschalteten Kalendern Termine anlegen, ändern und löschen. Sie kann niemanden einladen und keine Termine mit anderen Teilnehmenden, ganze Serien oder slotmirror-Blöcke ändern.",
+  eventsWriteNone: "Dieses Konto kann in keinen seiner Kalender schreiben.",
   noCalendars: "Noch keine Kalender geladen.",
   reload: "Kalender neu laden",
   bufferBefore: "Puffer davor",

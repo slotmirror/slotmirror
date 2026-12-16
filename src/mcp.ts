@@ -5,7 +5,13 @@ import { apiMessages, authenticate, callErrorText, invokeOperation, OPERATIONS }
 import type { Operation } from "./api";
 import type { AppEnv } from "./app-env";
 import { APP_NAME } from "./brand";
-import { mcpEnabled, mcpEventsEnabled, setupStatus } from "./config";
+import {
+  mcpEnabled,
+  mcpEventsWriteEnabled,
+  mcpSyncWriteEnabled,
+  permissionOffered,
+  setupStatus,
+} from "./config";
 import { OAUTH_SCOPE, oauthIssuer, resourceMetadataUrl } from "./mcp-oauth";
 import type { Messages } from "./i18n";
 import { can } from "./permissions";
@@ -13,7 +19,9 @@ import { log } from "./telemetry";
 import { buildVersionLabel } from "./version";
 
 /**
- * Read-only MCP server over Streamable HTTP. Each POST gets one JSON answer: no sessions, no SSE.
+ * MCP server over Streamable HTTP. Its tools read, except the sync control tools, which exist only
+ * with MCP_SYNC_WRITE_ENABLED=1, and the event writes, which exist only with
+ * MCP_EVENTS_WRITE_ENABLED=1. Each POST gets one JSON answer: no sessions, no SSE.
  * The protocol is written by hand, as for Graph and Google: the official SDK adds 109 KB gzip to a
  * Worker of 189 KB. It serves both protocol eras, because a request with `_meta` selects 2026-07-28
  * and anything else the `initialize` handshake of older revisions.
@@ -55,7 +63,10 @@ const SERVER_INFO = () => ({ name: APP_NAME, version: buildVersionLabel() ?? "de
 /**
  * The tools the request may see and call. A tool the user may not call does not exist. Both the
  * user's role and the credential decide: a token or app that the user did not allow to read events
- * does not see `list_events`, and neither does any credential without MCP_EVENTS_ENABLED=1.
+ * does not see `list_events`, and neither does any credential without MCP_EVENTS_ENABLED=1. The
+ * same holds for the free/busy tools, `freebusy:read` and MCP_FREEBUSY_ENABLED=1, for the sync
+ * control tools, `sync:write` and MCP_SYNC_WRITE_ENABLED=1, and for the event writes,
+ * `events:write` and MCP_EVENTS_WRITE_ENABLED=1.
  */
 function toolsOf(c: Context<AppEnv>): Operation[] {
   return OPERATIONS.filter((tool) => mayCall(c, tool));
@@ -66,12 +77,21 @@ function mayCall(c: Context<AppEnv>, tool: Operation): boolean {
   const user = c.get("user");
   const credential = c.get("credential");
   if (!user || !credential) throw new Error("the MCP route requires a user and a credential");
-  if (tool.permission === "events:read" && !mcpEventsEnabled(c.env)) return false;
+  if (!permissionOffered(c.env, tool.permission)) return false;
+  // The web pages guard the same change with this permission of the role.
+  if (tool.roleAlsoNeeds && !can(user, tool.roleAlsoNeeds)) return false;
   return can(user, tool.permission, credential);
 }
 
 function messages(c: Context<AppEnv>): Messages["mcp"] {
   return apiMessages(c.req.raw).mcp;
+}
+
+/** The instructions name the writing tools only where the deployment offers them. */
+function instructions(c: Context<AppEnv>): string {
+  const t = messages(c);
+  if (mcpEventsWriteEnabled(c.env)) return t.instructionsWithEventWrites;
+  return mcpSyncWriteEnabled(c.env) ? t.instructionsWithSync : t.instructions;
 }
 
 function rpcError(
@@ -287,14 +307,23 @@ function toolList(c: Context<AppEnv>) {
     title: t.titles[tool.name],
     description: t.tools[tool.name],
     inputSchema: tool.inputSchema,
-    outputSchema: tool.outputSchema,
-    annotations: {
-      readOnlyHint: true,
-      destructiveHint: false,
-      idempotentHint: true,
-      // The tool reads the calendars at the providers, not only the deployment's database.
-      openWorldHint: tool.source !== "d1",
-    },
+    outputSchema: ((mcpEventsWriteEnabled(c.env) && tool.withEventWrites) || tool).outputSchema,
+    annotations: tool.write
+      ? {
+          readOnlyHint: false,
+          destructiveHint: tool.write.destructive,
+          idempotentHint: tool.write.idempotent,
+          // The change reaches the calendars at the providers: an event write at once, a sync
+          // control change in the accounts' alarms.
+          openWorldHint: true,
+        }
+      : {
+          readOnlyHint: true,
+          destructiveHint: false,
+          idempotentHint: true,
+          // The tool reads the calendars at the providers, not only the deployment's database.
+          openWorldHint: tool.source !== "d1",
+        },
   }));
 }
 
@@ -313,7 +342,7 @@ async function modern(c: Context<AppEnv>, message: Message) {
     return modernResult(c, id, {
       supportedVersions: VERSIONS,
       capabilities: { tools: {} },
-      instructions: messages(c).instructions,
+      instructions: instructions(c),
       ttlMs: CACHE_TTL_MS,
       // The instructions follow Accept-Language, so a cache shared across clients must not reuse them.
       cacheScope: "private",
@@ -347,7 +376,7 @@ async function legacy(c: Context<AppEnv>, message: Message) {
           : LEGACY_VERSIONS[0],
       capabilities: { tools: {} },
       serverInfo: SERVER_INFO(),
-      instructions: messages(c).instructions,
+      instructions: instructions(c),
     });
   }
   if (method === "ping") return legacyResult(c, id, {});

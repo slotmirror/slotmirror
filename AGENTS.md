@@ -21,42 +21,49 @@ pnpm suite             # scenario suite against the simulated calendars, see sui
 pnpm knip              # dead code report (warn mode in CI)
 pnpm cf-typegen        # regenerate worker-configuration.d.ts after changing wrangler.jsonc
 pnpm openapi:generate  # rewrite src/api/openapi.json after changing the operation catalog
-pnpm cli:types         # rewrite cli/src/client/api.gen.ts after changing src/api/openapi.json
+pnpm cli:types         # rewrite cli/src/client/api.gen.ts after changing src/api/openapi-all-writes.json
 ```
 
 Local secrets live in `.dev.vars` (copy `.dev.vars.example`). Never commit `.dev.vars`.
 
 ## Layout
 
-| Path                              | Content                                                                           |
-| --------------------------------- | --------------------------------------------------------------------------------- |
-| `src/index.tsx`                   | Hono app: middleware, pages, webhooks, cron handler                               |
-| `src/routes/`                     | Route groups (OAuth in `auth.tsx`)                                                |
-| `src/api/operations.ts`           | The operation catalog: each API read once, with permission, schemas and handler   |
-| `src/api/authenticate.ts`         | Bearer authentication for every API: personal tokens and OAuth access tokens      |
-| `src/api/rest.ts`                 | Read-only REST API `/api/v1`: one GET route per operation, problem+json errors    |
-| `src/api/errors.ts`, `invoke.ts`  | Error catalog and call path (limits, row count) that MCP and REST share           |
-| `src/api/openapi.ts`              | OpenAPI 3.1 document from the catalog; `openapi:generate` writes `openapi.json`   |
-| `cli/`                            | The `slotmirror` CLI on the REST API; `cli/src/client/` is the typed client (SDK) |
-| `src/mcp.ts`, `src/read-model.ts` | Read-only MCP endpoint: protocol, and the fields that tools may show              |
-| `src/permissions.ts`              | Actions, roles and credentials as a permitkit policy; `can` decides through it    |
-| `src/api-tokens.ts`               | Personal API tokens: hashes, expiry, the daily limit of tool calls                |
-| `src/mcp-oauth.ts`                | OAuth for MCP: metadata, client registration, codes, grants, signed access tokens |
-| `src/account-sync.ts`             | `AccountSync` Durable Object, one per connected account: tokens, mappings, alarms |
-| `src/telemetry.ts`                | Logger, spans and request context behind a port; adapters in `src/runtime/`       |
-| `src/error-fields.ts`             | What a log may hold of an error: name, safe code and message, stack frames        |
-| `src/offboarding.ts`              | Removing accounts and users: rule holds, jobs, retirement                         |
-| `src/cleanup.ts`                  | Tombstones of offboarding jobs: end state and the blocks left per calendar        |
-| `src/providers/`                  | Microsoft Graph and Google Calendar clients, plain `fetch`                        |
-| `src/access.ts`, `src/users.ts`   | Orgs, users, roles, access policy                                                 |
-| `src/i18n/`                       | Message catalogs. `en.ts` defines the shape; every locale must match it           |
-| `src/pages/`                      | Server-rendered Hono JSX pages                                                    |
-| `migrations/`                     | D1 migrations (registry: orgs, users, accounts, calendars, rules, runs)           |
-| `test/`                           | Vitest tests with `@cloudflare/vitest-plugin`                                     |
-| `suite/`                          | Scenario suite: frozen list in `v1/`, own oracle, drivers. Not in the Worker      |
-| `public/`                         | Static sources: CSS, scripts, fonts, icons. Served via `dist/public`              |
-| `scripts/asset-manifest*.mjs`     | Asset build: minify, hashed names, `dist/public`, manifest                        |
-| `design/`                         | Logo and design assets                                                            |
+| Path                              | Content                                                                                                           |
+| --------------------------------- | ----------------------------------------------------------------------------------------------------------------- |
+| `src/index.tsx`                   | Hono app: middleware, pages, webhooks, cron handler                                                               |
+| `src/routes/`                     | Route groups (OAuth in `auth.tsx`)                                                                                |
+| `src/api/operations.ts`           | The operation catalog: each API read once, with permission, schemas and handler                                   |
+| `src/api/authenticate.ts`         | Bearer authentication for every API: personal tokens and OAuth access tokens                                      |
+| `src/api/rest.ts`                 | REST API `/api/v1`: GET per read, the write's own method per write, problem+json                                  |
+| `src/api/errors.ts`, `invoke.ts`  | Error catalog and call path (limits, row count) that MCP and REST share                                           |
+| `src/api/openapi.ts`              | OpenAPI 3.1 documents, one per write flag set; `openapi:generate` writes all four                                 |
+| `cli/`                            | The `slotmirror` CLI (npm package `slotmirror`, Node 22+, no dependencies); `cli/src/client/` is the typed client |
+| `src/mcp.ts`, `src/read-model.ts` | MCP endpoint: protocol, and the fields that tools may show                                                        |
+| `src/mcp-sync-control.ts`         | MCP tools that change the sync: trigger_sync, pause_rule, resume_rule                                             |
+| `src/event-writes.ts`             | create_event, update_event, delete_event: arguments, calendar opt-in, audit                                       |
+| `src/event-write-ledger.ts`       | Replay records of event writes (24 h per `requestId`) and the write request shape                                 |
+| `src/event-write-cap.ts`          | The daily cap of event writes per user in `api_usage`                                                             |
+| `src/rule-control.ts`             | Pause, resume and sync requests, for the rules page and the sync control tools                                    |
+| `src/permissions.ts`              | Actions, roles and credentials as a permitkit policy; `can` decides through it                                    |
+| `src/availability.ts`             | Free/busy and free time from event times: pure, no I/O                                                            |
+| `src/mcp-availability.ts`         | MCP tools `get_free_busy` and `find_free_time`: arguments, reads, answers                                         |
+| `src/api-tokens.ts`               | Personal API tokens: hashes, expiry, the daily limit of tool calls                                                |
+| `src/mcp-oauth.ts`                | OAuth for MCP: metadata, client registration, codes, grants, signed access tokens                                 |
+| `src/account-sync.ts`             | `AccountSync` Durable Object, one per connected account: tokens, mappings, alarms                                 |
+| `src/telemetry.ts`                | Logger, spans and request context behind a port; adapters in `src/runtime/`                                       |
+| `src/error-fields.ts`             | What a log may hold of an error: name, safe code and message, stack frames                                        |
+| `src/offboarding.ts`              | Removing accounts and users: rule holds, jobs, retirement                                                         |
+| `src/cleanup.ts`                  | Tombstones of offboarding jobs: end state and the blocks left per calendar                                        |
+| `src/providers/`                  | Microsoft Graph and Google Calendar clients, plain `fetch`                                                        |
+| `src/access.ts`, `src/users.ts`   | Orgs, users, roles, access policy                                                                                 |
+| `src/i18n/`                       | Message catalogs. `en.ts` defines the shape; every locale must match it                                           |
+| `src/pages/`                      | Server-rendered Hono JSX pages                                                                                    |
+| `migrations/`                     | D1 migrations (registry: orgs, users, accounts, calendars, rules, runs)                                           |
+| `test/`                           | Vitest tests with `@cloudflare/vitest-plugin`                                                                     |
+| `suite/`                          | Scenario suite: frozen list in `v1/`, own oracle, drivers. Not in the Worker                                      |
+| `public/`                         | Static sources: CSS, scripts, fonts, icons. Served via `dist/public`                                              |
+| `scripts/asset-manifest*.mjs`     | Asset build: minify, hashed names, `dist/public`, manifest                                                        |
+| `design/`                         | Logo and design assets                                                                                            |
 
 ## Rules
 
@@ -76,16 +83,31 @@ Local secrets live in `.dev.vars` (copy `.dev.vars.example`). Never commit `.dev
 - **Migrations are additive.** Add tables and columns. Do not drop or rename anything. Do not add
   `NOT NULL` without a default. The previous Worker must run on the new schema, because migrations
   run before the code and do not run backward. See `website/src/content/docs/docs/updating.md`.
-- **The MCP endpoint is read-only.** Its tools read D1 only, except `list_events`
-  (`src/mcp-events.ts`): it reads calendars through each account's `AccountSync` instance
-  (`readCompareEvents`), never with a token or provider call of its own, and only for a credential
-  whose user allowed events while `MCP_EVENTS_ENABLED=1`. It takes the user from the bearer token,
-  never from a cookie or an argument. Name each field in `src/read-model.ts`; never pass on a row, `rules.options`
+- **MCP and the REST API read by default. A write needs its own scope (`sync:write` or
+  `events:write`). Writes never touch blocks that slotmirror wrote, except a pause that removes the
+  copies of its own rule.** The read tools read D1 only, except `list_events` (`src/mcp-events.ts`) and
+  `get_free_busy` and `find_free_time` (`src/mcp-availability.ts`): they read calendars through each
+  account's `AccountSync` instance (`readCompareEvents`, `readEventTimes`), never with a token or
+  provider call of their own. `list_events` reads only for a credential whose user allowed events
+  while `MCP_EVENTS_ENABLED=1`. The free/busy tools read only for a credential whose user allowed
+  free/busy or events while `MCP_FREEBUSY_ENABLED=1`, and answer with times only. The sync control
+  tools (`src/mcp-sync-control.ts`) exist only with `MCP_SYNC_WRITE_ENABLED=1`. They write D1
+  through the functions that the rules page calls, and ask the target account's `AccountSync`
+  instance for a sync or a removal; no provider call runs in the request. The event writes
+  (`src/event-writes.ts`) exist only with `MCP_EVENTS_WRITE_ENABLED=1` and `MCP_EVENTS_ENABLED=1`,
+  for a credential with `events:write`, and only in a calendar whose owner opened it on the
+  Calendars page (`calendars.events_write`; never settable through the API). An update or a delete
+  takes its calendar from the signed event ID, and the Worker checks that calendar's opt-in before
+  it asks the account's `AccountSync` (`writeEvent`); the provider call runs there, in `client()`.
+  They never send attendees, never change a series master, an event with attendees or a block, keep
+  their IDs out of `rememberWrites()`, and audit IDs and times only. The endpoint takes the user
+  from the bearer token, never from a cookie or an argument. Name each field in `src/read-model.ts`; never pass on a row, `rules.options`
   or an audit `detail`. Every query has an upper bound: D1 refuses all queries of a deployment at its
   daily limit, also those of the sync. Tool calls are charged with the rows they read
   (`src/d1-rows.ts`). Tool handlers hold no SQL: each query is a function in `src/read-model.ts`,
-  `src/api-tokens.ts`, `src/audit.ts` or `src/mcp-oauth.ts` (OAuth clients and grants), so that a
-  later hosting adapter can replace D1.
+  `src/api-tokens.ts`, `src/audit.ts`, `src/mcp-oauth.ts` (OAuth clients and grants) or
+  `src/rule-control.ts` (pause, resume and sync requests), so that a later hosting adapter can
+  replace D1.
 - **Recurring events are read per occurrence** (Graph `calendarView`, Google `singleEvents=true`).
   Never sync series masters.
 - **Provider calls go through `client()` in `AccountSync`.** It runs them one at a time, because

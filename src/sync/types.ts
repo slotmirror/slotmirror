@@ -35,7 +35,21 @@ export interface SourceEvent {
   body: string;
   /** True if the event is a block that slotmirror wrote itself. Such events are never mirrored. */
   isMirror: boolean;
+  /**
+   * The provider's ID of this event or occurrence, which an event write addresses. Not part of the
+   * block content: a rule never copies it. Absent in events of the simulated calendars.
+   */
+  providerEventId?: string;
 }
+
+/**
+ * What free/busy needs of a source event: its times and how it shows. No subject, location, body
+ * or category, so that a free/busy read carries no content out of the account's instance.
+ */
+export type EventTimes = Pick<
+  SourceEvent,
+  "start" | "end" | "allDay" | "showAs" | "declined" | "isMirror"
+>;
 
 /** The content a block in the target calendar should have. */
 export interface BlockContent {

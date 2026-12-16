@@ -1,11 +1,13 @@
 import * as z from "zod/mini";
 import { detailLevelResolver, type DetailLevel } from "./detail-policy";
 import { accountSync } from "./durable";
+import { encodeEventId } from "./event-id";
 import {
   readEventSources,
   type EventReadError,
   type EventSource,
   type EventsAnswer,
+  type EventsAnswerWithIds,
   type EventView,
 } from "./read-model";
 import { isoFromTime } from "./sync/iso-time";
@@ -35,8 +37,8 @@ export const MAX_EVENTS = 500;
 /** The longest window of one call. A month of a busy calendar takes a few provider pages. */
 export const MAX_WINDOW_DAYS = 31;
 const MAX_QUERY_LENGTH = 200;
-const MAX_FILTER_ITEMS = 25;
-const MAX_FILTER_LENGTH = 320;
+export const MAX_FILTER_ITEMS = 25;
+export const MAX_FILTER_LENGTH = 320;
 const DAY_MS = 86_400_000;
 
 const DATE = /^(\d{4})-(\d{2})-(\d{2})$/;
@@ -484,7 +486,8 @@ function realDate(year: string, month: string, day: string): number {
     : Number.NaN;
 }
 
-const filterList = z
+/** The `accounts` and `calendars` filters, the same for every tool that reads events. */
+export const filterList = z
   .array(z.string().check(z.maxLength(MAX_FILTER_LENGTH)))
   .check(z.maxLength(MAX_FILTER_ITEMS));
 
@@ -552,7 +555,9 @@ export const LIST_EVENTS_INPUT_SCHEMA = {
 /** Why the arguments of a call were refused. The MCP route turns it into a tool error. */
 export type ListEventsProblem = "arguments" | "time" | "zone" | "window";
 
-export type ListEventsResult = { ok: EventsAnswer } | { problem: ListEventsProblem };
+export type ListEventsResult =
+  | { ok: EventsAnswer | EventsAnswerWithIds }
+  | { problem: ListEventsProblem };
 
 /** Check the arguments before any read: a refused call costs no query. */
 export function parseListEventsInput(
@@ -560,18 +565,27 @@ export function parseListEventsInput(
 ): { ok: ListEventsInput } | { problem: ListEventsProblem } {
   const parsed = listEventsInput.safeParse(raw);
   if (!parsed.success) return { problem: "arguments" };
-  const input = parsed.data;
+  const problem = windowArgumentsProblem(parsed.data);
+  return problem ? { problem } : { ok: parsed.data };
+}
+
+/**
+ * The problem of the window arguments that every tool that reads events takes, or null: `start`
+ * and `end` must have the form of a date or a date and time with an offset, `timeZone` must be a
+ * zone that Intl knows. Whether the times exist and the window fits is for `windowOf`.
+ */
+export function windowArgumentsProblem(
+  input: Pick<ListEventsInput, "start" | "end" | "timeZone">,
+): "time" | "zone" | null {
   for (const value of [input.start, input.end]) {
-    if (value !== undefined && !DATE.test(value) && !DATE_TIME.test(value)) {
-      return { problem: "time" };
-    }
+    if (value !== undefined && !DATE.test(value) && !DATE_TIME.test(value)) return "time";
   }
-  if (input.timeZone !== undefined && !isTimeZone(input.timeZone)) return { problem: "zone" };
-  return { ok: input };
+  if (input.timeZone !== undefined && !isTimeZone(input.timeZone)) return "zone";
+  return null;
 }
 
 /** An instant from a checked argument. A date is midnight in `zone`. NaN if it is no real time. */
-function instantOf(value: string, zone: string): number {
+export function instantOf(value: string, zone: string): number {
   const date = DATE.exec(value);
   if (date) {
     const day = realDate(date[1] as string, date[2] as string, date[3] as string);
@@ -604,7 +618,7 @@ export function windowOf(
   input: Pick<ListEventsInput, "start" | "end">,
   zone: string,
   now: number,
-): { start: number; end: number } | { problem: ListEventsProblem } {
+): { start: number; end: number } | { problem: "time" | "window" } {
   let start = input.start === undefined ? undefined : instantOf(input.start, zone);
   let end = input.end === undefined ? undefined : instantOf(input.end, zone);
   if (Number.isNaN(start) || Number.isNaN(end)) return { problem: "time" };
@@ -641,17 +655,30 @@ export function localIso(zone: string, instant: number): string {
   return `${wall}${sign}${hh}:${mm}`;
 }
 
-type CalendarRead =
-  | { source: EventSource; events: SourceEvent[] }
+export type CalendarRead<Event = SourceEvent> =
+  | { source: EventSource; events: Event[] }
   | { source: EventSource; error: EventReadError };
 
-/** One calendar's events, or why they could not be read. Never throws. */
-async function readCalendar(
-  env: Env,
+/** One read of the account's instance, as `readCompareEvents` and `readEventTimes` answer. */
+export type InstanceRead<Event> =
+  | { kind: "events"; events: Event[] }
+  | { kind: "throttled"; retryAfterMs: number }
+  | { kind: "unavailable" };
+
+/** The tools that read calendars. A failed read logs under the tool's name. */
+export type ReadingTool = "list_events" | "get_free_busy" | "find_free_time";
+
+/**
+ * One calendar's events, or why they could not be read. Never throws. `read` asks the account's
+ * instance: the comparison read waits out a provider penalty without a call, so that an agent
+ * never extends the penalty that the sync waits for, and shares the instance's short source cache.
+ */
+export async function readCalendar<Event>(
   source: EventSource,
-  window: { start: Date; end: Date },
-): Promise<CalendarRead> {
-  const failure = (code: EventReadError["code"], retryAfterMs?: number): CalendarRead => ({
+  tool: ReadingTool,
+  read: () => Promise<InstanceRead<Event>>,
+): Promise<CalendarRead<Event>> {
+  const failure = (code: EventReadError["code"], retryAfterMs?: number): CalendarRead<Event> => ({
     source,
     error: {
       accountId: source.accountId,
@@ -663,19 +690,25 @@ async function readCalendar(
   // The sync does not read such an account either; a provider call would fail on its token.
   if (source.needsReconnect) return failure("reconnect");
   try {
-    // The comparison read waits out a provider penalty without a call, so that an agent never
-    // extends the penalty that the sync waits for, and shares the instance's short source cache.
-    const read = await accountSync(env, source.accountId).readCompareEvents(
-      source.remoteId,
-      window,
-      carrier(),
-    );
-    if (read.kind === "throttled") return failure("throttled", read.retryAfterMs);
-    if (read.kind === "unavailable") return failure("gone");
-    return { source, events: read.events };
+    const outcome = await read();
+    if (outcome.kind === "throttled") return failure("throttled", outcome.retryAfterMs);
+    if (outcome.kind === "unavailable") return failure("gone");
+    return { source, events: outcome.events };
   } catch (error) {
-    log.error("mcp.list_events_read_failed", { accountId: source.accountId }, error);
+    logReadFailed(tool, source.accountId, error);
     return failure("failed");
+  }
+}
+
+/** Each tool logs a failed read under its own name, so that a search for the tool finds it. */
+function logReadFailed(tool: ReadingTool, accountId: string, error: unknown): void {
+  switch (tool) {
+    case "list_events":
+      return log.error("mcp.list_events_read_failed", { accountId }, error);
+    case "get_free_busy":
+      return log.error("mcp.get_free_busy_read_failed", { accountId }, error);
+    case "find_free_time":
+      return log.error("mcp.find_free_time_read_failed", { accountId }, error);
   }
 }
 
@@ -717,12 +750,17 @@ function sortKey(event: SourceEvent, zone: string): number {
  * Run `list_events` for a user with checked input. `db` is the counting database of the call, so
  * that the query of the source calendars is charged; the reads through the Durable Objects cost
  * no D1 rows.
+ *
+ * With `withIds`, while the deployment offers event writes, each listed event that is not a block
+ * carries the `eventId` that `update_event` and `delete_event` take. The IDs are signed for this
+ * user only, after the cut to `MAX_EVENTS`.
  */
 export async function listEvents(
   env: Env,
   userId: string,
   input: ListEventsInput,
   now = Date.now(),
+  withIds = false,
 ): Promise<ListEventsResult> {
   const {
     sources,
@@ -737,14 +775,20 @@ export async function listEvents(
 
   const range = { start: new Date(window.start), end: new Date(window.end) };
   // Instances of different accounts read in parallel; each instance queues its own calls.
-  const reads = await Promise.all(sources.map((source) => readCalendar(env, source, range)));
+  const reads = await Promise.all(
+    sources.map((source) =>
+      readCalendar(source, "list_events", () =>
+        accountSync(env, source.accountId).readCompareEvents(source.remoteId, range, carrier()),
+      ),
+    ),
+  );
 
   // The agent counts as outside the org: an org account's events show at most what a rule from
   // it to an external account may copy.
   const levelFor = detailLevelResolver(env);
   const external = { email: "", tenantId: null };
   const query = input.query?.trim().toLowerCase() ?? "";
-  const found: { key: number; view: EventView }[] = [];
+  const found: { key: number; view: EventView; ref: { calendarId: string; id?: string } }[] = [];
   const errors: EventReadError[] = [];
   for (const read of reads) {
     if ("error" in read) {
@@ -761,17 +805,41 @@ export async function listEvents(
         const shown = `${view.title ?? ""}\n${view.location ?? ""}`.toLowerCase();
         if (!shown.includes(query)) continue;
       }
-      found.push({ key: sortKey(event, zone), view });
+      found.push({
+        key: sortKey(event, zone),
+        view,
+        // A block never gets an ID: no write may change it.
+        ref: {
+          calendarId: source.calendarId,
+          ...(event.isMirror ? {} : { id: event.providerEventId }),
+        },
+      });
     }
   }
   // Stable: events with the same start keep the order of accounts and calendars.
   found.sort((a, b) => a.key - b.key || Number(b.view.allDay) - Number(a.view.allDay));
+  const listed = found.slice(0, MAX_EVENTS);
+  const events = withIds
+    ? await Promise.all(
+        listed.map(async ({ view, ref }) =>
+          ref.id === undefined
+            ? view
+            : {
+                ...view,
+                eventId: await encodeEventId(env.SESSION_SECRET, userId, {
+                  calendarId: ref.calendarId,
+                  providerEventId: ref.id,
+                }),
+              },
+        ),
+      )
+    : listed.map((item) => item.view);
   return {
     ok: {
       start: localIso(zone, window.start),
       end: localIso(zone, window.end),
       timeZone: zone,
-      events: found.slice(0, MAX_EVENTS).map((item) => item.view),
+      events,
       errors,
       truncated: found.length > MAX_EVENTS,
       calendarsTruncated,

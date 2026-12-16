@@ -32,6 +32,12 @@ const EXPECTED: Record<Action, [boolean, boolean, boolean]> = {
   "mcp:write": [false, false, false],
   // The role allows it; the credential and MCP_EVENTS_ENABLED decide too (`scopePermissions`).
   "events:read": [false, true, true],
+  // The role allows it; the credential decides too. No deployment flag: answers hold times only.
+  "freebusy:read": [false, true, true],
+  // The role allows it; the credential and MCP_SYNC_WRITE_ENABLED decide too.
+  "sync:write": [false, true, true],
+  // The role allows it; the credential, MCP_EVENTS_WRITE_ENABLED and the calendar decide too.
+  "events:write": [false, true, true],
   "users:read": [false, false, true],
   "users:manage": [false, false, true],
   "org:audit": [false, false, true],
@@ -79,16 +85,90 @@ describe("can", () => {
     expect(allows("admin", "off", "read", "events:read")).toBe(false);
     expect(allows("admin", "off", "read events", "events:read")).toBe(true);
     expect(allows("member", "off", "read events", "mcp:read")).toBe(false);
+    expect(allows("admin", "off", "read", "freebusy:read")).toBe(false);
+    expect(allows("admin", "off", "read freebusy", "freebusy:read")).toBe(true);
+    expect(allows("admin", "off", "read freebusy", "events:read")).toBe(false);
+    expect(allows("admin", "off", "read events", "freebusy:read")).toBe(true);
+    expect(allows("member", "off", "read freebusy", "freebusy:read")).toBe(false);
     // A credential carries only MCP actions, also for an admin.
     expect(allows("admin", "all", "read events", "users:read")).toBe(false);
     expect(allows("admin", "all", "read events", "mcp:write")).toBe(false);
+    // A read never grants a write: only the sync scope does.
+    expect(allows("admin", "all", "read", "sync:write")).toBe(false);
+    expect(allows("admin", "all", "read events", "sync:write")).toBe(false);
+    expect(allows("admin", "all", "read sync", "sync:write")).toBe(true);
+    expect(allows("admin", "all", "mcp:read mcp:sync", "sync:write")).toBe(true);
+    expect(allows("member", "off", "read sync", "sync:write")).toBe(false);
+    // The sync scope grants no read beyond its own: events stay a choice of their own.
+    expect(allows("admin", "all", "read sync", "events:read")).toBe(false);
+    // A credential with the sync scope still carries no web action, such as rules:write.
+    expect(allows("admin", "all", "read sync", "rules:write")).toBe(false);
+    // Event writes come only from their own word or scope, never from a read or the sync scope.
+    expect(allows("admin", "all", "read events", "events:write")).toBe(false);
+    expect(allows("admin", "all", "read sync", "events:write")).toBe(false);
+    expect(allows("admin", "all", "mcp:read mcp:events mcp:sync", "events:write")).toBe(false);
+    expect(allows("admin", "all", "read events:write", "events:write")).toBe(true);
+    expect(allows("admin", "all", "mcp:read mcp:events:write", "events:write")).toBe(true);
+    expect(allows("member", "all", "read events:write", "events:write")).toBe(true);
+    expect(allows("member", "off", "read events:write", "events:write")).toBe(false);
+    // The write scope grants no read of events and no sync control.
+    expect(allows("admin", "all", "read events:write", "events:read")).toBe(false);
+    expect(allows("admin", "all", "read events:write", "sync:write")).toBe(false);
   });
 
   it("reads the permissions of a stored scope", () => {
     expect(scopePermissions(["read"])).toEqual(["mcp:read"]);
-    expect(scopePermissions(["read", "events"])).toEqual(["mcp:read", "events:read"]);
-    expect(scopePermissions(["mcp:read", "mcp:events"])).toEqual(["mcp:read", "events:read"]);
+    expect(scopePermissions(["read", "events"])).toEqual([
+      "mcp:read",
+      "events:read",
+      "freebusy:read",
+    ]);
+    expect(scopePermissions(["mcp:read", "mcp:events"])).toEqual([
+      "mcp:read",
+      "events:read",
+      "freebusy:read",
+    ]);
+    expect(scopePermissions(["read", "freebusy"])).toEqual(["mcp:read", "freebusy:read"]);
+    expect(scopePermissions(["mcp:read", "mcp:freebusy"])).toEqual(["mcp:read", "freebusy:read"]);
+    expect(scopePermissions(["read", "freebusy", "events"])).toEqual([
+      "mcp:read",
+      "events:read",
+      "freebusy:read",
+    ]);
+    expect(scopePermissions(["read", "sync"])).toEqual(["mcp:read", "sync:write"]);
+    expect(scopePermissions(["mcp:read", "mcp:sync"])).toEqual(["mcp:read", "sync:write"]);
+    expect(scopePermissions(["read", "events", "sync"])).toEqual([
+      "mcp:read",
+      "events:read",
+      "freebusy:read",
+      "sync:write",
+    ]);
+    // Free/busy and sync control are independent: neither implies the other.
+    expect(scopePermissions(["read", "freebusy", "sync"])).toEqual([
+      "mcp:read",
+      "freebusy:read",
+      "sync:write",
+    ]);
+    expect(scopePermissions(["mcp:read", "mcp:freebusy", "mcp:sync"])).toEqual([
+      "mcp:read",
+      "freebusy:read",
+      "sync:write",
+    ]);
+    expect(scopePermissions(["sync"])).toEqual(["sync:write"]);
+    expect(scopePermissions(["read", "events", "events:write"])).toEqual([
+      "mcp:read",
+      "events:read",
+      "freebusy:read",
+      "events:write",
+    ]);
+    expect(scopePermissions(["mcp:read", "mcp:events:write"])).toEqual([
+      "mcp:read",
+      "events:write",
+    ]);
+    // Neither the bare word "write" nor a prefix of the scope carries event writes.
+    expect(scopePermissions(["events:wri", "mcp:events:writes"])).toEqual([]);
     expect(scopePermissions(["write"])).toEqual([]);
+    expect(scopePermissions(["mcp:write"])).toEqual([]);
   });
 
   it("reads an unknown stored setting as off", () => {
@@ -160,9 +240,17 @@ describe("route needs", () => {
         "GET /api/v1/accounts",
         "GET /api/v1/calendars",
         "GET /api/v1/events",
+        "GET /api/v1/free-time",
+        "GET /api/v1/freebusy",
         "GET /api/v1/openapi.json",
         "GET /api/v1/rules",
         "GET /api/v1/status",
+        "POST /api/v1/rules/:ruleId/pause",
+        "POST /api/v1/rules/:ruleId/resume",
+        "POST /api/v1/sync",
+        "POST /api/v1/events",
+        "PATCH /api/v1/events/:eventId",
+        "DELETE /api/v1/events/:eventId",
         "GET /.well-known/oauth-authorization-server",
         "GET /.well-known/oauth-protected-resource",
         "GET /.well-known/oauth-protected-resource/mcp",
@@ -182,8 +270,16 @@ describe("route needs", () => {
         "GET /api/v1/accounts",
         "GET /api/v1/calendars",
         "GET /api/v1/events",
+        "GET /api/v1/free-time",
+        "GET /api/v1/freebusy",
         "GET /api/v1/rules",
         "GET /api/v1/status",
+        "POST /api/v1/rules/:ruleId/pause",
+        "POST /api/v1/rules/:ruleId/resume",
+        "POST /api/v1/sync",
+        "POST /api/v1/events",
+        "PATCH /api/v1/events/:eventId",
+        "DELETE /api/v1/events/:eventId",
         "POST /mcp",
         "POST /oauth/token",
       ].sort(),

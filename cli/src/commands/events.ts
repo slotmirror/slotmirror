@@ -1,18 +1,7 @@
 import type { OptionValues } from "../args.ts";
 import type { ListEventsParameters } from "../client/index.ts";
-import { orDash, plain, table } from "../table.ts";
-import { defineCommand } from "./command.ts";
-
-/** A time of the answer for the table: the date of an all-day event, else date and minutes. */
-function shortTime(value: string): string {
-  return /^\d{4}-\d{2}-\d{2}$/.test(value) ? value : value.slice(0, 16).replace("T", " ");
-}
-
-const string = (value: OptionValues[string]): string | undefined =>
-  typeof value === "string" ? value : undefined;
-
-const list = (value: OptionValues[string]): string[] | undefined =>
-  Array.isArray(value) ? value : undefined;
+import { orDash, plain, shortTime, table } from "../table.ts";
+import { defineCommand, list, string } from "./command.ts";
 
 /** The query parameters of `/events` from the options. The API checks every value. */
 export function eventParameters(values: OptionValues): ListEventsParameters {
@@ -77,7 +66,9 @@ export const events = defineCommand({
   call: (client, values) => client.listEvents(eventParameters(values)),
   render: (answer) => {
     const header = `Events from ${answer.start} to ${answer.end} (${answer.timeZone})`;
+    const withIds = answer.events.some((event) => event.eventId !== undefined);
     const rows = answer.events.map((event) => [
+      ...(withIds ? [orDash(event.eventId)] : []),
       shortTime(event.start),
       shortTime(event.end),
       event.account,
@@ -105,7 +96,19 @@ export const events = defineCommand({
         header,
         ...(rows.length === 0
           ? ["No events."]
-          : table(["START", "END", "ACCOUNT", "CALENDAR", "TITLE", "SHOW AS", "NOTES"], rows)),
+          : table(
+              [
+                ...(withIds ? ["EVENT ID"] : []),
+                "START",
+                "END",
+                "ACCOUNT",
+                "CALENDAR",
+                "TITLE",
+                "SHOW AS",
+                "NOTES",
+              ],
+              rows,
+            )),
       ],
       notes,
     };

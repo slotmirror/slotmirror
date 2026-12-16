@@ -244,11 +244,17 @@ pnpm wrangler d1 execute DB --remote --command "UPDATE users SET refused_subject
 
 ## MCP server
 
-slotmirror has an optional, read-only MCP server at `/mcp`. Agents can read accounts, rules, and the
-state of the last sync run. By default it reads no calendars and shows no event content. Set `MCP_ENABLED=1`.
+slotmirror has an optional MCP server at `/mcp`. By default, agents can only read accounts, rules,
+and the state of the last sync run. By default it reads no calendars and shows no event content. Set `MCP_ENABLED=1`.
 With `MCP_EVENTS_ENABLED=1` as well, a user can allow a token or app to call `list_events`: their
 events across all source calendars, with private events reduced to their times and slotmirror's
 own blocks left out.
+With `MCP_SYNC_WRITE_ENABLED=1`, off by default, a user can also allow a token or app to start a
+sync and to pause or resume a rule.
+With `MCP_EVENTS_WRITE_ENABLED=1` and `MCP_EVENTS_ENABLED=1`, off by default, a user can allow a
+token or app to create, change and delete events, only in calendars that the user opens for it on
+the **Calendars** page. It never invites anyone, and it refuses events with other attendees, whole
+series and slotmirror's own blocks.
 Clients such as Claude connect with your sign-in over OAuth; scripts use a personal token from
 **API tokens**. Tokens and connections last at most 90 days. See the
 [MCP documentation](https://slotmirror.com/docs/mcp/).

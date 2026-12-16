@@ -189,6 +189,70 @@ export function mcpEventsEnabled(
   return mcpEnabled(env) && env?.MCP_EVENTS_ENABLED === "1";
 }
 
+/**
+ * The MCP tools `get_free_busy` and `find_free_time` and the choice to allow them exist only with
+ * MCP_FREEBUSY_ENABLED=1 and MCP_ENABLED=1. Without it, no credential reads free/busy times, also
+ * one that a user allowed while it was on, or one with event access.
+ */
+export function mcpFreeBusyEnabled(
+  env: { MCP_ENABLED?: string; MCP_FREEBUSY_ENABLED?: string } | undefined,
+): boolean {
+  return mcpEnabled(env) && env?.MCP_FREEBUSY_ENABLED === "1";
+}
+
+/**
+ * The writing MCP tools and REST routes (`trigger_sync`, `pause_rule`, `resume_rule`) and the choice
+ * to allow them exist only with MCP_SYNC_WRITE_ENABLED=1 and MCP_ENABLED=1. Without it, no credential
+ * writes, also one that a user allowed while it was on.
+ */
+export function mcpSyncWriteEnabled(
+  env: { MCP_ENABLED?: string; MCP_SYNC_WRITE_ENABLED?: string } | undefined,
+): boolean {
+  return mcpEnabled(env) && env?.MCP_SYNC_WRITE_ENABLED === "1";
+}
+
+/**
+ * The MCP tools `create_event`, `update_event` and `delete_event`, their REST routes and the choice
+ * to allow them exist only with MCP_EVENTS_WRITE_ENABLED=1, MCP_EVENTS_ENABLED=1 and MCP_ENABLED=1.
+ * Without it, no credential writes events, also one that a user allowed while it was on.
+ */
+export function mcpEventsWriteEnabled(
+  env:
+    | { MCP_ENABLED?: string; MCP_EVENTS_ENABLED?: string; MCP_EVENTS_WRITE_ENABLED?: string }
+    | undefined,
+): boolean {
+  return mcpEventsEnabled(env) && env?.MCP_EVENTS_WRITE_ENABLED === "1";
+}
+
+/**
+ * Event writes that one user may start per day (UTC), through MCP and REST together. A write that
+ * failed counts, because the provider may have changed the event. A refusal, a provider throttle, a
+ * needed reconnect and a replay of a `requestId` do not: nothing changed at the provider.
+ */
+export const EVENT_WRITES_PER_DAY = 100;
+
+/**
+ * Whether the deployment offers the tools that need `permission`. Event reads, free/busy reads,
+ * sync writes and event writes each have their own flag; every other tool exists whenever MCP
+ * does.
+ */
+export function permissionOffered(
+  env: {
+    MCP_ENABLED?: string;
+    MCP_EVENTS_ENABLED?: string;
+    MCP_FREEBUSY_ENABLED?: string;
+    MCP_SYNC_WRITE_ENABLED?: string;
+    MCP_EVENTS_WRITE_ENABLED?: string;
+  },
+  permission: string,
+): boolean {
+  if (permission === "events:read") return mcpEventsEnabled(env);
+  if (permission === "freebusy:read") return mcpFreeBusyEnabled(env);
+  if (permission === "sync:write") return mcpSyncWriteEnabled(env);
+  if (permission === "events:write") return mcpEventsWriteEnabled(env);
+  return true;
+}
+
 export type Provider = "microsoft" | "google";
 
 /** Product names stay untranslated. */

@@ -29,6 +29,17 @@ import {
 } from "./providers/calendar-client";
 import { clientCredentials, oauthClient } from "./providers/oauth-clients";
 import { TokenError, type TokenResponse } from "./providers/oauth-token";
+import { EventWriteRefused } from "./providers/event-write";
+import { claimEventWrite, returnEventWrite } from "./event-write-cap";
+import {
+  EVENT_WRITES_KEY,
+  liveRecords,
+  replayOf,
+  type EventWriteOutcome,
+  type EventWriteRequest,
+  type WriteDone,
+  type WriteRecords,
+} from "./event-write-ledger";
 import {
   blocksAtEdge,
   claimsFrom,
@@ -92,7 +103,7 @@ import {
   type BatchResult,
 } from "./sync/throttle";
 import { carrier, log, resumeRequest, startRequest, type Carrier } from "./telemetry";
-import type { ExistingBlock, SourceEvent, SyncPlan } from "./sync/types";
+import type { EventTimes, ExistingBlock, SourceEvent, SyncPlan } from "./sync/types";
 import { decryptJson, encryptJson } from "./token-crypto";
 import { detailLevelFor } from "./detail-policy";
 import { accountSync } from "./durable";
@@ -346,6 +357,19 @@ const RENEW_BEFORE_MS = 24 * 60 * 60 * 1000;
  */
 const THROTTLED_UNTIL_KEY = "throttledUntil";
 
+/**
+ * The outcome of an event write that threw. Each outcome but "failed" says that the provider
+ * changed nothing.
+ */
+function eventWriteFailure(error: unknown): Exclude<EventWriteOutcome, { done: WriteDone }> {
+  if (error instanceof EventWriteRefused) return { refused: error.code };
+  if (error instanceof PenaltyActive) return { throttled: error.retryAfterMs };
+  const delay = throttleDelayMs(error);
+  if (delay !== null) return { throttled: delay };
+  if (error instanceof TokenError && RECONNECT_CODES.has(error.code)) return { reconnect: true };
+  return { failed: true };
+}
+
 /** A comparison read reached the provider queue during a penalty; it made no provider call. */
 class PenaltyActive extends Error {
   constructor(readonly retryAfterMs: number) {
@@ -358,6 +382,11 @@ export type CompareRead =
   | { kind: "events"; events: SourceEvent[] }
   | { kind: "throttled"; retryAfterMs: number }
   | { kind: "unavailable" };
+
+/** A comparison read reduced to the times of its events, see `readEventTimes`. */
+export type TimesRead =
+  | { kind: "events"; events: EventTimes[] }
+  | Exclude<CompareRead, { kind: "events" }>;
 
 /**
  * Durable Object storage prefix of start markers, `runStarted:<ruleId>:<runId>`. A real run writes
@@ -515,6 +544,12 @@ interface Removal {
   /** Set if an offboarding queued the job. The job then ends with an entry in the audit log. */
   offboarding?: OffboardingProgress;
   /**
+   * The request that queued the job stopped the rule in D1 before, so even the first attempt reads
+   * the rule. A request that queues the job again without this clears it: it may still be changing
+   * the rule.
+   */
+  ruleStored?: true;
+  /**
    * How often a request queued this job again. A step that read the rule from D1 compares this,
    * so that it does not act on a read older than the request. The next step starts from 0. A trim
    * never reads this, so it never counts.
@@ -651,6 +686,8 @@ export class AccountSync extends DurableObject<Env> {
   private sourceCache = new Map<string, { at: number; events: Promise<SourceEvent[]> }>();
   /** The last queued provider call. See `client()`. */
   private providerQueue: Promise<unknown> = Promise.resolve();
+  /** The event writes that this instance runs now, by request key, with their input hash. */
+  private runningWrites = new Map<string, string>();
   /**
    * Provider reads of this instance so far. A step compares the count before and after its reads;
    * see `batchBudget`. Reads of a request during the step count too: they leave fewer batches.
@@ -1499,6 +1536,30 @@ export class AccountSync extends DurableObject<Env> {
     });
   }
 
+  /**
+   * The comparison read, reduced to the times of the events, for `get_free_busy` and
+   * `find_free_time`. Subject, location, body and categories stay in this instance.
+   */
+  async readEventTimes(
+    remoteCalendarId: string,
+    window: { start: Date; end: Date },
+    from?: Carrier,
+  ): Promise<TimesRead> {
+    const read = await this.readCompareEvents(remoteCalendarId, window, from);
+    if (read.kind !== "events") return read;
+    return {
+      kind: "events",
+      events: read.events.map(({ start, end, allDay, showAs, declined, isMirror }) => ({
+        start,
+        end,
+        allDay,
+        showAs,
+        declined,
+        isMirror,
+      })),
+    };
+  }
+
   /** Milliseconds left of the current provider penalty, or 0. */
   private async penaltyLeft(): Promise<number> {
     const until = (await this.ctx.storage.get<number>(THROTTLED_UNTIL_KEY)) ?? 0;
@@ -1541,6 +1602,145 @@ export class AccountSync extends DurableObject<Env> {
         return { throttled: { message: error.message, waitMs } };
       }
     });
+  }
+
+  /**
+   * Write one event of this account for the API (`src/event-writes.ts`). The Worker checked the
+   * user, the credential and the calendar's opt-in; this instance runs the parts that need its
+   * state, in this order:
+   * 1. A request with a key that finished within 24 hours answers as it did then, at no cost. A key
+   *    with other input, or one whose first call still runs, is refused.
+   * 2. The write claims one of the user's daily event writes.
+   * 3. The provider call runs in the queue of `client()`, and respects a provider penalty. The
+   *    client refuses a block (marker, or an ID that a rule of this instance wrote within the last
+   *    minutes), a series master, an event with attendees and a cancelled one.
+   * A write of the API is no block: its ID stays out of `rememberWrites()`, so that a change
+   * notification for it reaches the rules that read this calendar as a source.
+   */
+  async writeEvent(request: EventWriteRequest, from?: Carrier): Promise<EventWriteOutcome> {
+    return this.inRequest(from, async () => {
+      const now = Date.now();
+      const { requestKey } = request;
+      // Read and mark in one turn of storage calls, so that a parallel call with the same key
+      // sees the mark.
+      if (requestKey) {
+        const records = liveRecords(
+          await this.ctx.storage.get<WriteRecords>(EVENT_WRITES_KEY),
+          now,
+        );
+        const seen = replayOf(records, requestKey, request.input);
+        if (seen.kind === "replay") return { done: seen.done, replayed: true };
+        if (seen.kind !== "new") return { conflict: seen.kind };
+        // A write that waits long in the provider queue outlives its stored record. This instance
+        // still runs it, and a record that stayed behind after a restart has no entry here.
+        const running = this.runningWrites.get(requestKey);
+        if (running !== undefined)
+          return { conflict: running === request.input ? "running" : "reused" };
+        records[requestKey] = { input: request.input, at: now };
+        this.runningWrites.set(requestKey, request.input);
+        try {
+          await this.ctx.storage.put(EVENT_WRITES_KEY, records);
+        } catch (error) {
+          this.runningWrites.delete(requestKey);
+          throw error;
+        }
+      }
+      try {
+        return await this.writeClaimed(request, now);
+      } finally {
+        if (requestKey) this.runningWrites.delete(requestKey);
+      }
+    });
+  }
+
+  private async writeClaimed(request: EventWriteRequest, now: number): Promise<EventWriteOutcome> {
+    const { requestKey } = request;
+    const day = new Date(now).toISOString().slice(0, 10);
+    if (!(await claimEventWrite(this.env.DB, request.userId, day))) {
+      await this.forgetWriteRecord(requestKey);
+      return { limit: true };
+    }
+    let done: WriteDone;
+    try {
+      done = await this.runEventWrite(request);
+    } catch (error) {
+      await this.forgetWriteRecord(requestKey);
+      const outcome = eventWriteFailure(error);
+      // Nothing changed at the provider: the claim goes back.
+      if (!("failed" in outcome)) await returnEventWrite(this.env.DB, request.userId, day);
+      else log.error("events.write_failed", { operation: request.write.kind }, error);
+      return outcome;
+    }
+    if (requestKey) {
+      const records = liveRecords(
+        await this.ctx.storage.get<WriteRecords>(EVENT_WRITES_KEY),
+        Date.now(),
+      );
+      records[requestKey] = { input: request.input, at: now, done };
+      await this.ctx.storage.put(EVENT_WRITES_KEY, records);
+    }
+    return { done, replayed: false };
+  }
+
+  private async forgetWriteRecord(requestKey: string | undefined): Promise<void> {
+    if (!requestKey) return;
+    const records = (await this.ctx.storage.get<WriteRecords>(EVENT_WRITES_KEY)) ?? {};
+    delete records[requestKey];
+    await this.ctx.storage.put(EVENT_WRITES_KEY, records);
+  }
+
+  /** The provider call of `writeEvent`. Throws what the client throws. */
+  private async runEventWrite(request: EventWriteRequest): Promise<WriteDone> {
+    const readsBefore = this.providerReads;
+    const client = await this.client({ respectPenalty: true });
+    // A block that a rule of this instance wrote in the last minutes, known without a provider
+    // call. The marker on the event is the other signal, read by the client.
+    const isOwnBlock = async (providerEventId: string) =>
+      Object.hasOwn(await this.recentWrites(), providerEventId);
+    // Outlook fixes the time of an all-day event: it takes the mailbox zone, or UTC.
+    const zoneFor = async (allDay: boolean | undefined): Promise<string> => {
+      if (!allDay) return "UTC";
+      const lookup = await this.allDayZone(
+        client,
+        request.mailbox,
+        this.providerReads - readsBefore,
+      );
+      if (lookup.waitMs !== undefined) throw new PenaltyActive(lookup.waitMs);
+      return lookup.zone ?? "UTC";
+    };
+    const { write } = request;
+    switch (write.kind) {
+      case "create": {
+        if (!client.createEvent || !request.requestKey) throw new Error("create is not available");
+        const zone = await zoneFor(write.fields.allDay);
+        // The provider key holds the arguments too. After the record of a requestId expires, a
+        // reuse with other arguments must not meet the first event at Google.
+        const created = await client.createEvent(
+          request.remoteCalendarId,
+          write.fields,
+          `${request.requestKey}\u0000${request.input}`,
+          zone,
+        );
+        return { providerEventId: created.id };
+      }
+      case "update": {
+        if (!client.updateEvent) throw new Error("update is not available");
+        const zone = await zoneFor(write.changes.times?.allDay);
+        const updated = await client.updateEvent(
+          request.remoteCalendarId,
+          write.providerEventId,
+          write.changes,
+          isOwnBlock,
+          zone,
+        );
+        return { providerEventId: updated.id };
+      }
+      case "delete": {
+        if (!client.deleteEvent) throw new Error("delete is not available");
+        await client.deleteEvent(request.remoteCalendarId, write.providerEventId, isOwnBlock);
+        return { deleted: true };
+      }
+    }
   }
 
   /** Local load tests only: replace this account's simulated events. */
@@ -2180,11 +2380,11 @@ export class AccountSync extends DurableObject<Env> {
   async queueRemoval(
     ruleId: string,
     remoteCalendarId: string,
-    { trim = false }: { trim?: boolean } = {},
+    { trim = false, ruleStored = false }: { trim?: boolean; ruleStored?: boolean } = {},
     from?: Carrier,
   ): Promise<void> {
     return this.inRequest(from, async () => {
-      await this.queueRemovals([{ ruleId, remoteCalendarId }], { trim });
+      await this.queueRemovals([{ ruleId, remoteCalendarId }], { trim, ruleStored });
     });
   }
 
@@ -2194,11 +2394,16 @@ export class AccountSync extends DurableObject<Env> {
    * that is queued already, or repeated in `rules`, is not added twice. With `offboarding`, a job
    * reports its result to that owner, also a job that was queued already. A job that was queued
    * already counts this call, see `Removal.requeued`. The tombstone learns of the job last, so that
-   * a failed D1 step leaves a job with its alarm, and the request fails.
+   * a failed D1 step leaves a job with its alarm, and the request fails. With `ruleStored`, the
+   * caller stopped the rules in D1 before this call, see `Removal.ruleStored`.
    */
   async queueRemovals(
     rules: { ruleId: string; remoteCalendarId: string }[],
-    { trim = false, offboarding }: { trim?: boolean; offboarding?: OffboardingOwner } = {},
+    {
+      trim = false,
+      offboarding,
+      ruleStored = false,
+    }: { trim?: boolean; offboarding?: OffboardingOwner; ruleStored?: boolean } = {},
     from?: Carrier,
   ): Promise<void> {
     return this.inRequest(from, async () => {
@@ -2211,18 +2416,21 @@ export class AccountSync extends DurableObject<Env> {
         remoteCalendarId,
         attempts: 0,
         ...(trim ? { trim: true as const } : {}),
+        ...(ruleStored && !trim ? { ruleStored: true as const } : {}),
         ...progress,
       }));
       await this.updateQueue<Removal>(REMOVAL_QUEUE_KEY, (queue) => {
-        const next = queue.map((queued) =>
-          jobs.some((job) => sameRemoval(queued, job))
-            ? {
-                ...queued,
-                ...(queued.offboarding ? {} : progress),
-                ...(queued.trim ? {} : { requeued: (queued.requeued ?? 0) + 1 }),
-              }
-            : queued,
-        );
+        const next = queue.map((queued) => {
+          if (!jobs.some((job) => sameRemoval(queued, job))) return queued;
+          const { ruleStored: stored, ...rest } = queued;
+          return {
+            ...rest,
+            // Both requests stored their change first, or the job waits for its second attempt.
+            ...(stored && ruleStored ? { ruleStored: true as const } : {}),
+            ...(queued.offboarding ? {} : progress),
+            ...(queued.trim ? {} : { requeued: (queued.requeued ?? 0) + 1 }),
+          };
+        });
         for (const job of jobs) {
           if (!next.some((queued) => sameRemoval(queued, job))) next.push(job);
         }
@@ -2508,7 +2716,9 @@ export class AccountSync extends DurableObject<Env> {
     // A later attempt can come hours later. If the rule runs again by then, for example after a
     // group direction went back to busy with the same rule ID, its blocks are wanted again. Only
     // the first attempt skips this check: it runs right after the request that queued it, which
-    // may still be changing the rule. A job of an offboarding never ends here. Its rule can run
+    // may still be changing the rule. A job whose request stopped the rule before it queued the
+    // job checks at its first attempt too, so that a resume before the alarm keeps the blocks
+    // (`ruleStored`). A job of an offboarding never ends here. Its rule can run
     // because of another request, and that job ends only with its result. Blocks of a rule that
     // runs after all come back with the next full cycle. A retiring account skips the check too:
     // its rules may still be enabled until the request deletes them, and its blocks must go. A
@@ -2516,7 +2726,7 @@ export class AccountSync extends DurableObject<Env> {
     if (
       !job.trim &&
       job.offboarding === undefined &&
-      (job.started === true || job.attempts > 0) &&
+      (job.started === true || job.attempts > 0 || job.ruleStored === true) &&
       !(await this.retiring()) &&
       (await this.ruleWritesAgain(job))
     ) {

@@ -130,7 +130,13 @@ export function accountVersion(state: EditorState, id: string): string | null {
     account.colorChosen ? account.color : "auto",
     JSON.stringify(account.workHours),
     JSON.stringify(account.sourceOptions),
-    ...sorted(account.calendars.map((calendar) => `${calendar.id}:${calendar.isSource ? 1 : 0}`)),
+    // A calendar open for event writes adds a mark; one without keeps the version it had before.
+    ...sorted(
+      account.calendars.map(
+        (calendar) =>
+          `${calendar.id}:${calendar.isSource ? 1 : 0}${calendar.eventsWrite ? ":w" : ""}`,
+      ),
+    ),
     ...sorted(
       state.rules
         .filter((entry) => entry.from === id || entry.to === id)

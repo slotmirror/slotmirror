@@ -11,7 +11,7 @@ import {
 } from "../src/offboarding";
 import { groupActivity } from "../src/pages/next/activity";
 import { changeEntries, clockFor, exposureText, type OpenLevel } from "../src/pages/next/describe";
-import { BASE, signIn } from "./helpers";
+import { BASE, signIn, withinOneDay } from "./helpers";
 
 // The second cold privacy review of 2026-11-21: a disconnected account, ends beyond the scan of
 // later rows, copies left after a failed removal, windows over several days, capped levels.
@@ -56,8 +56,9 @@ async function retime(userIds: string[], start: number): Promise<Map<number, str
   )
     .bind(...userIds)
     .all<{ id: number }>();
+  const first = withinOneDay(start, Math.max(results.length - 1, 0) * 60_000);
   const times = new Map(
-    results.map((row, index) => [row.id, new Date(start + index * 60_000).toISOString()]),
+    results.map((row, index) => [row.id, new Date(first + index * 60_000).toISOString()]),
   );
   for (let index = 0; index < results.length; index += 100) {
     await env.DB.batch(

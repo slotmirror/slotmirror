@@ -1,11 +1,17 @@
 import { createExecutionContext, waitOnExecutionContext } from "cloudflare:test";
 import { env, exports } from "cloudflare:workers";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { loadEditorState, setDirection } from "../src/editor";
+import {
+  EditorConflict,
+  loadEditorState,
+  setCalendarEventsWrite,
+  setDirection,
+} from "../src/editor";
 import { de } from "../src/i18n/de";
 import { en } from "../src/i18n/en";
 import worker from "../src/index";
 import { bufferAffected, hoursAffected } from "../src/next-calendars";
+import { accountVersion } from "../src/versions";
 import { BASE, countingEnv, signIn } from "./helpers";
 
 /** Two calendars of one user. `created_at` fixes the order, which is the order of the page. */
@@ -889,5 +895,163 @@ describe("disconnect step in the calendar panel", () => {
     );
     expect(foreign.status).toBe(302);
     expect(foreign.headers.get("location")).toBe("/");
+  });
+});
+
+describe("opening calendars for event writes", () => {
+  const writes = { ...env, MCP_EVENTS_WRITE_ENABLED: "1" };
+
+  async function fetchWith(environment: Env, path: string, cookie: string, body?: URLSearchParams) {
+    const ctx = createExecutionContext();
+    const response = await worker.fetch(
+      new Request(`${BASE}${path}`, {
+        method: body ? "POST" : "GET",
+        redirect: "manual",
+        headers: { cookie, "content-type": "application/x-www-form-urlencoded" },
+        body,
+      }),
+      environment,
+      ctx,
+    );
+    await waitOnExecutionContext(ctx);
+    return response;
+  }
+
+  async function opened(userId: string) {
+    const { results } = await env.DB.prepare(
+      `SELECT c.id FROM calendars c JOIN accounts a ON a.id = c.account_id
+       WHERE a.user_id = ? AND c.events_write = 1 ORDER BY c.id`,
+    )
+      .bind(userId)
+      .all<{ id: string }>();
+    return results.map((row) => row.id);
+  }
+
+  it("shows one switch per writable calendar, closed, only while the deployment offers writes", async () => {
+    const { cookie, z } = await setup("ncal-w-page");
+    await env.DB.prepare("UPDATE calendars SET can_edit = 0 WHERE id = ?").bind(`${z}-side`).run();
+    const html = await (await fetchWith(writes, `/calendars?c=${z}`, cookie)).text();
+    expect(html).toContain("Event writes by agents");
+    expect(html).toContain(`name="eventsWrite" value="${z}-cal"`);
+    // The side calendar is read-only for the account: no switch.
+    expect(html).not.toContain(`name="eventsWrite" value="${z}-side"`);
+    expect(html).not.toMatch(/name="eventsWrite"[^>]*checked/);
+    const off = await (await fetchWith(env, `/calendars?c=${z}`, cookie)).text();
+    // Control: the panel is drawn, only the section is not.
+    expect(off).toContain('name="sourceShown"');
+    expect(off).not.toContain('name="eventsWrite"');
+    const german = await (
+      await worker.fetch(
+        new Request(`${BASE}/calendars?c=${z}`, {
+          headers: { cookie, "accept-language": "de" },
+        }),
+        writes,
+        createExecutionContext(),
+      )
+    ).text();
+    expect(german).toContain("Termine schreiben durch Agenten");
+  });
+
+  it("opens and closes a writable calendar of the owner, never a read-only one", async () => {
+    const { user, cookie, z } = await setup("ncal-w-save");
+    await env.DB.prepare("UPDATE calendars SET can_edit = 0 WHERE id = ?").bind(`${z}-side`).run();
+    const body = panelForm(z, {});
+    body.append("eventsWriteShown", `${z}-cal`);
+    body.append("eventsWriteShown", `${z}-side`);
+    body.append("eventsWrite", `${z}-cal`);
+    body.append("eventsWrite", `${z}-side`);
+    expect((await fetchWith(writes, `/calendars/${z}`, cookie, body)).status).toBe(303);
+    expect(await opened(user.id)).toEqual([`${z}-cal`]);
+    const account = (await stateOf(user.id)).accounts.find((entry) => entry.id === z);
+    expect(account?.calendars.find((c) => c.id === `${z}-cal`)?.eventsWrite).toBe(true);
+
+    const close = panelForm(z, {});
+    close.append("eventsWriteShown", `${z}-cal`);
+    expect((await fetchWith(writes, `/calendars/${z}`, cookie, close)).status).toBe(303);
+    expect(await opened(user.id)).toEqual([]);
+  });
+
+  it("audits each opening and closing with the calendar ID only", async () => {
+    const { user, z } = await setup("ncal-w-audit");
+    await env.DB.prepare("UPDATE calendars SET can_edit = 0 WHERE id = ?").bind(`${z}-side`).run();
+    await setCalendarEventsWrite(env, user, `${z}-cal`, true);
+    // No change, no row: the calendar is open already, and the read-only one never opens.
+    await setCalendarEventsWrite(env, user, `${z}-cal`, true);
+    await setCalendarEventsWrite(env, user, `${z}-side`, true);
+    await setCalendarEventsWrite(env, user, `${z}-cal`, false);
+    const { results } = await env.DB.prepare(
+      `SELECT kind, user_id AS userId, detail FROM audit_events
+       WHERE account_id = ? AND kind LIKE 'calendar_writes_%' ORDER BY id`,
+    )
+      .bind(z)
+      .all<{ kind: string; userId: string; detail: string }>();
+    expect(results).toEqual([
+      { kind: "calendar_writes_opened", userId: user.id, detail: `{"calendarId":"${z}-cal"}` },
+      { kind: "calendar_writes_closed", userId: user.id, detail: `{"calendarId":"${z}-cal"}` },
+    ]);
+  });
+
+  it("keeps a calendar closed if its audit row cannot be written", async () => {
+    const { user, z } = await setup("ncal-w-atomic");
+    await env.DB.exec(
+      "CREATE TRIGGER fail_write_audit BEFORE INSERT ON audit_events " +
+        "WHEN NEW.kind = 'calendar_writes_opened' " +
+        "BEGIN SELECT RAISE(ABORT, 'audit refused'); END",
+    );
+    try {
+      await expect(setCalendarEventsWrite(env, user, `${z}-cal`, true)).rejects.toThrow();
+    } finally {
+      await env.DB.exec("DROP TRIGGER fail_write_audit");
+    }
+    expect(await opened(user.id)).toEqual([]);
+    // Control: without the failing trigger the same call opens the calendar.
+    await setCalendarEventsWrite(env, user, `${z}-cal`, true);
+    expect(await opened(user.id)).toEqual([`${z}-cal`]);
+  });
+
+  it("never opens a read-only calendar, also when called past the page", async () => {
+    const { user, z } = await setup("ncal-w-direct");
+    await env.DB.prepare("UPDATE calendars SET can_edit = 0 WHERE id = ?").bind(`${z}-side`).run();
+    const owner = user;
+    await setCalendarEventsWrite(env, owner, `${z}-side`, true);
+    await expect(setCalendarEventsWrite(env, owner, `${z}-side`, true, true)).rejects.toThrow(
+      EditorConflict,
+    );
+    // Control: the writable calendar opens through the same call.
+    await setCalendarEventsWrite(env, owner, `${z}-cal`, true);
+    expect(await opened(user.id)).toEqual([`${z}-cal`]);
+  });
+
+  it("ignores the switches while the deployment does not offer writes", async () => {
+    const { user, cookie, z } = await setup("ncal-w-off");
+    const body = panelForm(z, {});
+    body.append("eventsWriteShown", `${z}-cal`);
+    body.append("eventsWrite", `${z}-cal`);
+    expect((await fetchWith(env, `/calendars/${z}`, cookie, body)).status).toBe(303);
+    expect(await opened(user.id)).toEqual([]);
+  });
+
+  it("does not open a calendar of another user", async () => {
+    const { user, z } = await setup("ncal-w-own");
+    const { cookie } = await signIn("ncal-w-other@org.example");
+    const body = panelForm(z, {});
+    body.append("eventsWriteShown", `${z}-cal`);
+    body.append("eventsWrite", `${z}-cal`);
+    expect((await fetchWith(writes, `/calendars/${z}`, cookie, body)).status).toBe(404);
+    expect(await opened(user.id)).toEqual([]);
+  });
+
+  it("changes the version of the account when a calendar opens, and restores it when it closes", async () => {
+    const { user, z } = await setup("ncal-w-version");
+    const before = accountVersion(await stateOf(user.id), z);
+    await env.DB.prepare("UPDATE calendars SET events_write = 1 WHERE id = ?")
+      .bind(`${z}-cal`)
+      .run();
+    const open = accountVersion(await stateOf(user.id), z);
+    await env.DB.prepare("UPDATE calendars SET events_write = 0 WHERE id = ?")
+      .bind(`${z}-cal`)
+      .run();
+    expect(open).not.toBe(before);
+    expect(accountVersion(await stateOf(user.id), z)).toBe(before);
   });
 });

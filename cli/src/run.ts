@@ -7,9 +7,21 @@ import {
   type Fetch,
   type SlotmirrorClient,
 } from "./client/index.ts";
-import { COMMANDS, type Command } from "./commands/index.ts";
-import { TOKEN_VARIABLE, URL_VARIABLE, type CredentialStore } from "./credentials.ts";
+import { COMMANDS, UsageError, type Command } from "./commands/index.ts";
+import {
+  CredentialError,
+  TOKEN_VARIABLE,
+  URL_VARIABLE,
+  type Credentials,
+  type CredentialStore,
+} from "./credentials.ts";
 import { EXIT, PROBLEM_EXIT } from "./exit-codes.ts";
+import {
+  isSessionCommand,
+  runSession,
+  SESSION_COMMANDS,
+  type SessionPorts,
+} from "./login/index.ts";
 import { plain } from "./table.ts";
 import { VERSION } from "./version.ts";
 
@@ -24,6 +36,12 @@ export interface RunDependencies {
   fetch?: Fetch;
   stdout(text: string): void;
   stderr(text: string): void;
+  /** The text of a file, for `--body-file`. Without it, a command that needs a file exits 2. */
+  readFile?(path: string): Promise<string>;
+  /** The text of standard input, for `--body-file -`. */
+  readStdin?(): Promise<string>;
+  /** The ports of `login` and `logout`. Without them, both exit 2. */
+  session?: SessionPorts;
 }
 
 const GLOBAL_OPTIONS: OptionSpecs = {
@@ -33,14 +51,17 @@ const GLOBAL_OPTIONS: OptionSpecs = {
 };
 
 function usage(): string[] {
-  const width = Math.max(...COMMANDS.map((command) => command.name.length));
+  const all = [...SESSION_COMMANDS, ...COMMANDS];
+  const width = Math.max(...all.map((command) => command.name.length));
   return [
     "Usage: slotmirror <command> [options]",
     "",
-    "Reads a slotmirror deployment through its REST API. Nothing is changed.",
+    "Reads and, where the deployment offers it, changes a slotmirror deployment through its REST API.",
+    "The commands that change something are marked (writes). They need a token that you allowed",
+    "to write, and a deployment with the matching flag.",
     "",
     "Commands:",
-    ...COMMANDS.map((command) => `  ${command.name.padEnd(width)}  ${command.summary}`),
+    ...all.map((command) => `  ${command.name.padEnd(width)}  ${command.summary}`),
     "",
     "Options:",
     ...optionHelp(GLOBAL_OPTIONS),
@@ -49,14 +70,17 @@ function usage(): string[] {
     `  ${URL_VARIABLE}    Address of the deployment, for example https://sync.example.com`,
     `  ${TOKEN_VARIABLE}  Personal API token, from "API tokens" in slotmirror`,
     "",
+    `Without ${TOKEN_VARIABLE}, the command uses the sign-in of \`slotmirror login\`.`,
+    "",
     "Run `slotmirror <command> --help` for the options of a command.",
   ];
 }
 
 function commandUsage(command: Command): string[] {
   const own = Object.keys(command.options).length > 0;
+  const positionals = command.positionals.map((name) => ` <${name}>`).join("");
   return [
-    `Usage: slotmirror ${command.name}${own ? " [options]" : ""} [--json]`,
+    `Usage: slotmirror ${command.name}${positionals}${own ? " [options]" : ""} [--json]`,
     "",
     `${command.summary}.`,
     "",
@@ -71,15 +95,31 @@ const lines = (text: readonly string[]): string => `${text.map(plain).join("\n")
 const withNewline = (body: string): string => (body.endsWith("\n") ? body : `${body}\n`);
 
 /** The text and exit code of an error. With `--json`, an API problem goes to stdout as sent. */
-function report(error: ApiError, json: boolean, origin: string, deps: RunDependencies): number {
+function report(
+  error: ApiError,
+  json: boolean,
+  origin: string,
+  credentials: Credentials,
+  command: Command,
+  deps: RunDependencies,
+): number {
   switch (error.kind) {
     case "problem": {
       if (json) deps.stdout(withNewline(error.body));
       const wait =
         error.retryAfterSeconds === undefined ? "" : ` Try again in ${error.retryAfterSeconds} s.`;
-      const hint = error.problem.code === "unauthorized" ? ` Check ${TOKEN_VARIABLE}.` : "";
-      deps.stderr(`slotmirror: ${plain(error.problem.detail)}${wait}${hint}\n`);
-      const { code } = error.problem;
+      const { code, reason } = error.problem;
+      const refusal = isErrorCode(code) ? command.refusals[code] : undefined;
+      const hint =
+        code === "unauthorized"
+          ? credentials.source === "login"
+            ? ` Run \`slotmirror login --url ${origin}\` again.`
+            : ` Check ${TOKEN_VARIABLE}.`
+          : refusal === undefined
+            ? ""
+            : ` ${refusal}`;
+      const why = reason === undefined ? "" : ` (${plain(reason)})`;
+      deps.stderr(`slotmirror: ${plain(error.problem.detail)}${why}${wait}${hint}\n`);
       return isErrorCode(code) ? PROBLEM_EXIT[code] : EXIT.unknownProblem;
     }
     case "network":
@@ -101,10 +141,33 @@ function report(error: ApiError, json: boolean, origin: string, deps: RunDepende
   }
 }
 
+/** The command whose name, one word or more, starts the line. The longest name wins. */
+function commandOf(argv: readonly string[]): { command: Command; rest: string[] } | undefined {
+  let found: { command: Command; words: number } | undefined;
+  for (const command of COMMANDS) {
+    const words = command.name.split(" ");
+    const matches = words.every((word, index) => argv[index] === word);
+    if (matches && (!found || words.length > found.words)) found = { command, words: words.length };
+  }
+  return found && { command: found.command, rest: argv.slice(found.words) };
+}
+
+async function readSource(source: string, deps: RunDependencies): Promise<string> {
+  const read = source === "-" ? deps.readStdin?.bind(deps) : deps.readFile?.bind(deps, source);
+  if (!read) throw new UsageError("This command line cannot read a file or standard input.");
+  try {
+    return await read();
+  } catch (error) {
+    const reason = error instanceof Error ? error.message : String(error);
+    throw new UsageError(`Cannot read ${source === "-" ? "standard input" : source}: ${reason}`);
+  }
+}
+
 export async function run(argv: readonly string[], deps: RunDependencies): Promise<number> {
-  const [name, ...rest] = argv;
-  const command = COMMANDS.find((candidate) => candidate.name === name);
-  if (!command) {
+  const [name] = argv;
+  if (isSessionCommand(name)) return runSession(name, argv.slice(1), deps.session, deps);
+  const matched = commandOf(argv);
+  if (!matched) {
     const global = parseArgs(argv, GLOBAL_OPTIONS);
     if (global.ok && global.values["version"] && global.positionals.length === 0) {
       deps.stdout(`${VERSION}\n`);
@@ -119,10 +182,14 @@ export async function run(argv: readonly string[], deps: RunDependencies): Promi
     return EXIT.usage;
   }
 
-  const parsed = parseArgs(rest, { ...command.options, ...GLOBAL_OPTIONS });
-  if (!parsed.ok || parsed.positionals.length > 0) {
+  const { command } = matched;
+  const parsed = parseArgs(matched.rest, { ...command.options, ...GLOBAL_OPTIONS });
+  const expected = command.positionals.length;
+  if (!parsed.ok || (!parsed.values["help"] && parsed.positionals.length !== expected)) {
     const message = parsed.ok
-      ? `Unexpected argument "${plain(parsed.positionals[0] ?? "")}".`
+      ? parsed.positionals.length > expected
+        ? `Unexpected argument "${plain(parsed.positionals[expected] ?? "")}".`
+        : `Missing argument <${command.positionals[parsed.positionals.length]}>.`
       : plain(parsed.message);
     deps.stderr(
       `slotmirror ${command.name}: ${message} Run \`slotmirror ${command.name} --help\`.\n`,
@@ -138,14 +205,29 @@ export async function run(argv: readonly string[], deps: RunDependencies): Promi
     return EXIT.ok;
   }
 
-  const { url, token } = await deps.credentials.read();
+  let credentials: Credentials;
+  try {
+    credentials = await deps.credentials.read();
+  } catch (error) {
+    if (!(error instanceof CredentialError)) throw error;
+    deps.stderr(`slotmirror: ${plain(error.message)}\n`);
+    return error.exitCode;
+  }
+  const { url, token } = credentials;
+  const unreadable = credentials.keychainSkipped
+    ? " The keychain could not be read in this session, so it may hold a sign-in that is not used."
+    : "";
   if (!url) {
-    deps.stderr(`slotmirror: set ${URL_VARIABLE} to the address of the deployment.\n`);
+    deps.stderr(
+      `slotmirror: set ${URL_VARIABLE} to the address of the deployment, or run ` +
+        `\`slotmirror login --url <address>\`.${unreadable}\n`,
+    );
     return EXIT.usage;
   }
   if (!token) {
     deps.stderr(
-      `slotmirror: set ${TOKEN_VARIABLE} to a personal API token from "API tokens" in slotmirror.\n`,
+      `slotmirror: set ${TOKEN_VARIABLE} to a personal API token from "API tokens" in slotmirror, ` +
+        `or run \`slotmirror login\`.${unreadable}\n`,
     );
     return PROBLEM_EXIT.unauthorized;
   }
@@ -171,8 +253,20 @@ export async function run(argv: readonly string[], deps: RunDependencies): Promi
   }
 
   const json = parsed.values["json"] === true;
-  const outcome = await command.execute(client, parsed.values);
-  if (!outcome.ok) return report(outcome.error, json, new URL(url).origin, deps);
+  const outcome = await command.execute(client, parsed.values, {
+    positionals: parsed.positionals,
+    readText: (source) => readSource(source, deps),
+    notice: (text) => deps.stderr(`slotmirror: ${plain(text)}\n`),
+  });
+  if (!outcome.ok && "usage" in outcome) {
+    deps.stderr(
+      `slotmirror ${command.name}: ${plain(outcome.usage)} Run \`slotmirror ${command.name} --help\`.\n`,
+    );
+    return EXIT.usage;
+  }
+  if (!outcome.ok) {
+    return report(outcome.error, json, new URL(url).origin, credentials, command, deps);
+  }
   if (json) {
     deps.stdout(withNewline(outcome.body));
     return EXIT.ok;

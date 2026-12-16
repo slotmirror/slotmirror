@@ -440,3 +440,280 @@ describe("tokens and apps that read events", () => {
     });
   });
 });
+
+describe("tokens and apps that read free/busy times", () => {
+  it("offers the box unticked, also while the deployment does not offer events", async () => {
+    const { cookie } = await signIn(MEMBER);
+    for (const [language, messages] of [
+      ["en", en],
+      ["de", de],
+    ] as const) {
+      const html = await (await get("/tokens?new=1", cookie, language)).text();
+      expect(html).toContain(messages.tokens.freebusy);
+      expect(html.match(/type="checkbox" name="freebusy" value="1"/g)).toHaveLength(1);
+      expect(html).not.toMatch(/name="freebusy"[^>]*checked/);
+    }
+    const off = await fetchWith({ MCP_EVENTS_ENABLED: "" }, "/tokens?new=1", {
+      headers: { cookie },
+    });
+    const offHtml = await off.text();
+    expect(offHtml).toContain(en.tokens.freebusy);
+    expect(offHtml).not.toContain(en.tokens.events);
+  });
+
+  it("offers no box and grants no free/busy without MCP_FREEBUSY_ENABLED=1", async () => {
+    const { cookie, user } = await signIn(MEMBER);
+    const off = { MCP_FREEBUSY_ENABLED: "" };
+    const html = await (await fetchWith(off, "/tokens?new=1", { headers: { cookie } })).text();
+    expect(html).not.toContain('name="freebusy"');
+    expect(html).toContain('name="events"');
+    await fetchWith(off, "/tokens", {
+      method: "POST",
+      headers: { cookie, origin: BASE, "content-type": "application/x-www-form-urlencoded" },
+      body: new URLSearchParams({ name: "forced", days: "30", freebusy: "1" }),
+    });
+    const listed = await listApiTokens(env.DB, user.id);
+    expect(listed.map((token) => [token.name, token.freebusy])).toEqual([["forced", false]]);
+  });
+
+  it("grants free/busy only on the exact tick, and marks the token in its row and panel", async () => {
+    const { cookie, user } = await signIn(MEMBER);
+    await post("/tokens", cookie, { name: "times", days: "30", freebusy: "1" });
+    await post("/tokens", cookie, { name: "odd value", days: "30", freebusy: "on" });
+    await post("/tokens", cookie, { name: "plain", days: "30" });
+    const listed = await listApiTokens(env.DB, user.id);
+    expect(
+      Object.fromEntries(listed.map((token) => [token.name, [token.freebusy, token.events]])),
+    ).toEqual({ times: [true, false], "odd value": [false, false], plain: [false, false] });
+    const scope = await env.DB.prepare("SELECT scope FROM api_tokens WHERE name = 'times'").first<{
+      scope: string;
+    }>();
+    expect(scope?.scope).toBe("read freebusy");
+    for (const token of listed) {
+      const query = `k=${token.id}`;
+      const html = await (await get(`/tokens?${query}`, cookie)).text();
+      const open = html.indexOf(`href="/tokens?${query}"`);
+      const row = html.slice(open, html.indexOf("</li>", open));
+      expect(row.includes(en.tokens.readsFreeBusy), token.name).toBe(token.name === "times");
+      expect(html.includes(text.readOnlyFreeBusy), token.name).toBe(token.name === "times");
+    }
+  });
+
+  it("marks an app with event access as reading events, which includes free/busy", async () => {
+    const { cookie, user } = await signIn(MEMBER);
+    const both = await connectApp(user.id, "Both");
+    const times = await connectApp(user.id, "Times");
+    await env.DB.batch([
+      env.DB.prepare(
+        "UPDATE oauth_grants SET scope = 'mcp:read mcp:freebusy mcp:events' WHERE id = ?",
+      ).bind(both),
+      env.DB.prepare("UPDATE oauth_grants SET scope = 'mcp:read mcp:freebusy' WHERE id = ?").bind(
+        times,
+      ),
+    ]);
+    const bothHtml = await (await get(`/tokens?a=${both}`, cookie)).text();
+    expect(bothHtml).toContain(text.readOnlyEvents);
+    const timesHtml = await (await get(`/tokens?a=${times}`, cookie)).text();
+    expect(timesHtml).toContain(text.readOnlyFreeBusy);
+    expect(timesHtml).not.toContain(text.readOnlyEvents);
+  });
+});
+
+describe("a credential that holds the sync control", () => {
+  async function pageOf(overrides: Partial<Env>, path: string, cookie: string, language = "en") {
+    const response = await fetchWith(overrides, path, {
+      headers: { cookie, "accept-language": language },
+    });
+    return response.text();
+  }
+
+  async function withSyncToken() {
+    const { cookie, user } = await signIn(MEMBER);
+    await createApiToken(env, user, { name: "syncer", days: 7, sync: true });
+    const [row] = await listApiTokens(env.DB, user.id);
+    return { cookie, id: row?.id ?? "" };
+  }
+
+  it("shows the control as active while MCP_SYNC_WRITE_ENABLED is on", async () => {
+    const { cookie, id } = await withSyncToken();
+    const on = { MCP_SYNC_WRITE_ENABLED: "1" };
+    for (const [language, messages] of [
+      ["en", en],
+      ["de", de],
+    ] as const) {
+      const list = await pageOf(on, "/tokens", cookie, language);
+      expect(list, language).toContain(messages.tokens.controlsSync);
+      expect(list, language).not.toContain(messages.tokens.controlsSyncOff);
+      const panel = await pageOf(on, `/tokens?k=${id}`, cookie, language);
+      expect(panel, language).toContain(messages.next.tokens.readAndSync);
+      expect(panel, language).not.toContain(messages.next.tokens.syncOff);
+    }
+  });
+
+  it("says so while the flag is off, and does not claim that the token controls sync", async () => {
+    const { cookie, id } = await withSyncToken();
+    for (const [language, messages] of [
+      ["en", en],
+      ["de", de],
+    ] as const) {
+      const list = await pageOf({}, "/tokens", cookie, language);
+      expect(list, language).toContain(messages.tokens.controlsSyncOff);
+      expect(list, language).not.toContain(`>${messages.tokens.controlsSync}<`);
+      const panel = await pageOf({}, `/tokens?k=${id}`, cookie, language);
+      expect(panel, language).toContain(messages.next.tokens.syncOff);
+      expect(panel, language).not.toContain(messages.next.tokens.readAndSync);
+    }
+  });
+  it("says so while the flag is on but the role has no sync control", async () => {
+    const { cookie, id } = await withSyncToken();
+    await env.DB.prepare("UPDATE orgs SET mcp_for_members = 'off' WHERE id = ?")
+      .bind(DEFAULT_ORG_ID)
+      .run();
+    const on = { MCP_SYNC_WRITE_ENABLED: "1" };
+    const list = await pageOf(on, "/tokens", cookie);
+    expect(list).toContain(en.tokens.controlsSyncOff);
+    expect(list).not.toContain(`>${en.tokens.controlsSync}<`);
+    const panel = await pageOf(on, `/tokens?k=${id}`, cookie);
+    expect(panel).toContain(text.syncOff);
+    expect(panel).not.toContain(text.readAndSync);
+  });
+
+  it("shows a connected app that holds the sync scope as off while the flag is off", async () => {
+    const { cookie, user } = await signIn(MEMBER);
+    const app = await connectApp(user.id, "Syncer");
+    await env.DB.prepare("UPDATE oauth_grants SET scope = 'mcp:read mcp:sync' WHERE id = ?")
+      .bind(app)
+      .run();
+    const list = await pageOf({}, "/tokens", cookie);
+    expect(list).toContain(en.tokens.controlsSyncOff);
+    const panel = await pageOf({}, `/tokens?a=${app}`, cookie);
+    expect(panel).toContain(text.syncOff);
+    expect(panel).not.toContain(text.readAndSync);
+    const on = await pageOf({ MCP_SYNC_WRITE_ENABLED: "1" }, `/tokens?a=${app}`, cookie);
+    expect(on).toContain(text.readAndSync);
+    expect(on).not.toContain(text.syncOff);
+  });
+});
+
+describe("a credential that holds a read scope", () => {
+  async function pageOf(overrides: Partial<Env>, path: string, cookie: string, language = "en") {
+    const response = await fetchWith(overrides, path, {
+      headers: { cookie, "accept-language": language },
+    });
+    return response.text();
+  }
+
+  async function withReadToken(choice: { events?: boolean; freebusy?: boolean }) {
+    const { cookie, user } = await signIn(MEMBER);
+    await createApiToken(env, user, {
+      name: "reader",
+      days: 7,
+      events: choice.events ?? false,
+      freebusy: choice.freebusy ?? false,
+    });
+    const [row] = await listApiTokens(env.DB, user.id);
+    return { cookie, id: row?.id ?? "" };
+  }
+
+  const eventsOff = { MCP_EVENTS_ENABLED: "" };
+  const freeBusyOff = { MCP_FREEBUSY_ENABLED: "" };
+
+  it("shows event access as active while both flags are on", async () => {
+    const { cookie, id } = await withReadToken({ events: true });
+    for (const [language, messages] of [
+      ["en", en],
+      ["de", de],
+    ] as const) {
+      const list = await pageOf({}, "/tokens", cookie, language);
+      expect(list, language).toContain(messages.tokens.readsEvents);
+      expect(list, language).not.toContain(messages.tokens.readsEventsOff);
+      const panel = await pageOf({}, `/tokens?k=${id}`, cookie, language);
+      expect(panel, language).toContain(messages.next.tokens.readOnlyEvents);
+      expect(panel, language).not.toContain(messages.next.tokens.eventsReadOff);
+    }
+  });
+
+  it("marks event access as off while MCP_EVENTS_ENABLED is off", async () => {
+    const { cookie, id } = await withReadToken({ events: true });
+    for (const [language, messages] of [
+      ["en", en],
+      ["de", de],
+    ] as const) {
+      const list = await pageOf(eventsOff, "/tokens", cookie, language);
+      expect(list, language).toContain(messages.tokens.readsEventsOff);
+      expect(list, language).not.toContain(`>${messages.tokens.readsEvents}<`);
+      const panel = await pageOf(eventsOff, `/tokens?k=${id}`, cookie, language);
+      expect(panel, language).toContain(messages.next.tokens.eventsReadOff);
+      expect(panel, language).not.toContain(messages.next.tokens.readOnlyEvents);
+      // Free/busy stays usable: its own flag is on.
+      expect(panel, language).toContain(messages.next.tokens.readOnlyFreeBusy);
+    }
+  });
+
+  it("says that event and free/busy reads are off while both flags are off", async () => {
+    const { cookie, id } = await withReadToken({ events: true });
+    const bothOff = { ...eventsOff, ...freeBusyOff };
+    for (const [language, messages] of [
+      ["en", en],
+      ["de", de],
+    ] as const) {
+      const panel = await pageOf(bothOff, `/tokens?k=${id}`, cookie, language);
+      expect(panel, language).toContain(messages.next.tokens.eventsAndFreeBusyReadOff);
+      expect(panel, language).not.toContain(messages.next.tokens.readOnlyEvents);
+      expect(panel, language).not.toContain(messages.next.tokens.readOnlyFreeBusy);
+    }
+    // Control: with only the events flag off, free/busy stays usable and the text says so.
+    const eventsOnlyOff = await pageOf(eventsOff, `/tokens?k=${id}`, cookie);
+    expect(eventsOnlyOff).toContain(text.eventsReadOff);
+    expect(eventsOnlyOff).not.toContain(text.eventsAndFreeBusyReadOff);
+  });
+
+  it("marks event access as off while the flag is on but the role cannot read events", async () => {
+    const { cookie, id } = await withReadToken({ events: true });
+    await env.DB.prepare("UPDATE orgs SET mcp_for_members = 'off' WHERE id = ?")
+      .bind(DEFAULT_ORG_ID)
+      .run();
+    const panel = await pageOf({}, `/tokens?k=${id}`, cookie);
+    expect(panel).not.toContain(text.readOnlyEvents);
+    expect(panel).toContain(text.eventsAndFreeBusyReadOff);
+  });
+
+  it("keeps event access active while only the free/busy flag is off", async () => {
+    const { cookie, id } = await withReadToken({ events: true });
+    const list = await pageOf(freeBusyOff, "/tokens", cookie);
+    expect(list).toContain(`>${en.tokens.readsEvents}<`);
+    const panel = await pageOf(freeBusyOff, `/tokens?k=${id}`, cookie);
+    expect(panel).toContain(text.readOnlyEvents);
+    expect(panel).not.toContain(text.eventsReadOff);
+  });
+
+  it("marks free/busy access as off while MCP_FREEBUSY_ENABLED is off", async () => {
+    const { cookie, id } = await withReadToken({ freebusy: true });
+    for (const [language, messages] of [
+      ["en", en],
+      ["de", de],
+    ] as const) {
+      const list = await pageOf(freeBusyOff, "/tokens", cookie, language);
+      expect(list, language).toContain(messages.tokens.readsFreeBusyOff);
+      expect(list, language).not.toContain(`>${messages.tokens.readsFreeBusy}<`);
+      const panel = await pageOf(freeBusyOff, `/tokens?k=${id}`, cookie, language);
+      expect(panel, language).toContain(messages.next.tokens.freeBusyReadOff);
+      expect(panel, language).not.toContain(messages.next.tokens.readOnlyFreeBusy);
+    }
+  });
+
+  it("marks free/busy access of a connected app as off while its flag is off", async () => {
+    const { cookie, user } = await signIn(MEMBER);
+    const app = await connectApp(user.id, "Times");
+    await env.DB.prepare("UPDATE oauth_grants SET scope = 'mcp:read mcp:freebusy' WHERE id = ?")
+      .bind(app)
+      .run();
+    const list = await pageOf(freeBusyOff, "/tokens", cookie);
+    expect(list).toContain(en.tokens.readsFreeBusyOff);
+    const panel = await pageOf(freeBusyOff, `/tokens?a=${app}`, cookie);
+    expect(panel).toContain(text.freeBusyReadOff);
+    const on = await pageOf({}, `/tokens?a=${app}`, cookie);
+    expect(on).toContain(text.readOnlyFreeBusy);
+    expect(on).not.toContain(text.freeBusyReadOff);
+  });
+});

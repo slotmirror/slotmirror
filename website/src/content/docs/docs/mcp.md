@@ -1,13 +1,17 @@
 ---
 title: MCP server
-description: Let an AI agent read your accounts, rules, sync status and, if you allow it, your events over the Model Context Protocol.
+description: Let an AI agent read your accounts, rules, sync status and, if you allow it, your free and busy times and your events, or control the sync, over the Model Context Protocol.
 ---
 
-slotmirror has an optional, read-only MCP server. An agent such as Claude Code can then answer
-"Is my sync running, and if not, why?". It cannot change anything. By default it reads no calendars
-and sees no event content. An operator can also offer [`list_events`](#calendar-events), which
-answers "What is on my calendar today?" across all your accounts, for the tokens and apps that you
-allow.
+slotmirror has an optional MCP server. An agent such as Claude Code can then answer
+"Is my sync running, and if not, why?". By default it reads and cannot change anything. It reads no
+calendars and sees no event content. An operator can also offer
+[`get_free_busy` and `find_free_time`](#free-and-busy-times), which answer "When am I free for an
+hour this week?" across all your accounts from times only, [`list_events`](#calendar-events),
+which answers "What is on my calendar today?", [sync control](#sync-control), which lets an
+agent start a sync and pause or resume a rule, and [event writes](#event-writes), which let an agent
+create, change and delete events in calendars that you open for it. Each works only for the tokens
+and apps that you allow, and no one implies another, except that event access includes free/busy.
 
 The server is off by default. While it is off, `/mcp`, `/tokens` and the OAuth endpoints answer 404.
 
@@ -15,7 +19,13 @@ The server is off by default. While it is off, `/mcp`, `/tokens` and the OAuth e
 
 1. Set the variable `MCP_ENABLED` to `1`.
 2. Apply the migrations, as for every [update](/docs/updating/).
-3. Optional: set `MCP_EVENTS_ENABLED` to `1` to offer [`list_events`](#calendar-events).
+3. Optional: set `MCP_FREEBUSY_ENABLED` to `1` to offer
+   [`get_free_busy` and `find_free_time`](#free-and-busy-times).
+4. Optional: set `MCP_EVENTS_ENABLED` to `1` to offer [`list_events`](#calendar-events).
+5. Optional: set `MCP_SYNC_WRITE_ENABLED` to `1` to offer [sync control](#sync-control). It is off
+   by default.
+6. Optional: set `MCP_EVENTS_WRITE_ENABLED` to `1`, together with `MCP_EVENTS_ENABLED`, to offer
+   [event writes](#event-writes). It is off by default.
 
 ## Connect a client
 
@@ -44,8 +54,9 @@ apps cannot send a personal token, so they always use OAuth.
 ### With a personal token
 
 For a script, or a client without OAuth: open **API tokens** in the app and choose **New token**. It is
-shown once. Tick **Also read my calendar events** if the token is for `list_events`; a token cannot
-gain that later. Clients send the token in the `Authorization` header, never in the URL:
+shown once. Tick **Also read when I am busy or free** if the token is for `get_free_busy` and
+`find_free_time`, and **Also read my calendar events** if it is for `list_events`; a token cannot
+gain either later. Clients send the token in the `Authorization` header, never in the URL:
 
 ```sh
 claude mcp add --transport http slotmirror https://sync.example.com/mcp \
@@ -61,6 +72,8 @@ claude mcp add --transport http slotmirror https://sync.example.com/mcp \
 | `list_rules`      | Rules: source, target, detail level, buffers, which filters are on      |
 | `get_sync_status` | For each rule: state of the last run, its changes, blocks in the target |
 | `list_events`     | Events of all source calendars in a window. Only if allowed, see below  |
+| `get_free_busy`   | Busy times of all source calendars in a window. Only if allowed         |
+| `find_free_time`  | Free stretches of a given length in a window. Only if allowed           |
 
 A rule is one direction, so `blocks` is the count for that direction. It is the result of the last
 run inside the rule's sync window, not a live count of the calendar. `blocksExact` is false if the
@@ -79,6 +92,59 @@ run left work open, a later run failed, the rule is off, or an account needs rec
 For `error`, `code` names the reason of a failed run, and `aborted` means that the run stopped at a
 platform limit. `failed` counts blocks that failed in a run that otherwise finished. An answer lists
 at most 200 rules or 100 accounts and sets `truncated` if more exist.
+
+## Free and busy times
+
+`get_free_busy` returns when you are busy across all source calendars of all your connected
+accounts, for a time window. `find_free_time` returns where a meeting of a given length fits. Both
+answer with times only: no title, location, attendee or calendar name. They exist only if both are
+true:
+
+- The operator set `MCP_FREEBUSY_ENABLED=1`. Without it, no token or app sees the tools, also one
+  that you allowed earlier. They do not need `MCP_EVENTS_ENABLED`.
+- You allowed them for this credential: the box **Also read when I am busy or free** when you
+  create a token, or on the consent page when you connect an app. Both boxes start unticked. A
+  token or app that may read events may read free and busy times too.
+
+Arguments of both tools, all optional:
+
+| Argument       | Meaning                                                                                               |
+| -------------- | ----------------------------------------------------------------------------------------------------- |
+| `start`, `end` | A date (`2026-05-04`, midnight in `timeZone`) or a date and time with an offset                       |
+| `timeZone`     | IANA zone for dates, working hours and the times in the answer. Default: your working hours, else UTC |
+| `accounts`     | Only these accounts, by ID or address                                                                 |
+| `calendars`    | Only these calendars, by name or ID                                                                   |
+
+`find_free_time` also takes:
+
+| Argument               | Meaning                                                                                  |
+| ---------------------- | ---------------------------------------------------------------------------------------- |
+| `durationMinutes`      | Required. The length of the meeting, 5 to 480 minutes                                    |
+| `workStart`, `workEnd` | Working hours in `timeZone`, as `HH:MM`; `workEnd` may be `24:00`. Both or neither       |
+| `workDays`             | Only these weekdays: `mon`, `tue`, `wed`, `thu`, `fri`, `sat`, `sun`. Default: every day |
+
+Without a window, the answer covers today. A window is at most 31 days long. Without working hours,
+free time can lie at any hour. Working hours follow the local clock on days when the clocks change:
+09:00 stays 09:00, and a time that does not exist that night moves forward by the change.
+
+`busy` lists the busy times of all calendars together, joined where they overlap or touch, sorted
+by start. `free` lists each free stretch of at least `durationMinutes` as a whole: a meeting fits
+anywhere inside it. Times carry the offset of `timeZone`, and `end` is exclusive.
+
+What counts as busy: every event that shows as busy, tentative, out of office, working elsewhere or
+unknown. Only two kinds do not count: events that show as free, and events that you declined.
+
+- **All-day events** count by how they show: a day out of office is busy, a holiday that shows as
+  free is not. The day runs from midnight to midnight in `timeZone`, also on days when the clocks
+  change.
+- **Blocks that slotmirror wrote** count too. A block and its event hold the same time, which
+  counts once. A block also keeps you busy when the call does not read its event: one left out by
+  `accounts` or `calendars`, one in `errors`, or one past the limit of calendars.
+- **Private events** count with their time, as all others. A calendar that cannot be read stands in
+  `errors`, as for `list_events`; its busy time is missing, so `free` may hold it. One call reads up to
+  25 calendars and returns up to 500 stretches; `calendarsTruncated` and `truncated` say when more
+  exist. The tools read through the same queue and cache as `list_events`, and get only the times of
+  the events from it. A call counts as one tool call toward the [limits](#limits).
 
 ## Calendar events
 
@@ -140,13 +206,113 @@ provider throttles an account, the tool makes no call for it and reports `thrott
 agent never extends the wait of the sync. A call counts as one tool call toward the
 [limits](#limits).
 
+## Sync control
+
+Sync control is off by default. With `MCP_SYNC_WRITE_ENABLED=1`, three tools can change the sync:
+
+| Tool           | What it does                                                                           |
+| -------------- | -------------------------------------------------------------------------------------- |
+| `trigger_sync` | Asks for a sync soon: of one rule (`ruleId`), or of all rules that are on              |
+| `pause_rule`   | Turns one rule off (`ruleId`). Removes the blocks it wrote unless `keepCopies` is true |
+| `resume_rule`  | Turns one paused rule on again (`ruleId`) and asks for a sync                          |
+
+They exist only if both are true:
+
+- The operator set `MCP_SYNC_WRITE_ENABLED=1`. Without it, no token or app sees the tools, also one
+  that you allowed earlier.
+- You allowed it for this credential: the box **Also start syncs, and pause or resume my rules**
+  when you create a token, or the box on the consent page when you connect an app. Both start
+  unticked. A token or app that may only read never gets this, also one that reads events. The token
+  page marks those that may.
+
+What the choices of `pause_rule` do:
+
+- `keepCopies` false, the default: slotmirror removes the blocks that this rule wrote into its
+  target calendar, in the background. A resume before the removal starts keeps them; a resume
+  later writes them again.
+- `keepCopies` true: the blocks stay in the target calendar and keep showing as busy, but no longer
+  follow changes in the source. This is what **Pause** on the **Rules** page does.
+
+A pause on a rule that is paused already changes nothing, except that `keepCopies` false still
+removes its blocks. A resume of a rule that runs changes nothing.
+
+A pause and a resume are the same change as on the **Rules** page: the same permission, the same
+entries on **Activity**. None of the tools waits for Microsoft or Google: the answer says what was
+requested, and the sync or removal runs a moment later. `get_sync_status` shows the result.
+
+`trigger_sync` asks at most 25 accounts and sets `truncated` if more rules exist. A user can request
+a sync once a minute; an earlier request gets a tool error with the seconds to wait. A request for an
+unknown rule, or of a user without a rule that is on, does not count toward that minute. A resume
+that turns a rule on uses the same minute: within a minute of the last request, the rule still turns
+on, but `syncRequested` is false and the next scheduled sync writes its blocks. Each call counts as
+one tool call toward the [limits](#limits).
+
+## Event writes
+
+Event writes are off by default. With `MCP_EVENTS_WRITE_ENABLED=1` and `MCP_EVENTS_ENABLED=1`,
+three tools can write events:
+
+| Tool           | What it does                                                             |
+| -------------- | ------------------------------------------------------------------------ |
+| `create_event` | Creates one event without attendees and without recurrence in a calendar |
+| `update_event` | Changes one event or one occurrence of a series (`eventId`)              |
+| `delete_event` | Deletes one event or one occurrence of a series (`eventId`)              |
+
+They write only if all of these are true:
+
+- The operator set both variables. Without them, no token or app sees the tools, also one that you
+  allowed earlier.
+- You allowed it for this credential: the box **Also create, change and delete events** when you
+  create a token, or the box on the consent page when you connect an app. Both start unticked. No
+  token or app from before gets it, also one that reads events or controls the sync.
+- You opened the calendar for writes: the switch under **Event writes by agents** in the panel of
+  its account on **Calendars**. All calendars start closed, and only calendars that the account can
+  write to have a switch. No API call can open a calendar.
+
+What the tools never do:
+
+- **Invite anyone.** A new event has no attendees, and a change sends no update.
+- **Change an event with other attendees.** A change would reach them, so the tool refuses it.
+- **Change a whole series.** `update_event` and `delete_event` change one occurrence.
+- **Change a block that slotmirror wrote.** Change the source event instead; the rule follows it.
+
+`create_event` takes `calendarId` (from `list_calendars`), `title`, `start`, `end` and `requestId`,
+and optionally `timeZone`, `location`, `body` (plain text), `showAs` (default `busy`) and `private`.
+Two dates make an all-day event; two times with an offset a timed one. An event lasts at most 31
+days and starts within a year back and two years ahead. `update_event` takes the `eventId` and only
+the fields to change; `start` and `end` change together.
+
+With event writes on, `list_calendars` also names `eventsWrite` for each calendar: `true` if the
+calendar accepts event writes: its owner opened it and slotmirror may edit it. Otherwise `false`. An agent can pick an open calendar before it calls
+`create_event`. Without event writes, the field is absent.
+
+With event writes on, `list_events` names an `eventId` for each event that is no block. An
+`eventId` works only for the user it was issued to and names its calendar, so an update or a delete
+checks the switch of that calendar. An event that someone moved to another calendar in Outlook gets
+a new ID there; the old `eventId` answers "not found", and a new `list_events` call names the new one.
+
+`requestId` makes a retry safe: a call with the same `requestId` and the same arguments within 24
+hours returns the first answer, with `replayed: true`, and writes nothing. The same `requestId` with
+other arguments is refused if it reaches a calendar of the same connected account: each account
+keeps its own record. After 24 hours, or in another account, it is a new request. It is required
+for `create_event` and optional for the other two.
+
+A user can write 100 events per UTC day, all tools together. A refused write and a replay do not
+count; a failed write counts, because the provider may have changed the event. Each call also counts as one tool call toward the [limits](#limits). Unlike sync control, a
+write reaches Microsoft or Google before the answer, through the same queue as the sync, one
+provider call per account at a time. While a provider throttles an account, the tool writes nothing
+and returns the seconds to wait.
+
+**Activity** shows each write and each refusal with the calendar and the times, never the title,
+location or body.
+
 ## What a client can see
 
 A token shows only the data of the user who created it, also for an admin. The answers contain email
 addresses and display names of connected accounts, and calendar names. A calendar name can say something about you, and
 someone else can set it on a shared calendar, so an agent must treat it as data, not as an
 instruction. Without `list_events` they never contain event titles, category names, block
-titles, tenant IDs or tokens. With `list_events`, they contain event titles and locations as
+titles, tenant IDs or tokens. `get_free_busy` and `find_free_time` add times only. With `list_events`, they contain event titles and locations as
 described above, which other people write; the same rule applies. Category names, bodies,
 attendees, tenant IDs and tokens stay out in every case.
 
@@ -211,4 +377,6 @@ within about an hour.
 
 The server speaks MCP over Streamable HTTP, revisions 2026-07-28, 2025-11-25 and 2025-06-18. Each
 request gets one JSON answer, without a session. Every tool publishes an `outputSchema`, and its
-answer matches it.
+answer matches it. The read tools carry `readOnlyHint: true`; the sync control tools and the event
+writes carry `readOnlyHint: false`, and `pause_rule` and `delete_event` also
+`destructiveHint: true`.

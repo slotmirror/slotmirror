@@ -36,6 +36,11 @@ MCP tool [`list_events`](/docs/mcp/#calendar-events) reads titles, times and loc
 way and sends them to that agent. slotmirror stores none of it. The agent and its model provider
 then hold what they received, under their own terms.
 
+If the operator sets `MCP_FREEBUSY_ENABLED=1` and a user allows a token or app to read free and busy
+times, the MCP tools [`get_free_busy` and `find_free_time`](/docs/mcp/#free-and-busy-times) send
+that agent the times when the user is busy or free, without titles, locations or attendees.
+slotmirror stores none of it.
+
 ## Where data is processed
 
 On Cloudflare Workers, D1 and Durable Objects in your Cloudflare account. At Microsoft and Google

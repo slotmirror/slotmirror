@@ -98,6 +98,25 @@ export function rawErrorLogs(source: string): string[] {
   return found;
 }
 
+/** Names that hold event content: a title, a place or a description, in any provider's words. */
+const CONTENT = /\b(?:subject|title|summary|body|description|location)\b/;
+
+/**
+ * Logger calls whose fields or later arguments name event content. A log may hold IDs and times of
+ * an event, never what it says. The event name is a literal and does not count.
+ */
+export function contentLogs(source: string): string[] {
+  const code = withoutLiterals(source);
+  const found: string[] = [];
+  for (const m of code.matchAll(LOG_CALL)) {
+    const [, ...rest] = callArgs(code, m.index + m[0].length - 1);
+    // The fields of `log.with(...)` count as well.
+    const named = [m[0], ...rest].join(", ");
+    if (CONTENT.test(named)) found.push(`log(${named})`);
+  }
+  return found;
+}
+
 /**
  * Places that must turn an error into text, and why. The test fails if one of them is gone or
  * occurs twice, so the list stays exact.
@@ -124,6 +143,27 @@ describe("log hygiene", () => {
     expect(hits.filter((hit) => ERROR_TEXT_ALLOWED.includes(hit)).sort()).toEqual(
       [...ERROR_TEXT_ALLOWED].sort(),
     );
+  });
+
+  it("logs no title, place or description of an event", () => {
+    const hits = Object.entries(sources).flatMap(([path, code]) =>
+      contentLogs(code).map((hit) => `${path}: ${hit}`),
+    );
+    expect(hits).toEqual([]);
+  });
+
+  it("finds event content in a logger call", () => {
+    expect(contentLogs('log.error("events.write_failed", { eventId }, error);')).toHaveLength(0);
+    expect(contentLogs('log.info("events.created", { start, end, calendarId });')).toHaveLength(0);
+    expect(contentLogs('log.info("events.created", { subject });')).toHaveLength(1);
+    expect(contentLogs('log.info("events.created", { name: fields.subject });')).toHaveLength(1);
+    expect(contentLogs('log.warn("events.x", { title: input.title });')).toHaveLength(1);
+    expect(contentLogs('log.error("events.x", { body }, error);')).toHaveLength(1);
+    expect(contentLogs('log.error("events.x", { at: event.location });')).toHaveLength(1);
+    expect(contentLogs('log.with({ summary }).info("events.x", {});')).toHaveLength(1);
+    expect(contentLogs('log.info("events.x", { id }, description);')).toHaveLength(1);
+    // A word in the event name or a comment is no content.
+    expect(contentLogs('log.info("events.title_changed", { id }); // title')).toHaveLength(0);
   });
 
   it("calls console only in the runtime adapters", () => {

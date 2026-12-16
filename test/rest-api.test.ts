@@ -3,6 +3,7 @@ import { env, exports } from "cloudflare:workers";
 import { Hono } from "hono";
 import { beforeEach, describe, expect, it } from "vitest";
 import openApiFile from "../src/api/openapi.json";
+import { buildOpenApiDocument } from "../src/api/openapi";
 import { OPERATIONS } from "../src/api/operations";
 import { createApiToken, DAILY_TOOL_CALLS, RESERVED_ROWS } from "../src/api-tokens";
 import type { AppEnv } from "../src/app-env";
@@ -122,15 +123,24 @@ describe("the resources of /api/v1", () => {
   it("answers each resource with the answer of the MCP tool of the same operation", async () => {
     const { userId, events } = await tokensFor("owner@example.com");
     await seed(userId, "same");
-    const args = { start: "2036-01-05", end: "2036-01-06", timeZone: "UTC" };
-    for (const operation of OPERATIONS) {
-      const query = operation.name === "list_events" ? `?${FUTURE_WINDOW}` : "";
+    const window = { start: "2036-01-05", end: "2036-01-06", timeZone: "UTC" };
+    const argumentsOf: Partial<Record<string, { query: string; args: object }>> = {
+      list_events: { query: `?${FUTURE_WINDOW}`, args: window },
+      get_free_busy: { query: `?${FUTURE_WINDOW}`, args: window },
+      find_free_time: {
+        query: `?${FUTURE_WINDOW}&durationMinutes=30`,
+        args: { ...window, durationMinutes: 30 },
+      },
+    };
+    // The writes have their own tests in `test/sync-control.test.ts`.
+    for (const operation of OPERATIONS.filter((op) => !op.write)) {
+      const { query, args } = argumentsOf[operation.name] ?? { query: "", args: {} };
       const response = await get(`${operation.path}${query}`, bearer(events));
       expect(response.status, operation.name).toBe(200);
       expect(response.headers.get("content-type")).toMatch(/^application\/json/);
       expect(response.headers.get("cache-control")).toBe("no-store");
       const answer: unknown = await response.json();
-      const tool = await mcpAnswer(events, operation.name, query ? args : {});
+      const tool = await mcpAnswer(events, operation.name, args);
       expect(answer, operation.name).toEqual(tool);
     }
     // Control: the answers hold the seeded data, so equal answers are not two empty ones.
@@ -351,12 +361,22 @@ describe("paths and methods at /api/v1", () => {
     const response = await get("/openapi.json");
     expect(response.status).toBe(200);
     expect(await response.json()).toEqual(openApiFile);
-    // Control: the document names every operation of the catalog under its path.
-    const paths = (openApiFile as { paths: Record<string, { get: { operationId: string } }> })
-      .paths;
-    for (const operation of OPERATIONS) {
-      expect(paths[operation.path]?.get.operationId).toBe(operation.name);
+    // Control: the document names every read of the catalog under its path. The writes exist
+    // only with their flags, and only the documents for those name them.
+    const paths = (
+      openApiFile as { paths: Record<string, Record<string, { operationId: string }>> }
+    ).paths;
+    for (const operation of OPERATIONS.filter((op) => !op.write)) {
+      expect(paths[operation.path]?.get?.operationId).toBe(operation.name);
     }
+    for (const operation of OPERATIONS.filter((op) => op.write)) {
+      const method = (operation.write?.method ?? "POST").toLowerCase();
+      expect(paths[operation.path]?.[method]).toBeUndefined();
+    }
+    const writes = await fetchWith({ MCP_SYNC_WRITE_ENABLED: "1" }, "/openapi.json");
+    expect(await writes.text()).toBe(
+      JSON.stringify(buildOpenApiDocument(OPERATIONS, { sync: true })),
+    );
   });
 });
 

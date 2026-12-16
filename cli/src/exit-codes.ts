@@ -15,6 +15,10 @@ export const EXIT = {
   network: 11,
   /** An API error with a code that this version of the CLI does not know yet. */
   unknownProblem: 12,
+  /** `login` did not finish: refused in the browser, timed out, or a wrong answer came back. */
+  signIn: 14,
+  /** The keychain or the credentials file could not be read or written. */
+  store: 15,
 } as const;
 
 export const PROBLEM_EXIT: Readonly<Record<ErrorCode, number>> = {
@@ -23,6 +27,7 @@ export const PROBLEM_EXIT: Readonly<Record<ErrorCode, number>> = {
   forbidden: 5,
   not_found: 6,
   method_not_allowed: 7,
+  conflict: 13,
   limit: 8,
   failed: 9,
   not_ready: 10,

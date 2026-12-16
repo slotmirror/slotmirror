@@ -10,11 +10,16 @@ export const tokensEn = {
   /** The intro while the deployment offers events. The box is in the form for a new token. */
   introWithEvents:
     "A token lets an AI agent or script read your calendars, mirrorings and their runs. It cannot change anything. It sees event content only if you tick the box for calendar events when you create it.",
+  /** The intro while the deployment offers sync control. The box is in the form for a new token. */
+  introWithSync:
+    "A token lets an AI agent or script read your calendars, mirrorings and their runs. It can do more only if you tick a box for it when you create it.",
   newToken: "New token",
   membersOff:
     "An admin turned MCP off for members of this deployment. You cannot create tokens or connect apps, and your tokens and apps do not work until an admin turns it back on. You can still revoke them.",
   tokensLabel: "Your tokens",
   tokensHint: (endpoint: string) => `Read-only. Endpoint: ${endpoint}`,
+  /** The hint while a token can control the sync. */
+  tokensHintWithSync: (endpoint: string) => `Endpoint: ${endpoint}`,
   tokensEmpty: "No tokens yet",
   tokensEmptyText: "Create a token to let an agent or script read your mirrorings.",
   openToken: (name: string) => `Open ${name}`,
@@ -44,6 +49,26 @@ export const tokensEn = {
   access: "Access",
   readOnly: "Read only",
   readOnlyEvents: "Read only, also calendar events",
+  readOnlyFreeBusy: "Read only, also free/busy times",
+  readAndSync: "Read, and start syncs, pause and resume rules",
+  readFreeBusyAndSync: "Read, also free/busy times, and start syncs, pause and resume rules",
+  readEventsAndSync: "Read, also calendar events, and start syncs, pause and resume rules",
+  /** Added to the access of a token or app that holds the sync control while the user cannot use it. */
+  syncOff: "Sync control is not active.",
+  /** Added to the access of a token or app that holds event access while the user cannot use it. */
+  eventsReadOff: "Event reads are not active.",
+  /** Added to the access of a token or app that holds event access while both reads are off. */
+  eventsAndFreeBusyReadOff: "Event and free/busy reads are not active.",
+  /** Added to the access of a token or app that holds free/busy access while the user cannot use it. */
+  freeBusyReadOff: "Free/busy reads are not active.",
+  /** The reads of a credential that also writes events, without the sync control. */
+  read: "Read",
+  readEvents: "Read, also calendar events",
+  readFreeBusy: "Read, also free/busy times",
+  /** Added to the access of a token or app that may write events. */
+  eventsWriteOn: "Also create, change and delete events in calendars opened for it.",
+  /** Added to the access of a token or app that holds event writes while the user cannot use them. */
+  eventsWriteOff: "Event writes are not active.",
   endpoint: "Endpoint",
   sectionRevoke: "Revoke",
   revoke: "Revoke token",
@@ -97,11 +122,14 @@ export const tokensDe: TokensMessages = {
     "Mit einem Token kann ein KI-Agent oder Skript deine Kalender, Spiegelungen und deren Läufe lesen. Er kann nichts ändern und sieht keine Termininhalte.",
   introWithEvents:
     "Mit einem Token kann ein KI-Agent oder Skript deine Kalender, Spiegelungen und deren Läufe lesen. Er kann nichts ändern. Termininhalte sieht er nur, wenn du beim Erstellen das Feld für Kalendertermine anhakst.",
+  introWithSync:
+    "Mit einem Token kann ein KI-Agent oder Skript deine Kalender, Spiegelungen und deren Läufe lesen. Mehr kann er nur, wenn du beim Erstellen ein Feld dafür anhakst.",
   newToken: "Neuer Token",
   membersOff:
     "Ein Admin hat MCP für Mitglieder dieser Installation ausgeschaltet. Du kannst keine Tokens anlegen und keine Apps verbinden, und deine Tokens und Apps funktionieren erst wieder, wenn ein Admin es einschaltet. Widerrufen kannst du sie weiterhin.",
   tokensLabel: "Deine Tokens",
   tokensHint: (endpoint: string) => `Nur lesen. Endpunkt: ${endpoint}`,
+  tokensHintWithSync: (endpoint: string) => `Endpunkt: ${endpoint}`,
   tokensEmpty: "Noch keine Tokens",
   tokensEmptyText:
     "Lege einen Token an, damit ein Agent oder Skript deine Spiegelungen lesen kann.",
@@ -131,6 +159,21 @@ export const tokensDe: TokensMessages = {
   access: "Zugriff",
   readOnly: "Nur lesen",
   readOnlyEvents: "Nur lesen, auch Kalendertermine",
+  readOnlyFreeBusy: "Nur lesen, auch Frei/Belegt-Zeiten",
+  readAndSync: "Lesen, dazu Syncs starten, Regeln pausieren und fortsetzen",
+  readFreeBusyAndSync:
+    "Lesen, auch Frei/Belegt-Zeiten, dazu Syncs starten, Regeln pausieren und fortsetzen",
+  readEventsAndSync:
+    "Lesen, auch Kalendertermine, dazu Syncs starten, Regeln pausieren und fortsetzen",
+  syncOff: "Die Sync-Steuerung ist nicht aktiv.",
+  eventsReadOff: "Das Lesen von Terminen ist nicht aktiv.",
+  eventsAndFreeBusyReadOff: "Das Lesen von Terminen und Frei/Belegt ist nicht aktiv.",
+  freeBusyReadOff: "Das Lesen von Frei/Belegt ist nicht aktiv.",
+  read: "Lesen",
+  readEvents: "Lesen, auch Kalendertermine",
+  readFreeBusy: "Lesen, auch Frei/Belegt-Zeiten",
+  eventsWriteOn: "Dazu Termine anlegen, ändern und löschen, in dafür geöffneten Kalendern.",
+  eventsWriteOff: "Das Terminschreiben ist nicht aktiv.",
   endpoint: "Endpunkt",
   sectionRevoke: "Widerrufen",
   revoke: "Token widerrufen",

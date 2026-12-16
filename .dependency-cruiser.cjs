@@ -43,6 +43,16 @@ module.exports = {
       to: { path: "^(src|test|suite|scripts|website|waitlist)/" },
     },
     {
+      name: "cli-node-adapters-only-from-bin",
+      comment:
+        "cli/src/node/ holds the Node adapters of the CLI: keychain processes, files, loopback " +
+        "server, browser. Only the Node entry cli/src/bin.ts wires them, so that the commands " +
+        "keep running in the Workers test runtime.",
+      severity: "warn",
+      from: { path: "^cli/src/", pathNot: "^cli/src/(node/|bin[.]ts$)" },
+      to: { path: "^cli/src/node/" },
+    },
+    {
       name: "cli-client-standalone",
       comment:
         "The REST client in cli/src/client/ is the later SDK. It does not depend on the " +
@@ -55,14 +65,13 @@ module.exports = {
       name: "mcp-tool-handlers-query-through-read-model",
       comment:
         "MCP tool handlers and the REST API in src/api/ hold no SQL. Each query is a function " +
-        "in src/read-model.ts, " +
-        "src/api-tokens.ts, src/audit.ts or src/mcp-oauth.ts, so that a later hosting adapter " +
-        "can replace D1.",
+        "in src/read-model.ts, src/api-tokens.ts, src/audit.ts, src/mcp-oauth.ts or " +
+        "src/rule-control.ts, so that a later hosting adapter can replace D1.",
       severity: "error",
-      from: { path: "^src/(mcp(-events)?\\.ts|api/[^/]+\\.ts)$" },
+      from: { path: "^src/(mcp(-events|-availability|-sync-control)?\\.ts|api/[^/]+\\.ts)$" },
       to: {
         path: sqlModules.map((file) => `^${escape(file)}$`),
-        pathNot: ["^src/(read-model|api-tokens|audit|mcp-oauth)\\.ts$"],
+        pathNot: ["^src/(read-model|api-tokens|audit|mcp-oauth|rule-control)\\.ts$"],
         dependencyTypesNot: ["type-only"],
       },
     },

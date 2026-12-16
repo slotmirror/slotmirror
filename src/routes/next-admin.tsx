@@ -15,7 +15,13 @@ import { runQueries } from "../batch";
 import { backPath, readForm } from "../back";
 import { appGuard } from "./app-guard";
 import { cleanupsOfOthers } from "../cleanup";
-import { mcpEnabled, mcpEventsEnabled } from "../config";
+import {
+  mcpEnabled,
+  mcpEventsEnabled,
+  mcpEventsWriteEnabled,
+  mcpFreeBusyEnabled,
+  mcpSyncWriteEnabled,
+} from "../config";
 import { detailCapsFromEnv } from "../detail-policy";
 import { editorQuery } from "../editor";
 import { policyFromEnv } from "../access";
@@ -221,6 +227,21 @@ function offersEvents(c: Context<AppEnv>, user: SignedInUser): boolean {
   return mcpEventsEnabled(c.env) && can(user, "events:read");
 }
 
+/** Whether a new token may read busy and free times, if its user ticks the box. */
+function offersFreeBusy(c: Context<AppEnv>, user: SignedInUser): boolean {
+  return mcpFreeBusyEnabled(c.env) && can(user, "freebusy:read");
+}
+
+/** Whether a new token may start syncs and pause or resume rules, if its user ticks the box. */
+function offersSync(c: Context<AppEnv>, user: SignedInUser): boolean {
+  return mcpSyncWriteEnabled(c.env) && can(user, "sync:write");
+}
+
+/** Whether a new token may create, change and delete events, if its user ticks the box. */
+function offersEventsWrite(c: Context<AppEnv>, user: SignedInUser): boolean {
+  return mcpEventsWriteEnabled(c.env) && can(user, "events:write");
+}
+
 function endpoint(c: Context<AppEnv>): string {
   const base = c.env.PUBLIC_URL?.trim().replace(/\/+$/, "") || new URL(c.req.url).origin;
   return `${base}/mcp`;
@@ -263,6 +284,13 @@ async function renderTokens(
       endpoint={endpoint(c)}
       canCreate={can(user, "tokens:create")}
       offerEvents={offersEvents(c, user)}
+      offerFreeBusy={offersFreeBusy(c, user)}
+      offerSync={offersSync(c, user)}
+      eventsReadEnabled={offersEvents(c, user)}
+      freeBusyReadEnabled={offersFreeBusy(c, user)}
+      syncEnabled={offersSync(c, user)}
+      offerEventsWrite={offersEventsWrite(c, user)}
+      eventsWriteEnabled={offersEventsWrite(c, user)}
       selectedToken={selectedToken}
       selectedApp={selectedApp}
       confirm={confirm}
@@ -293,10 +321,20 @@ nextTokens.post("/", async (c) => {
     return renderTokens(c, { creating: true, problem: t.next.tokens.invalid, draft }, 400);
   }
   const user = currentUser(c);
-  // Events only on the user's own tick, and only if the deployment offers them now. A refused form
-  // comes back with the box unticked.
+  // Free/busy, events, sync control and event writes only on the user's own tick, and only if the
+  // deployment offers them now. A refused form comes back with the boxes unticked.
   const events = form.get("events") === "1" && offersEvents(c, user);
-  const created = await createApiToken(c.env, user, { name, days, events });
+  const freebusy = form.get("freebusy") === "1" && offersFreeBusy(c, user);
+  const sync = form.get("sync") === "1" && offersSync(c, user);
+  const eventsWrite = form.get("eventsWrite") === "1" && offersEventsWrite(c, user);
+  const created = await createApiToken(c.env, user, {
+    name,
+    days,
+    events,
+    freebusy,
+    sync,
+    eventsWrite,
+  });
   if (!created) {
     return renderTokens(c, { creating: true, problem: t.next.tokens.limitReached, draft }, 409);
   }

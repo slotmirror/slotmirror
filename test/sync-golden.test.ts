@@ -961,16 +961,16 @@ describe("golden output of the sync engine", () => {
 
 /** Digests of the output before the CPU optimisations. */
 const GOLDEN: Record<string, string> = {
-  graphSources: "153ff88d1f25d02bef34c16a049910c01fa83c9d55f9eb31caa205765af64a77",
-  graphWithBody: "153ff88d1f25d02bef34c16a049910c01fa83c9d55f9eb31caa205765af64a77",
-  googleSources: "076ebd124bb4584ac9173c9f02d5aecab25433a590e1f751e766a124cc054693",
+  graphSources: "89a79ce992fb836688171ae1d1b3a8a657306cb6e0b7dc9a013bc4f1a4f19107",
+  graphWithBody: "89a79ce992fb836688171ae1d1b3a8a657306cb6e0b7dc9a013bc4f1a4f19107",
+  googleSources: "f7dbc4e0e82acd599ba8bc819bc8e797edce8fcba60f7c7af39afbd538cb9837",
   googleMarkers: "150fe89a2b1b88ece8732db6e8ac9f1f0d1ea3b4388af41377aca0f47a74ec2a",
   graphMarkers: "9e207669fba560fb4c00f92760a2d94928d3651ec8fe0a543fbe391a4beb1857",
   existing: "d950b5f176e1fc5314e5e9265b5d3fad22e9ea94e213616d85a4886b562c92df",
   plans: "d056329383fb64dd99d1f9532d64807e4d4edc3151fee7a2a1670e11158d336b",
   edges: "024c3cffb372d14357a1db9ed1c4e1bbcfba39f3c590a81a067c94a95b6c1d18",
   hashes: "62665bc65a26b3ad0aa29f9d5868782f47590856e9599d7706e42306fb65f538",
-  errors: "b34457994a2f55a7ce058535217f3ea5ba454f6440155624f27d647cd314fee7",
+  errors: "f88173889715f8abdfb3814894a95402157279b6249faa9b8b33be51edc2649d",
 };
 
 /**

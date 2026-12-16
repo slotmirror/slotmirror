@@ -57,14 +57,25 @@ export function ConsentPage(props: {
   ticket: string;
   /** Offer a box that also lets the app read calendar events. It starts unticked. */
   offerEvents?: boolean;
+  /** Offer a box that also lets the app read busy and free times. It starts unticked. */
+  offerFreeBusy?: boolean;
+  /** Offer a box that also lets the app start syncs and pause or resume rules. It starts unticked. */
+  offerSync?: boolean;
+  /** Offer a box that also lets the app create, change and delete events. It starts unticked. */
+  offerEventsWrite?: boolean;
 }) {
   const { t } = useI18n();
   const text = t.next.auth.consent;
   const name = props.appName || t.consent.unnamed;
+  // A box for a write: the page no longer promises read-only access.
+  const offersWrite = props.offerSync === true || props.offerEventsWrite === true;
   const decision = (held: boolean) => (
     <>
       <input type="hidden" name="ticket" value={props.ticket} />
+      {props.offerFreeBusy ? <FreeBusyChoice /> : null}
       {props.offerEvents ? <EventsChoice /> : null}
+      {props.offerSync ? <SyncChoice /> : null}
+      {props.offerEventsWrite ? <EventsWriteChoice /> : null}
       <button type="submit" name="decision" value="allow" class="btn btn-primary" disabled={held}>
         {t.consent.allow}
       </button>
@@ -76,7 +87,7 @@ export function ConsentPage(props: {
   return (
     <PublicLayout
       title={t.consent.title}
-      lead={t.consent.asks(name)}
+      lead={offersWrite ? t.consent.asksWithSync(name) : t.consent.asks(name)}
       mark={<AppPair appName={props.appName} />}
       // The page has no account menu, so the footer carries the language switch. Its links reload
       // this request with ?lang=, as on the sign-in page.
@@ -90,7 +101,7 @@ export function ConsentPage(props: {
       </dl>
       <h2 class="pub-subtitle pub-can-title">
         {t.consent.readsLabel}
-        <Tag>{t.consent.readOnly}</Tag>
+        {offersWrite ? null : <Tag>{t.consent.readOnly}</Tag>}
       </h2>
       <ul class="pub-checks">
         {text.can.map((line) => (
@@ -102,7 +113,11 @@ export function ConsentPage(props: {
       </ul>
       <p class="pub-text">{text.lasts(GRANT_DAYS)}</p>
       <Notice kind="warn">
-        {props.offerEvents ? t.consent.uncheckedWithEvents : t.consent.unchecked}
+        {offersWrite
+          ? t.consent.uncheckedWithChoices
+          : props.offerEvents
+            ? t.consent.uncheckedWithEvents
+            : t.consent.unchecked}
       </Notice>
       <form method="post" action="/auth/logout" class="pub-account">
         <input type="hidden" name="resume" value={props.resume} />
@@ -129,6 +144,17 @@ export function ConsentPage(props: {
   );
 }
 
+/** The box that also lets the app read busy and free times. Each of the two forms carries its own. */
+function FreeBusyChoice() {
+  const { t } = useI18n();
+  return (
+    <label class="pub-opt-in">
+      <input type="checkbox" name="freebusy" value="1" />
+      <span>{t.consent.freebusy}</span>
+    </label>
+  );
+}
+
 /** The box that also lets the app read calendar events. Each of the two forms carries its own. */
 function EventsChoice() {
   const { t } = useI18n();
@@ -136,6 +162,34 @@ function EventsChoice() {
     <label class="pub-opt-in">
       <input type="checkbox" name="events" value="1" />
       <span>{t.consent.events}</span>
+    </label>
+  );
+}
+
+/**
+ * The box that also lets the app change the sync. Its text names the write and that a pause can
+ * remove blocks. Each of the two forms carries its own.
+ */
+function SyncChoice() {
+  const { t } = useI18n();
+  return (
+    <label class="pub-opt-in">
+      <input type="checkbox" name="sync" value="1" />
+      <span>{t.consent.sync}</span>
+    </label>
+  );
+}
+
+/**
+ * The box that also lets the app write events. Its text names the writes, that they reach only
+ * calendars opened for them, and what they never change. Each of the two forms carries its own.
+ */
+function EventsWriteChoice() {
+  const { t } = useI18n();
+  return (
+    <label class="pub-opt-in">
+      <input type="checkbox" name="eventsWrite" value="1" />
+      <span>{t.consent.eventsWrite}</span>
     </label>
   );
 }

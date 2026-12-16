@@ -14,7 +14,10 @@ import { BASE, signIn } from "./helpers";
  * type, `WWW-Authenticate`, `Allow`, whether `Retry-After` is set, and the body of:
  * - the OpenAPI document;
  * - one successful read of each resource for admin and member, with each kind of credential;
- * - every refusal of the error catalog, in English and German.
+ * - every refusal of the error catalog, in English and German;
+ * - after these, the free/busy resources with MCP_FREEBUSY_ENABLED=1: a successful read for each
+ *   credential, the older reads for credentials with free/busy access only, and their refusals in
+ *   English and German, also the one while the flag is off.
  * A field that goes missing from an answer or from the document fails it once; the fixture changes
  * only by hand.
  */
@@ -24,14 +27,25 @@ const RESOURCE = `${BASE}/mcp`;
 const EVENTS_QUERY = "start=2036-01-05&end=2036-01-06&timeZone=UTC&accounts=nobody@example.com";
 
 type Role = "admin" | "member";
-type Credential = "pat-read" | "pat-events" | "oauth-read" | "oauth-events";
+type Credential =
+  | "pat-read"
+  | "pat-events"
+  | "oauth-read"
+  | "oauth-events"
+  | "pat-freebusy"
+  | "oauth-freebusy";
 
 const EMAILS: Record<Role, string> = {
   admin: "admin@example.com",
   member: "rest-golden@org.example",
 };
-const CREDENTIALS: readonly Credential[] = ["pat-read", "pat-events", "oauth-read", "oauth-events"];
+const CREDENTIALS = ["pat-read", "pat-events", "oauth-read", "oauth-events"] as const;
+const FREEBUSY_CREDENTIALS = ["pat-freebusy", "oauth-freebusy"] as const;
 const READS = ["/accounts", "/calendars", "/rules", "/status", `/events?${EVENTS_QUERY}`];
+const AVAILABILITY_READS = [
+  `/freebusy?${EVENTS_QUERY}`,
+  `/free-time?${EVENTS_QUERY}&durationMinutes=30&workStart=09:00&workEnd=17:00&workDays=sat&workDays=sun`,
+];
 
 /** Two accounts with a calendar each and one rule between them, with fixed IDs. */
 async function seedData(userId: string, prefix: string) {
@@ -90,11 +104,15 @@ async function credentialsFor(role: Role) {
     if (!created) throw new Error("no token");
     return created.token;
   };
+  const freebusy = await createApiToken(env, user, { name: "golden", days: 30, freebusy: true });
+  if (!freebusy) throw new Error("no token");
   const tokens: Record<Credential, string> = {
     "pat-read": await pat(false),
     "pat-events": await pat(true),
     "oauth-read": await oauthToken(user.id, user.sessionVersion, "mcp:read"),
     "oauth-events": await oauthToken(user.id, user.sessionVersion, "mcp:read mcp:events"),
+    "pat-freebusy": freebusy.token,
+    "oauth-freebusy": await oauthToken(user.id, user.sessionVersion, "mcp:read mcp:freebusy"),
   };
   return { userId: user.id, tokens };
 }
@@ -200,6 +218,66 @@ async function capture(): Promise<Record<string, Answer>> {
     });
     await env.DB.prepare("DELETE FROM api_usage WHERE user_id = ?").bind(member.userId).run();
   }
+  // The free/busy resources come last, so that the older part of the fixture keeps its order.
+  for (const [role, { tokens }] of [
+    ["admin", admin],
+    ["member", member],
+  ] as const) {
+    for (const credential of [...CREDENTIALS, ...FREEBUSY_CREDENTIALS]) {
+      const paths = (FREEBUSY_CREDENTIALS as readonly Credential[]).includes(credential)
+        ? [...READS, ...AVAILABILITY_READS]
+        : AVAILABILITY_READS;
+      for (const path of paths) {
+        answers[`${role} ${credential} GET ${path}`] = await send(path, {
+          token: tokens[credential],
+        });
+      }
+    }
+  }
+  const freebusy = admin.tokens["pat-freebusy"];
+  for (const language of ["en", "de"]) {
+    const refusals: Record<string, Parameters<typeof send>> = {
+      "unknown freebusy parameter": ["/freebusy?query=x", { token: freebusy }],
+      "bad freebusy time": ["/freebusy?start=yesterday", { token: freebusy }],
+      "too long freebusy window": [
+        "/freebusy?start=2036-01-01&end=2036-03-01",
+        { token: freebusy },
+      ],
+      "free time without duration": [`/free-time?${EVENTS_QUERY}`, { token: freebusy }],
+      "free time duration out of range": [
+        `/free-time?${EVENTS_QUERY}&durationMinutes=481`,
+        { token: freebusy },
+      ],
+      "free time duration not a whole number": [
+        `/free-time?${EVENTS_QUERY}&durationMinutes=30.5`,
+        { token: freebusy },
+      ],
+      "free time with half the working hours": [
+        `/free-time?${EVENTS_QUERY}&durationMinutes=30&workStart=09:00`,
+        { token: freebusy },
+      ],
+      "free time with an unknown weekday": [
+        `/free-time?${EVENTS_QUERY}&durationMinutes=30&workDays=monday`,
+        { token: freebusy },
+      ],
+      "freebusy without the credential's consent": [
+        `/freebusy?${EVENTS_QUERY}`,
+        { token: admin.tokens["pat-read"] },
+      ],
+      "freebusy while the events flag is off": [
+        `/freebusy?${EVENTS_QUERY}`,
+        { token: freebusy, overrides: { MCP_EVENTS_ENABLED: "" } },
+      ],
+      "events with a free/busy credential": [`/events?${EVENTS_QUERY}`, { token: freebusy }],
+      "freebusy while its flag is off": [
+        `/freebusy?${EVENTS_QUERY}`,
+        { token: freebusy, overrides: { MCP_FREEBUSY_ENABLED: "" } },
+      ],
+    };
+    for (const [key, [path, options]] of Object.entries(refusals)) {
+      answers[`${language} ${key}`] = await send(path, { ...options, language });
+    }
+  }
   return answers;
 }
 
@@ -232,6 +310,17 @@ describe("REST golden answers", () => {
       answers[`admin ${credential} GET /events?${EVENTS_QUERY}`]?.status;
     expect(events("pat-events")).toBe(200);
     expect(events("pat-read")).toBe(403);
+    expect(events("pat-freebusy")).toBe(403);
+    // Control: free/busy needs a credential with free/busy or event access, and its own flag.
+    const freebusy = (credential: Credential) =>
+      answers[`admin ${credential} GET /freebusy?${EVENTS_QUERY}`]?.status;
+    expect(freebusy("pat-read")).toBe(403);
+    expect(freebusy("oauth-read")).toBe(403);
+    expect(freebusy("pat-freebusy")).toBe(200);
+    expect(freebusy("oauth-freebusy")).toBe(200);
+    expect(freebusy("pat-events")).toBe(200);
+    expect(answers["en freebusy while the events flag is off"]?.status).toBe(200);
+    expect(answers["en freebusy while its flag is off"]?.status).toBe(404);
     expect(pinnable(answers)).toBe(pinnedAnswers);
   });
 });

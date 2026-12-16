@@ -412,3 +412,97 @@ describe("tokens that read events", () => {
     expect(row?.scope).toBe("read");
   });
 });
+
+describe("tokens that control the sync", () => {
+  const on = { ...env, MCP_SYNC_WRITE_ENABLED: "1" };
+
+  async function page(environment: Env, cookie: string) {
+    const ctx = createExecutionContext();
+    const response = await worker.fetch(
+      new Request(`${BASE}/tokens?new=1`, { headers: { cookie } }),
+      environment,
+      ctx,
+    );
+    await waitOnExecutionContext(ctx);
+    return response.text();
+  }
+
+  async function create(environment: Env, fields: Record<string, string>, cookie: string) {
+    const ctx = createExecutionContext();
+    const response = await worker.fetch(
+      new Request(`${BASE}/tokens`, form({ days: "30", ...fields }, cookie)),
+      environment,
+      ctx,
+    );
+    await waitOnExecutionContext(ctx);
+    expect(response.status).toBe(200);
+  }
+
+  async function scopes(userId: string) {
+    const { results } = await env.DB.prepare(
+      "SELECT name, scope FROM api_tokens WHERE user_id = ? ORDER BY name",
+    )
+      .bind(userId)
+      .all<{ name: string; scope: string }>();
+    return results;
+  }
+
+  it("controls the sync only if the box was ticked, and says so as a write", async () => {
+    const { cookie, user } = await signIn("owner@example.com");
+    const html = await page(on, cookie);
+    expect(html).toContain('type="checkbox" name="sync" value="1"');
+    expect(html).not.toMatch(/name="sync"[^>]*checked/);
+    expect(html).toContain("pause or resume my rules");
+
+    await create(on, { name: "plain" }, cookie);
+    await create(on, { name: "control", sync: "1" }, cookie);
+    await create(on, { name: "both", sync: "1", events: "1" }, cookie);
+    expect(await scopes(user.id)).toEqual([
+      { name: "both", scope: "read events sync" },
+      { name: "control", scope: "read sync" },
+      { name: "plain", scope: "read" },
+    ]);
+    const listed = await listApiTokens(env.DB, user.id);
+    const byName = [...listed].sort((a, b) => a.name.localeCompare(b.name));
+    expect(byName.map((token) => [token.name, token.events, token.sync])).toEqual([
+      ["both", true, true],
+      ["control", false, true],
+      ["plain", false, false],
+    ]);
+    expect(await page(on, cookie)).toContain("Controls sync");
+  });
+
+  it("writes events only if its own box was ticked, while the deployment offers it", async () => {
+    const writes = { ...env, MCP_EVENTS_WRITE_ENABLED: "1" };
+    const { cookie, user } = await signIn("owner@example.com");
+    const html = await page(writes, cookie);
+    expect(html).toContain('type="checkbox" name="eventsWrite" value="1"');
+    expect(html).not.toMatch(/name="eventsWrite"[^>]*checked/);
+    expect(html).toContain("only in calendars that I open for it");
+    await create(writes, { name: "writer", eventsWrite: "1" }, cookie);
+    await create(writes, { name: "reader", events: "1" }, cookie);
+    // Without the flag, a posted field is ignored.
+    await create(env, { name: "ignored", eventsWrite: "1" }, cookie);
+    expect(await scopes(user.id)).toEqual([
+      { name: "ignored", scope: "read" },
+      { name: "reader", scope: "read events" },
+      { name: "writer", scope: "read events:write" },
+    ]);
+    const listed = await listApiTokens(env.DB, user.id);
+    expect(listed.filter((token) => token.eventsWrite).map((token) => token.name)).toEqual([
+      "writer",
+    ]);
+    expect(await page(writes, cookie)).toContain("Writes events");
+    expect(await page(env, cookie)).not.toContain('name="eventsWrite"');
+  });
+
+  it("ignores the box while the deployment does not offer sync control", async () => {
+    const { cookie, user } = await signIn("owner@example.com");
+    const html = await page(env, cookie);
+    // Control: the form and the events box are on the page, only the sync box is not.
+    expect(html).toContain('name="events"');
+    expect(html).not.toContain('name="sync"');
+    await create(env, { name: "control", sync: "1" }, cookie);
+    expect(await scopes(user.id)).toEqual([{ name: "control", scope: "read" }]);
+  });
+});

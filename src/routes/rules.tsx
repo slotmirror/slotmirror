@@ -4,19 +4,16 @@ import { movedRedirect } from "../app-base";
 import { backPath } from "../back";
 import { recordAudit } from "../audit";
 import { refreshUserCalendars, userCalendars } from "../calendars";
-import { parseRuleOptions, ruleOptionsSchema, type RuleOptions } from "../config";
-import { detailLevelFor } from "../detail-policy";
+import { ruleOptionsSchema } from "../config";
 import { i18nFromContext, type Messages } from "../i18n";
 import {
   categoriesFitSource,
   deleteRuleWithBlocks,
   EditorConflict,
   fromAccountDetail,
-  levelAuditDetail,
   loadEditorState,
   markPrivateScope,
   parseLevel,
-  previousDetail,
   requestSyncs,
   resetDirection,
   ruleDetailsProblem,
@@ -47,6 +44,7 @@ import {
 import { currentUser } from "./current-user";
 import type { CurrentUser } from "../users";
 import { accountSync } from "../durable";
+import { cappedOptions, setRuleEnabled, targetAccountOf } from "../rule-control";
 import { carrier, log } from "../telemetry";
 
 // The helpers moved to `src/form.ts`; old imports from this module keep working.
@@ -69,43 +67,6 @@ rules.use("*", async (c, next) => {
  */
 export async function storeDefaultTitle(c: Context<AppEnv>, user: CurrentUser): Promise<void> {
   await setDefaultBlockTitle(c.env, user.id, i18nFromContext(c).t.editor.defaultBlockTitle);
-}
-
-/**
- * Rule options with the detail level that the org caps allow between two accounts of the user, as
- * the sync applies them. An account that is not the user's leaves the options as they are.
- */
-async function cappedOptions(
-  env: Env,
-  userId: string,
-  options: RuleOptions,
-  fromAccount: string,
-  toAccount: string,
-): Promise<RuleOptions> {
-  const { results } = await env.DB.prepare(
-    "SELECT id, email, tenant_id AS tenantId FROM accounts WHERE user_id = ? AND id IN (?, ?)",
-  )
-    .bind(userId, fromAccount, toAccount)
-    .all<{ id: string; email: string; tenantId: string | null }>();
-  const source = results.find((row) => row.id === fromAccount);
-  const target = results.find((row) => row.id === toAccount);
-  if (!source || !target) return options;
-  return {
-    ...options,
-    detailLevel: detailLevelFor(env, options.detailLevel, source, target).level,
-  };
-}
-
-/** The target account of a rule, if the rule belongs to the user. */
-async function targetAccountOf(db: D1Database, ruleId: string, userId: string) {
-  return db
-    .prepare(
-      `SELECT tc.account_id AS accountId FROM rules r
-       JOIN calendars tc ON tc.id = r.target_calendar_id
-       WHERE r.id = ? AND r.user_id = ?`,
-    )
-    .bind(ruleId, userId)
-    .first<{ accountId: string }>();
 }
 
 rules.post("/calendars/refresh", async (c) => {
@@ -601,62 +562,12 @@ for (const action of ["preview", "run"] as const) {
 }
 
 for (const [action, enabled] of [
-  ["enable", 1],
-  ["pause", 0],
+  ["enable", true],
+  ["pause", false],
 ] as const) {
+  // A pause here keeps the rule's copies; the API can also remove them (`src/rule-control.ts`).
   rules.post(`/:id/${action}`, async (c) => {
-    const user = currentUser(c);
-    const ruleId = c.req.param("id");
-    // The level before and after, so that Activity sees a turn on that lets others see more.
-    const rule = await c.env.DB.prepare(
-      `SELECT r.options, sc.account_id AS fromAccount, tc.account_id AS toAccount FROM rules r
-       JOIN calendars sc ON sc.id = r.source_calendar_id
-       JOIN calendars tc ON tc.id = r.target_calendar_id
-       WHERE r.id = ? AND r.user_id = ?`,
-    )
-      .bind(ruleId, user.id)
-      .first<{ options: string; fromAccount: string; toAccount: string }>();
-    const updated = await c.env.DB.prepare(
-      "UPDATE rules SET enabled = ? WHERE id = ? AND user_id = ? AND enabled <> ?",
-    )
-      .bind(enabled, ruleId, user.id, enabled)
-      .run();
-    if (updated.meta.changes > 0) {
-      const target = await targetAccountOf(c.env.DB, ruleId, user.id);
-      // With the org caps: the log names the level the copies get, never a wider one.
-      const options = rule
-        ? await cappedOptions(
-            c.env,
-            user.id,
-            parseRuleOptions(rule.options),
-            rule.fromAccount,
-            rule.toAccount,
-          )
-        : null;
-      await recordAudit(c.env.DB, {
-        orgId: user.orgId,
-        userId: user.id,
-        accountId: target?.accountId,
-        ruleId,
-        kind: enabled ? "rule_enabled" : "rule_paused",
-        detail:
-          options && rule
-            ? {
-                ...levelAuditDetail(options, enabled === 1),
-                ...previousDetail({
-                  choice: levelAuditDetail(options, enabled === 0).choice,
-                  markPrivate: options.markPrivate,
-                }),
-                ...fromAccountDetail(rule.fromAccount),
-                // A pause here only stops the rule: no removal of its copies is queued, so they
-                // keep showing (see `keptCopies` in `src/pages/next/describe.ts`).
-                ...(enabled === 0 ? { cleanup: "none" } : {}),
-              }
-            : {},
-      });
-      // Start the first run now instead of waiting for the next cron.
-      if (enabled && target) await accountSync(c.env, target.accountId).requestSync(carrier());
-    }
+    await setRuleEnabled(c.env, currentUser(c), c.req.param("id"), enabled);
     return c.redirect("/rules");
   });
 }

@@ -1,5 +1,6 @@
 import {
   ERROR_CODES,
+  OPERATION_METHODS,
   OPERATION_PATHS,
   type OperationName,
   type Operations,
@@ -7,8 +8,8 @@ import {
 } from "./api.gen.ts";
 
 /**
- * A typed client of the read-only REST API `/api/v1` of one slotmirror deployment. It has one
- * function per operation, and its types come from the OpenAPI document (`api.gen.ts`). It uses
+ * A typed client of the REST API `/api/v1` of one slotmirror deployment: the reads and, where the
+ * deployment offers them, the writes. It has one function per operation, and its types come from the OpenAPI document (`api.gen.ts`). It uses
  * only web APIs, so it runs in Node, a browser or a Worker.
  *
  * A call never throws for an answer of the server or a failed connection: it returns a result
@@ -74,6 +75,33 @@ export interface SlotmirrorClient {
   listEvents(
     parameters?: Operations["list_events"]["parameters"],
   ): Promise<Result<Operations["list_events"]["answer"]>>;
+  getFreeBusy(
+    parameters?: Operations["get_free_busy"]["parameters"],
+  ): Promise<Result<Operations["get_free_busy"]["answer"]>>;
+  findFreeTime(
+    parameters: Operations["find_free_time"]["parameters"],
+  ): Promise<Result<Operations["find_free_time"]["answer"]>>;
+  /** Only with MCP_SYNC_WRITE_ENABLED=1 on the deployment. */
+  triggerSync(
+    body?: NonNullable<Operations["trigger_sync"]["body"]>,
+  ): Promise<Result<Operations["trigger_sync"]["answer"]>>;
+  pauseRule(
+    ruleId: string,
+    body?: NonNullable<Operations["pause_rule"]["body"]>,
+  ): Promise<Result<Operations["pause_rule"]["answer"]>>;
+  resumeRule(ruleId: string): Promise<Result<Operations["resume_rule"]["answer"]>>;
+  /** Only with MCP_EVENTS_WRITE_ENABLED=1 on the deployment. */
+  createEvent(
+    body: NonNullable<Operations["create_event"]["body"]>,
+  ): Promise<Result<Operations["create_event"]["answer"]>>;
+  updateEvent(
+    eventId: string,
+    body?: NonNullable<Operations["update_event"]["body"]>,
+  ): Promise<Result<Operations["update_event"]["answer"]>>;
+  deleteEvent(
+    eventId: string,
+    body?: NonNullable<Operations["delete_event"]["body"]>,
+  ): Promise<Result<Operations["delete_event"]["answer"]>>;
 }
 
 /** The client function of each operation. A test fails if an operation has none. */
@@ -83,6 +111,14 @@ export const CLIENT_FUNCTIONS: { readonly [N in OperationName]: keyof Slotmirror
   list_rules: "listRules",
   get_sync_status: "getSyncStatus",
   list_events: "listEvents",
+  get_free_busy: "getFreeBusy",
+  find_free_time: "findFreeTime",
+  trigger_sync: "triggerSync",
+  pause_rule: "pauseRule",
+  resume_rule: "resumeRule",
+  create_event: "createEvent",
+  update_event: "updateEvent",
+  delete_event: "deleteEvent",
 };
 
 export const API_BASE_PATH = "/api/v1";
@@ -143,6 +179,20 @@ function queryOf(parameters: Readonly<Record<string, unknown>>): URLSearchParams
   return query;
 }
 
+/** The arguments of one call: values for the path, the query string and the JSON body. */
+interface CallArguments {
+  path?: Readonly<Record<string, string>>;
+  query?: Readonly<Record<string, unknown>>;
+  body?: object | undefined;
+}
+
+/** The path of an operation with its `{name}` parts replaced by the encoded values. */
+function pathOf(template: string, values: Readonly<Record<string, string>> = {}): string {
+  return template.replace(/\{(\w+)\}/g, (_, name: string) =>
+    encodeURIComponent(values[name] ?? ""),
+  );
+}
+
 function isProblem(value: unknown): value is ApiProblem {
   if (typeof value !== "object" || value === null) return false;
   const { code, status, detail } = value as Record<string, unknown>;
@@ -189,23 +239,30 @@ export function createClient(options: ClientOptions): SlotmirrorClient {
 
   async function call<N extends OperationName>(
     name: N,
-    parameters: Readonly<Record<string, unknown>> = {},
+    { path, query = {}, body: payload }: CallArguments = {},
   ): Promise<Result<Operations[N]["answer"]>> {
     const url = new URL(base);
-    url.pathname += OPERATION_PATHS[name];
-    url.search = queryOf(parameters).toString();
+    url.pathname += pathOf(OPERATION_PATHS[name], path);
+    url.search = queryOf(query).toString();
     const headers: Record<string, string> = {
       accept: "application/json, application/problem+json",
       authorization: `Bearer ${options.token}`,
     };
     if (options.userAgent) headers["user-agent"] = options.userAgent;
+    if (payload !== undefined) headers["content-type"] = "application/json";
     // Outside the try: only an error of the transport becomes a network error with its message.
     // "manual", not "error": workerd refuses "error". A redirect ends the call below.
     // A Request follows the controller's signal only through a weak reference (nodejs/node#55428).
     // If nothing else holds the Request while the transport waits, a garbage collection drops it
     // and the abort never arrives. `inFlight` holds it until the call ends.
     const controller = new AbortController();
-    const request = new Request(url, { headers, redirect: "manual", signal: controller.signal });
+    const request = new Request(url, {
+      method: OPERATION_METHODS[name],
+      headers,
+      ...(payload === undefined ? {} : { body: JSON.stringify(payload) }),
+      redirect: "manual",
+      signal: controller.signal,
+    });
     inFlight.add(request);
     const timer = setTimeout(
       () => controller.abort(new DOMException("The call timed out.", "TimeoutError")),
@@ -255,6 +312,14 @@ export function createClient(options: ClientOptions): SlotmirrorClient {
     listCalendars: () => call("list_calendars"),
     listRules: () => call("list_rules"),
     getSyncStatus: () => call("get_sync_status"),
-    listEvents: (parameters = {}) => call("list_events", parameters),
+    listEvents: (query = {}) => call("list_events", { query }),
+    getFreeBusy: (query = {}) => call("get_free_busy", { query }),
+    findFreeTime: (query) => call("find_free_time", { query }),
+    triggerSync: (body) => call("trigger_sync", { body: body ?? {} }),
+    pauseRule: (ruleId, body) => call("pause_rule", { path: { ruleId }, body: body ?? {} }),
+    resumeRule: (ruleId) => call("resume_rule", { path: { ruleId } }),
+    createEvent: (body) => call("create_event", { body }),
+    updateEvent: (eventId, body) => call("update_event", { path: { eventId }, body: body ?? {} }),
+    deleteEvent: (eventId, body) => call("delete_event", { path: { eventId }, body: body ?? {} }),
   };
 }

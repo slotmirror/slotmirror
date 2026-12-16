@@ -4,6 +4,7 @@ import {
   googleEventFields,
   googleEventMarker,
   googleSourceEvent,
+  hasGoogleMarker,
   parseGoogleEvent,
   toGoogleBlock,
 } from "../sync/google-events";
@@ -17,6 +18,17 @@ import {
 } from "../sync/throttle";
 import { parseEach } from "../schema-issues";
 import { ProviderApiError } from "./provider-error";
+import {
+  assertWritable,
+  EventWriteRefused,
+  providerIdempotencyKey,
+  type EventChanges,
+  type EventFields,
+  type EventSpan,
+  type OwnBlockCheck,
+  refuseOwnBlock,
+  type WrittenEvent,
+} from "./event-write";
 import { cleanupWindow } from "../sync/rules";
 import {
   blockStatusOf,
@@ -74,6 +86,32 @@ const eventsPageSchema = z.object({
   items: z.optional(z.array(z.unknown())),
   nextPageToken: z.optional(z.string()),
 });
+
+/** The answer of a create or an update: the event, of which only the ID is read. */
+const writtenSchema = z.object({ id: z.string() });
+
+/** What the guard of a write reads of an existing event. No title, place or description. */
+const writeTargetSchema = z.object({
+  id: z.string(),
+  status: z.optional(z.string()),
+  recurrence: z.optional(z.array(z.string())),
+  attendees: z.optional(z.array(z.object({ self: z.optional(z.boolean()) }))),
+  /** Google left the attendees out of the answer: the guard cannot see who they are. */
+  attendeesOmitted: z.optional(z.boolean()),
+  extendedProperties: z.optional(
+    z.object({ private: z.optional(z.record(z.string(), z.string())) }),
+  ),
+});
+
+/** `fields` of that read. */
+const WRITE_TARGET_FIELDS =
+  "id,status,recurrence,attendees(self),attendeesOmitted,extendedProperties/private";
+
+/** What a create reads of the event that already holds its ID. */
+const existingSchema = z.object({ id: z.string(), status: z.optional(z.string()) });
+
+/** Writes of a user's event notify nobody; V1 writes no attendees anyway. */
+const NO_UPDATES = "sendUpdates=none";
 
 export class GoogleApiError extends ProviderApiError {
   constructor(status: number, message: string, retryAfterMs?: number, reason?: string) {
@@ -304,6 +342,145 @@ export class GoogleCalendar implements CalendarClient {
     throw new Error("Google listed no sync token");
   }
 
+  /**
+   * Create a single event in the calendar. Its ID derives from `idempotencyKey`, so that a create that
+   * timed out and is sent again meets the first event: Google answers 409 and the first event stands.
+   * Google does not promise to detect every duplicate ID at creation, so the caller keeps its own
+   * record of the request as well.
+   *
+   * On a 409 the client reads the event under this calendar's path. Only an event that this
+   * calendar holds and that is not cancelled counts as the first create. A deleted event keeps its
+   * ID at Google, so a repeat after a delete is refused, not reported as written.
+   */
+  async createEvent(
+    calendarId: string,
+    fields: EventFields,
+    idempotencyKey: string,
+  ): Promise<WrittenEvent> {
+    const id = await providerIdempotencyKey(idempotencyKey);
+    const response = await googleFetch(
+      `${API}/calendars/${encodeURIComponent(calendarId)}/events?${NO_UPDATES}`,
+      {
+        method: "POST",
+        headers: {
+          Authorization: `Bearer ${this.accessToken}`,
+          "Content-Type": "application/json",
+        },
+        body: JSON.stringify({ id, ...toGoogleEvent(fields) }),
+      },
+      "create",
+    );
+    if (response.status === 409) {
+      const reason = errorReason(await response.json().catch(() => null));
+      if (reason === undefined || reason === "duplicate") return this.firstCreate(calendarId, id);
+      throw new GoogleApiError(
+        409,
+        providerErrorMessage("Google", "create", 409, reason),
+        undefined,
+        reason,
+      );
+    }
+    if (!response.ok) throw await googleError(response, "create");
+    return { id: writtenSchema.parse(await response.json()).id };
+  }
+
+  /** Change a single event or one occurrence, after the guard of `readWriteTarget`. */
+  async updateEvent(
+    calendarId: string,
+    eventId: string,
+    changes: EventChanges,
+    isOwnBlock: OwnBlockCheck,
+  ): Promise<WrittenEvent> {
+    await this.readWriteTarget(calendarId, eventId, isOwnBlock);
+    const response = await googleFetch(
+      `${this.eventUrl(calendarId, eventId)}?${NO_UPDATES}`,
+      {
+        method: "PATCH",
+        headers: {
+          Authorization: `Bearer ${this.accessToken}`,
+          "Content-Type": "application/json",
+        },
+        body: JSON.stringify(googleEventChanges(changes)),
+      },
+      "update",
+    );
+    if (response.status === 404 || response.status === 410) {
+      throw new EventWriteRefused("not_found");
+    }
+    if (!response.ok) throw await googleError(response, "update");
+    return { id: writtenSchema.parse(await response.json()).id };
+  }
+
+  /**
+   * Delete a single event or one occurrence, after the guard of `readWriteTarget`. An event that is
+   * gone between the guard and the delete counts as deleted.
+   */
+  async deleteEvent(calendarId: string, eventId: string, isOwnBlock: OwnBlockCheck): Promise<void> {
+    await this.readWriteTarget(calendarId, eventId, isOwnBlock);
+    const response = await googleFetch(
+      `${this.eventUrl(calendarId, eventId)}?${NO_UPDATES}`,
+      { method: "DELETE", headers: { Authorization: `Bearer ${this.accessToken}` } },
+      "delete",
+    );
+    if (!response.ok && response.status !== 404 && response.status !== 410) {
+      throw await googleError(response, "delete");
+    }
+  }
+
+  /**
+   * Read the event that a write would change, and refuse a block, a series master, an event with
+   * attendees and a cancelled one. An instance of a series has `recurringEventId` and no
+   * `recurrence`; only the series itself has `recurrence`. A block is known from `isOwnBlock` before
+   * the read, and from its marker after it.
+   */
+  private async readWriteTarget(
+    calendarId: string,
+    eventId: string,
+    isOwnBlock: OwnBlockCheck,
+  ): Promise<void> {
+    await refuseOwnBlock(isOwnBlock, eventId);
+    const params = new URLSearchParams({ fields: WRITE_TARGET_FIELDS });
+    let raw: unknown;
+    try {
+      raw = await this.get(`${this.eventUrl(calendarId, eventId)}?${params.toString()}`);
+    } catch (error) {
+      if (error instanceof GoogleApiError && (error.status === 404 || error.status === 410)) {
+        throw new EventWriteRefused("not_found");
+      }
+      throw error;
+    }
+    const event = writeTargetSchema.parse(raw);
+    assertWritable({
+      cancelled: event.status === "cancelled",
+      isBlock: hasGoogleMarker(event.extendedProperties?.private),
+      isSeriesMaster: (event.recurrence ?? []).length > 0,
+      hasOtherAttendees:
+        event.attendeesOmitted === true ||
+        (event.attendees ?? []).some((attendee) => attendee.self !== true),
+    });
+  }
+
+  /** The event of an earlier create with ID `id` in this calendar; see `createEvent`. */
+  private async firstCreate(calendarId: string, id: string): Promise<WrittenEvent> {
+    const params = new URLSearchParams({ fields: "id,status" });
+    let raw: unknown;
+    try {
+      raw = await this.get(`${this.eventUrl(calendarId, id)}?${params.toString()}`);
+    } catch (error) {
+      if (error instanceof GoogleApiError && (error.status === 404 || error.status === 410)) {
+        throw new EventWriteRefused("not_found");
+      }
+      throw error;
+    }
+    const event = existingSchema.parse(raw);
+    if (event.status === "cancelled") throw new EventWriteRefused("cancelled");
+    return { id: event.id };
+  }
+
+  private eventUrl(calendarId: string, eventId: string): string {
+    return `${API}/calendars/${encodeURIComponent(calendarId)}/events/${encodeURIComponent(eventId)}`;
+  }
+
   private async listEvents(
     calendarId: string,
     window: TimeWindow,
@@ -423,4 +600,50 @@ function partJson(part: string): unknown {
   } catch {
     return null;
   }
+}
+
+/**
+ * Start, end and zone of an event write. With `update`, the body is for a PATCH, which merges
+ * `start` and `end` into the stored event: nulls remove the field of the other kind, as in
+ * `toGoogleBlock`.
+ */
+function googleTimes(times: EventSpan, { update = false } = {}) {
+  const time = (value: string) =>
+    times.allDay
+      ? { date: value, ...(update ? { dateTime: null, timeZone: null } : {}) }
+      : { dateTime: value, timeZone: times.timeZone ?? "UTC", ...(update ? { date: null } : {}) };
+  return { start: time(times.start), end: time(times.end) };
+}
+
+/** Google has no tentative or out of office for a plain event; anything but free blocks time. */
+const transparencyOf = (showAs: EventFields["showAs"]) =>
+  showAs === "free" ? "transparent" : "opaque";
+
+const visibilityOf = (isPrivate: boolean) => (isPrivate ? "private" : "default");
+
+/**
+ * Google event body for a user's event. No attendees, so that no invitation goes out, and no
+ * recurrence, so that it is a single event. Reminders stay at the calendar default.
+ */
+export function toGoogleEvent(fields: EventFields) {
+  return {
+    summary: fields.subject,
+    location: fields.location,
+    description: fields.body,
+    ...googleTimes(fields),
+    transparency: transparencyOf(fields.showAs),
+    visibility: visibilityOf(fields.isPrivate),
+  };
+}
+
+/** Google PATCH body for the changes of an update: only the fields that change. */
+export function googleEventChanges(changes: EventChanges) {
+  return {
+    ...(changes.subject === undefined ? {} : { summary: changes.subject }),
+    ...(changes.times === undefined ? {} : googleTimes(changes.times, { update: true })),
+    ...(changes.showAs === undefined ? {} : { transparency: transparencyOf(changes.showAs) }),
+    ...(changes.isPrivate === undefined ? {} : { visibility: visibilityOf(changes.isPrivate) }),
+    ...(changes.location === undefined ? {} : { location: changes.location }),
+    ...(changes.body === undefined ? {} : { description: changes.body }),
+  };
 }
