@@ -20,12 +20,13 @@
     "cli": {
       "entry": ["src/bin.ts"],
       "project": ["src/**", "scripts/**", "test/**"],
-      // A CLI test reads the `tsc` binary by path from the root install.
-      "ignoreDependencies": ["tsc"],
     },
     "website": {
       // `pnpm --filter website exec wrangler deploy` runs in website-deploy.yml.
       "ignoreDependencies": ["wrangler"],
+      // The scenario suite page. The leading underscore keeps it out of the routes until it is
+      // published, see suite/results/README.md.
+      "ignore": ["src/pages/_suite.astro"],
     },
   },
 }
