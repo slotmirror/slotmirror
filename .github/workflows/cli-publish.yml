@@ -86,6 +86,7 @@ jobs:
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 26
+          check-latest: true
           # No cache in a release build: a poisoned cache must not reach the package.
           package-manager-cache: false
       # `--ignore-scripts`: no dependency script runs in the job that makes the tarball. The CLI build
@@ -130,6 +131,7 @@ jobs:
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 26
+          check-latest: true
           registry-url: https://registry.npmjs.org
           package-manager-cache: false
       # Trusted publishing needs npm 11.5.1 or later (https://docs.npmjs.com/trusted-publishers).
