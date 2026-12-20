@@ -229,7 +229,7 @@ jobs:
           exit 1
       # Commit messages of the pull request (commitlint.config.js) in warn mode. The commit-msg hook
       # checks them locally, but a worktree without `.husky/_` skips it. With several commits, the
-      # squash message on main holds their bodies. Bot pull requests are skipped: Dependabot and
+      # squash message on main holds their bodies. Bot pull requests are skipped: Renovate and
       # release-please bodies carry long URL lines. Commitlint ignores merge commits by default.
       # Signal: the "Commit messages" warning annotations per pull request.
       - name: Check commit messages (warn mode)
@@ -264,8 +264,9 @@ jobs:
           exit 1
 
   # Dead code (knip.jsonc) in warn mode: an unused file, dependency or unlisted dependency gives a
-  # warning and a job summary, never a red check. Unused exports and types are off in knip.jsonc
-  # until a separate change handles them. When the gate blocks, `pnpm knip` moves into `pnpm check`
+  # warning and a job summary, and the job stays green. A failed install or a knip crash turns it
+  # red; the job is not a required check. Unused exports and types are off in knip.jsonc until a
+  # separate change handles them. When the gate blocks, `pnpm knip` moves into `pnpm check`
   # and this job goes away. The whole workspace is installed: knip reads every package.
   # Signal: the "Dead code" warning annotations per pull request.
   knip:
