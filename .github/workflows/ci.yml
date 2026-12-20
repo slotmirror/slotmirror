@@ -24,6 +24,7 @@ jobs:
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 26
+          check-latest: true
           cache: pnpm
       - run: pnpm install --frozen-lockfile
       - run: pnpm assets:check
@@ -81,6 +82,7 @@ jobs:
         timeout-minutes: 2
         with:
           node-version: 26
+          check-latest: true
           cache: pnpm
       - run: pnpm install --frozen-lockfile
         continue-on-error: true
@@ -149,6 +151,7 @@ jobs:
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 26
+          check-latest: true
           cache: pnpm
       - run: pnpm install --frozen-lockfile --filter slotmirror-worker
       # A pull request can add its own violations to the baseline or change the rules. Both are
@@ -280,6 +283,7 @@ jobs:
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 26
+          check-latest: true
           cache: pnpm
       - run: pnpm install --frozen-lockfile
       - name: Check for dead code (warn mode)
@@ -445,6 +449,7 @@ jobs:
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 26
+          check-latest: true
           cache: pnpm
       # Only the root package: the CLI tests read cli/src and cli/test and resolve their tools from it.
       - run: pnpm install --frozen-lockfile --filter slotmirror-worker
@@ -483,6 +488,7 @@ jobs:
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: ${{ matrix.node }}
+          check-latest: true
           cache: pnpm
       - run: pnpm install --frozen-lockfile --filter ./cli
       - run: pnpm --filter ./cli build
@@ -514,6 +520,7 @@ jobs:
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 26
+          check-latest: true
           cache: pnpm
       - run: pnpm install --frozen-lockfile --filter slotmirror-worker
       - name: Install secret-tool and GNOME Keyring
@@ -549,6 +556,7 @@ jobs:
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 26
+          check-latest: true
           cache: pnpm
       - run: pnpm install --frozen-lockfile --filter slotmirror-worker
       - name: CLI keychain test through the real macOS keychain
@@ -576,6 +584,7 @@ jobs:
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 26
+          check-latest: true
           cache: pnpm
       - run: pnpm install --frozen-lockfile
       # The scripts are zsh and read the results with jq. The runner image has jq and the Chrome
