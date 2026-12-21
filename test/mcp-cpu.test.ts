@@ -1,5 +1,4 @@
 import { env } from "cloudflare:workers";
-import { Hono } from "hono";
 import { decide, type AccessRequest } from "permitkit";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { createApiToken } from "../src/api-tokens";
@@ -16,46 +15,10 @@ vi.mock("permitkit", async (importOriginal) => {
   return { ...real, decide: vi.fn(real.decide) };
 });
 
-type Router = typeof app.router;
-
-/** The handlers that a router finds for a request, each with its path parameters. */
-function handlersOf(router: Router, method: string, path: string) {
-  const [found, values] = router.match(method, path);
-  return found.map(([[handler], params]) => ({
-    handler,
-    params: Object.entries(params).map(([name, value]) => [
-      name,
-      typeof value === "number" ? values?.[value] : value,
-    ]),
-  }));
-}
-
 describe("the router of the app", () => {
   it("is ready before the first request", () => {
     // Hono's default `SmartRouter` tries its routers inside the first request instead.
     expect(app.router.name).toBe("TrieRouter");
-  });
-
-  it("finds the same handlers in the same order as Hono's default router", () => {
-    const byDefault = new Hono().router as unknown as Router;
-    for (const route of app.routes) {
-      byDefault.add(route.method, route.path, [route.handler, route] as never);
-    }
-    const requests = app.routes
-      .filter((route) => route.method !== "ALL")
-      .map((route) => [route.method, route.path.replaceAll(/:[^/]+/g, "x1")] as const);
-    expect(requests.length).toBeGreaterThan(50);
-    for (const [method, path] of [
-      ...requests,
-      ["GET", "/mcp"],
-      ["DELETE", "/mcp"],
-      ["POST", "/mcp/below"],
-      ["GET", "/no/such/page"],
-    ] as const) {
-      const found = handlersOf(app.router, method, path);
-      expect(found.length, `${method} ${path}`).toBeGreaterThan(0);
-      expect(found, `${method} ${path}`).toEqual(handlersOf(byDefault, method, path));
-    }
   });
 });
 

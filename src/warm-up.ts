@@ -1,5 +1,6 @@
 /**
- * Runs the code of an `/mcp` request once while the isolate loads. V8 compiles a function on its
+ * Runs the shared parts of an `/mcp` request once while the isolate loads: routing, the message
+ * schema, the setup check, the token check and Hono's pipeline. V8 compiles a function on its
  * first call and `zod` builds a parser on its first parse. In a new isolate the first request pays
  * for both, and the Free plan allows 10 ms of CPU per request. Module load has its own limit of 1 s.
  *
@@ -50,5 +51,7 @@ export async function warmUp(): Promise<void> {
   messageSchema.safeParse({ jsonrpc: "2.0", id: 1, method: "ping", params: {} });
   setupStatus(WARM_UP_ENV);
   await authenticate(request, WARM_UP_ENV);
-  await pipeline().fetch(request, WARM_UP_ENV);
+  // Hono turns an error into an answer, so only the status shows that every step ran.
+  const { status } = await pipeline().fetch(request, WARM_UP_ENV);
+  if (status !== 204) throw new Error(`the warm-up pipeline answered ${status}`);
 }

@@ -52,7 +52,7 @@ Local secrets live in `.dev.vars` (copy `.dev.vars.example`). Never commit `.dev
 | `src/mcp-oauth.ts`                | OAuth for MCP: metadata, client registration, codes, grants, signed access tokens                                 |
 | `src/account-sync.ts`             | `AccountSync` Durable Object, one per connected account: tokens, mappings, alarms                                 |
 | `src/telemetry.ts`                | Logger, spans and request context behind a port; adapters in `src/runtime/`                                       |
-| `src/warm-up.ts`                  | Runs the code of an `/mcp` request once at module load, for the CPU limit of the first request                    |
+| `src/warm-up.ts`                  | Runs the shared parts of an `/mcp` request at module load, for the CPU limit of the first one                     |
 | `src/error-fields.ts`             | What a log may hold of an error: name, safe code and message, stack frames                                        |
 | `src/offboarding.ts`              | Removing accounts and users: rule holds, jobs, retirement                                                         |
 | `src/cleanup.ts`                  | Tombstones of offboarding jobs: end state and the blocks left per calendar                                        |

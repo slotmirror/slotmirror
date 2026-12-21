@@ -271,15 +271,17 @@ pnpm mcp:cpu --burn 3                            # control: adds 3 ms to each re
 Options: `--cold 50` (new isolates), `--warm 500` (requests to a warm isolate). The script runs on
 Linux and on macOS, where it needs `python3` for the CPU counters.
 
-| Row            | Meaning                                                                |
-| -------------- | ---------------------------------------------------------------------- |
-| module load    | The isolate starts and answers without the app. Limit of its own: 1 s. |
-| first request  | The first `/mcp` request of that isolate.                              |
-| second request | The next one.                                                          |
-| warm request   | After 1,000 requests to one isolate.                                   |
-| harness alone  | Request handling without the app. It is part of every row above.       |
+| Row            | Meaning                                                                                                                                   |
+| -------------- | ----------------------------------------------------------------------------------------------------------------------------------------- |
+| module load    | The isolate evaluates the whole bundle, with the warm-up of `src/warm-up.ts`, and answers without calling the app. Limit of its own: 1 s. |
+| first request  | The first `/mcp` request of that isolate.                                                                                                 |
+| second request | The next one.                                                                                                                             |
+| warm request   | After 1,000 requests to one isolate.                                                                                                      |
+| harness alone  | Request handling without the app. It is part of every row above.                                                                          |
 
-Compare instructions, not milliseconds, if the machine is busy. Linux shows no instructions.
+The counters cover the whole workerd process, with the threads of V8 that compile and collect garbage.
+Compare instructions, not milliseconds, if the machine is busy. Linux shows no instructions, and a
+thread that ends during a request is missing there.
 
 What it does not measure: D1 (the app gets fixed rows), an isolate that was idle for a while, and the
 speed of Cloudflare's machines. For a deployment, read `$workers.cpuTimeMs` as described above.
