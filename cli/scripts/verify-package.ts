@@ -104,7 +104,8 @@ for (const name of INSTALL_SCRIPTS) {
     `the install-time script "${name}" would run on every user machine`,
   );
 }
-check(manifest.bin?.slotmirror === "./dist/bin.js", "bin.slotmirror must be ./dist/bin.js");
+// npm rewrites "./dist/bin.js" to "dist/bin.js" on publish and warns that the bin "was invalid and removed".
+check(manifest.bin?.slotmirror === "dist/bin.js", "bin.slotmirror must be dist/bin.js");
 check(manifest.engines?.node !== undefined, "engines.node is missing");
 check(
   manifest.repository?.url === "git+https://github.com/slotmirror/slotmirror.git",
