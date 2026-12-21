@@ -1,5 +1,36 @@
 # Changelog
 
+## [0.8.0](https://github.com/slotmirror/slotmirror/compare/slotmirror-v0.7.0...slotmirror-v0.8.0) (2026-12-21)
+
+
+### Features
+
+* **api:** add the read-only rest api v1 with an openapi document ([#187](https://github.com/slotmirror/slotmirror/issues/187)) ([7712f59](https://github.com/slotmirror/slotmirror/commit/7712f59fbd390a7e9bdc85193a3517e7cd057cb3))
+* **api:** show eventsWrite per calendar in list_calendars ([#210](https://github.com/slotmirror/slotmirror/issues/210)) ([b0a22d4](https://github.com/slotmirror/slotmirror/commit/b0a22d4f9f8729271084a5829cc41aab1dbb6bb8))
+* **api:** write events through rest and mcp behind MCP_EVENTS_WRITE_ENABLED ([#209](https://github.com/slotmirror/slotmirror/issues/209)) ([7204530](https://github.com/slotmirror/slotmirror/commit/7204530c1b589e6c7af52cf0165ff932eee4bc4e))
+* **cli:** add login and logout with oauth and the system keychain ([#216](https://github.com/slotmirror/slotmirror/issues/216)) ([ac95d2c](https://github.com/slotmirror/slotmirror/commit/ac95d2c41e0eb7b38a499d6c0c38af420616c14b))
+* **cli:** add the freebusy and free-time commands on the rest api v1 ([#208](https://github.com/slotmirror/slotmirror/issues/208)) ([a086d15](https://github.com/slotmirror/slotmirror/commit/a086d150f0da48706210b0552082d5e16305cd0e))
+* **cli:** add the read-only slotmirror cli on the rest api v1 ([#189](https://github.com/slotmirror/slotmirror/issues/189)) ([fe5d648](https://github.com/slotmirror/slotmirror/commit/fe5d64888647c5252d9a6f0bd99986c97e0257be))
+* **cli:** add the sync, rule and event write commands on the rest api v1 ([#215](https://github.com/slotmirror/slotmirror/issues/215)) ([50c32b2](https://github.com/slotmirror/slotmirror/commit/50c32b2b6fae9d7f81517c049142b663abfadb47))
+* **cli:** store the sign-in in the Windows Credential Manager ([#220](https://github.com/slotmirror/slotmirror/issues/220)) ([7ff2d7a](https://github.com/slotmirror/slotmirror/commit/7ff2d7a1ffbb39b6a87a3dbf768d37d25047aefe))
+* **mcp:** add free/busy and free-time tools behind MCP_FREEBUSY_ENABLED ([#200](https://github.com/slotmirror/slotmirror/issues/200)) ([a717c54](https://github.com/slotmirror/slotmirror/commit/a717c54858b46f2cd6607c6a642273bd76d85023))
+* **mcp:** add sync control tools behind MCP_SYNC_WRITE_ENABLED ([#204](https://github.com/slotmirror/slotmirror/issues/204)) ([6be2951](https://github.com/slotmirror/slotmirror/commit/6be2951f28aadafa9bfa946343b28dc8d062b9ab))
+* **mirroring:** list other rules and edit their skip list ([#188](https://github.com/slotmirror/slotmirror/issues/188)) ([d725574](https://github.com/slotmirror/slotmirror/commit/d725574bebc94086666bc7bbb7b9d9476ba79512))
+
+
+### Bug fixes
+
+* **cli:** compare enums and consts, sanitize the refresh warning, check logout --url ([#219](https://github.com/slotmirror/slotmirror/issues/219)) ([f7a9947](https://github.com/slotmirror/slotmirror/commit/f7a99471793d15747b99f542198f74581d71ddf1))
+* **cli:** follow the measured secret-tool contract and prove it against gnome-keyring in ci ([#222](https://github.com/slotmirror/slotmirror/issues/222)) ([a82fcd2](https://github.com/slotmirror/slotmirror/commit/a82fcd2dd9f0f820e70b51707be69e604752463a))
+* **cli:** harden login and logout after review ([#217](https://github.com/slotmirror/slotmirror/issues/217)) ([9152fb0](https://github.com/slotmirror/slotmirror/commit/9152fb080956a64d4bfff205a1d7324349762d93))
+* **cli:** hold a pending request so that its timeout abort reaches it ([#202](https://github.com/slotmirror/slotmirror/issues/202)) ([f0c9658](https://github.com/slotmirror/slotmirror/commit/f0c96580d6ed06274c261a3b5a7430f509d553e8))
+* **cli:** read every macos keychain write back and prove the store in ci ([#223](https://github.com/slotmirror/slotmirror/issues/223)) ([7a2891e](https://github.com/slotmirror/slotmirror/commit/7a2891e2f38fe73e45fd74490c1864d5da7a1161))
+* **cli:** say when a blocked keychain may still hold a sign-in ([#221](https://github.com/slotmirror/slotmirror/issues/221)) ([ae15dcf](https://github.com/slotmirror/slotmirror/commit/ae15dcf99e6963c4274d748bab187eb699034530))
+* close the low findings of the event-write and tokens reviews ([#214](https://github.com/slotmirror/slotmirror/issues/214)) ([79be9cf](https://github.com/slotmirror/slotmirror/commit/79be9cf6dcce7db66d0b27e4800bf870b348e354))
+* **deps:** use css-what 8.1.0 to close three advisories ([#197](https://github.com/slotmirror/slotmirror/issues/197)) ([b9c8e60](https://github.com/slotmirror/slotmirror/commit/b9c8e60266145b1feacf284fe3f325e85c1934a9))
+* **mcp:** make the consent and token pages truthful about sync control ([#207](https://github.com/slotmirror/slotmirror/issues/207)) ([36590c9](https://github.com/slotmirror/slotmirror/commit/36590c958b86af395f4826015624b86c028d1279))
+* **tokens:** mark read scopes as off while their feature is off ([#212](https://github.com/slotmirror/slotmirror/issues/212)) ([7c57c07](https://github.com/slotmirror/slotmirror/commit/7c57c07f4f7629a932e3d0de399c10ae039c8dd4))
+
 ## [0.7.0](https://github.com/slotmirror/slotmirror/compare/slotmirror-v0.6.1...slotmirror-v0.7.0) (2026-12-10)
 
 
