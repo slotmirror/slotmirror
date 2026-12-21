@@ -18,6 +18,7 @@ pnpm db:migrate:local  # apply D1 migrations to the local database
 pnpm check             # format check, lint, typecheck, tests: run before every commit
 pnpm test              # Vitest inside the Workers runtime
 pnpm suite             # scenario suite against the simulated calendars, see suite/README.md
+pnpm mcp:cpu           # CPU time of /mcp requests in workerd, cold and warm, see scripts/README.md
 pnpm knip              # dead code report (warn mode in CI)
 pnpm cf-typegen        # regenerate worker-configuration.d.ts after changing wrangler.jsonc
 pnpm openapi:generate  # rewrite src/api/openapi.json after changing the operation catalog
@@ -51,6 +52,7 @@ Local secrets live in `.dev.vars` (copy `.dev.vars.example`). Never commit `.dev
 | `src/mcp-oauth.ts`                | OAuth for MCP: metadata, client registration, codes, grants, signed access tokens                                 |
 | `src/account-sync.ts`             | `AccountSync` Durable Object, one per connected account: tokens, mappings, alarms                                 |
 | `src/telemetry.ts`                | Logger, spans and request context behind a port; adapters in `src/runtime/`                                       |
+| `src/warm-up.ts`                  | Runs the code of an `/mcp` request once at module load, for the CPU limit of the first request                    |
 | `src/error-fields.ts`             | What a log may hold of an error: name, safe code and message, stack frames                                        |
 | `src/offboarding.ts`              | Removing accounts and users: rule holds, jobs, retirement                                                         |
 | `src/cleanup.ts`                  | Tombstones of offboarding jobs: end state and the blocks left per calendar                                        |

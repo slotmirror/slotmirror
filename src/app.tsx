@@ -2,6 +2,7 @@ import { Hono, type Context } from "hono";
 import { HTTPException } from "hono/http-exception";
 import { deleteCookie, getCookie } from "hono/cookie";
 import { languageDetector } from "hono/language";
+import { TrieRouter } from "hono/router/trie-router";
 import * as z from "zod/mini";
 import { backPath, readForm } from "./back";
 import { cleanupsOfOthers, NO_CLEANUPS, ownCleanups } from "./cleanup";
@@ -49,7 +50,13 @@ import { deleteUser, removeAccounts } from "./offboarding";
 import { crossSiteGuard, securityHeaders } from "./request-guard";
 import { carrier, log, startRequest } from "./telemetry";
 
-export const app = new Hono<AppEnv>();
+/**
+ * Hono's default router builds its matcher inside the first request of an isolate: it tries
+ * `RegExpRouter`, which refuses the paths of this app, and then falls back to `TrieRouter`. The
+ * failed build costs about half of that request's CPU time, and the Free plan allows 10 ms.
+ * `TrieRouter` from the start takes each route while the module loads and matches the same way.
+ */
+export const app = new Hono<AppEnv>({ router: new TrieRouter() });
 
 // First, so that every answer of the Worker carries the headers, also errors and redirects.
 app.use("*", securityHeaders);
