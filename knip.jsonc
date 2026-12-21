@@ -26,7 +26,7 @@
       "ignoreDependencies": ["wrangler"],
       // The scenario suite page. The leading underscore keeps it out of the routes until it is
       // published, see suite/results/README.md.
-      "ignore": ["src/pages/_suite.astro"],
+      "ignoreFiles": ["src/pages/_suite.astro"],
     },
   },
 }
