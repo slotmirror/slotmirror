@@ -4,6 +4,7 @@ import { join } from "node:path";
 import process from "node:process";
 import { StoreDamaged, StoreFailed, type Lock, type SecretStore } from "../login/index.ts";
 import { fileLock } from "./lock.ts";
+import { whileBusy } from "./windows-busy.ts";
 
 /**
  * The credentials file of `login --insecure-storage`: plain JSON, readable only by the user
@@ -31,7 +32,7 @@ export function fileStore(dir: string, lock: Lock = fileLock(dir)): SecretStore 
   async function load(): Promise<FileShape> {
     let text: string;
     try {
-      text = await readFile(path, "utf8");
+      text = await whileBusy(() => readFile(path, "utf8"));
     } catch (error) {
       if (isMissing(error)) return { version: 1, entries: {} };
       throw new StoreFailed(`Could not read ${path}: ${(error as Error).message}`);
@@ -51,7 +52,7 @@ export function fileStore(dir: string, lock: Lock = fileLock(dir)): SecretStore 
   async function save(shape: FileShape): Promise<void> {
     try {
       if (Object.keys(shape.entries).length === 0) {
-        await rm(path, { force: true });
+        await whileBusy(() => rm(path, { force: true }));
         return;
       }
       await mkdir(dir, { recursive: true, mode: 0o700 });
@@ -66,10 +67,10 @@ export function fileStore(dir: string, lock: Lock = fileLock(dir)): SecretStore 
         } finally {
           await handle.close();
         }
-        await rename(temporary, path);
+        await whileBusy(() => rename(temporary, path));
       } catch (error) {
         // The new file holds the secrets: it does not stay behind.
-        await rm(temporary, { force: true }).catch(() => {});
+        await whileBusy(() => rm(temporary, { force: true })).catch(() => {});
         throw error;
       }
     } catch (error) {

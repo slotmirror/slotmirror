@@ -4,6 +4,7 @@ import { join } from "node:path";
 import process from "node:process";
 import { setTimeout as sleep } from "node:timers/promises";
 import { LockFailed, type Lock } from "../login/index.ts";
+import { whileBusy } from "./windows-busy.ts";
 
 /**
  * A lock file per key in the CLI's folder, created with O_EXCL: of two processes, one creates
@@ -59,15 +60,54 @@ interface Holder {
   ageMs: number;
 }
 
-/** The holder that the lock file names, or undefined if there is no such file. */
-async function holderOf(path: string): Promise<Holder | undefined> {
+/** One read of the holder that a lock file names, or undefined if there is no such file. */
+async function readHolder(path: string): Promise<Holder | undefined> {
   try {
     const [text, info] = await Promise.all([readFile(path, "utf8"), stat(path)]);
     const [pid, owner] = text.split(" ");
     return { pid: Number(pid), owner: owner ?? "", ageMs: Date.now() - info.mtimeMs };
   } catch (error) {
     if (code(error) === "ENOENT") return undefined;
+    throw error;
+  }
+}
+
+async function holderOf(path: string): Promise<Holder | undefined> {
+  try {
+    return await whileBusy(() => readHolder(path));
+  } catch (error) {
     throw lockProblem(`Could not read ${path}`, error);
+  }
+}
+
+/** Creates a lock file that names this process and `owner`. Fails with EEXIST if there is one. */
+async function create(path: string, owner: string): Promise<void> {
+  const handle = await whileBusy(() => open(path, "wx", 0o600));
+  try {
+    await handle.writeFile(`${process.pid} ${owner}`, "utf8");
+  } catch (error) {
+    await rm(path, { force: true });
+    throw error;
+  } finally {
+    await handle.close();
+  }
+}
+
+/**
+ * Removes a lock file if `matches` accepts its holder, and tells if it did. Each attempt reads the
+ * holder again: while Windows refuses the removal, the file can go and another process can create
+ * its own.
+ */
+async function removeIf(path: string, matches: (holder: Holder) => boolean): Promise<boolean> {
+  try {
+    return await whileBusy(async () => {
+      const holder = await readHolder(path);
+      if (!holder || !matches(holder)) return false;
+      await rm(path, { force: true });
+      return true;
+    });
+  } catch (error) {
+    throw lockProblem(`Could not remove ${path}`, error);
   }
 }
 
@@ -83,23 +123,17 @@ export async function takeOver(
   isGone: (holder: Holder) => boolean,
 ): Promise<boolean> {
   const guard = `${path}.takeover`;
+  const owner = randomUUID();
   try {
-    await (await open(guard, "wx", 0o600)).close();
+    await create(guard, owner);
   } catch {
-    const held = await stat(guard).then(
-      (info) => Date.now() - info.mtimeMs,
-      () => 0,
-    );
-    if (held > GUARD_STALE_MS) await rm(guard, { force: true });
+    await removeIf(guard, (holder) => holder.ageMs > GUARD_STALE_MS);
     return false;
   }
   try {
-    const now = await holderOf(path);
-    if (!now || now.owner !== gone.owner || !isGone(now)) return false;
-    await rm(path, { force: true });
-    return true;
+    return await removeIf(path, (holder) => holder.owner === gone.owner && isGone(holder));
   } finally {
-    await rm(guard, { force: true });
+    await removeIf(guard, (holder) => holder.owner === owner);
   }
 }
 
@@ -124,15 +158,7 @@ export function fileLock(dir: string, options: LockOptions = {}): Lock {
       }
       for (;;) {
         try {
-          const handle = await open(path, "wx", 0o600);
-          try {
-            await handle.writeFile(`${process.pid} ${owner}`, "utf8");
-          } catch (error) {
-            await rm(path, { force: true });
-            throw error;
-          } finally {
-            await handle.close();
-          }
+          await create(path, owner);
           // A process that stalled between create and write may find its file taken over.
           if ((await holderOf(path))?.owner === owner) break;
           continue;
@@ -149,8 +175,7 @@ export function fileLock(dir: string, options: LockOptions = {}): Lock {
         return await task();
       } finally {
         // Only its own file: after a takeover, the file belongs to another process.
-        const holder = await holderOf(path).catch(() => undefined);
-        if (holder?.owner === owner) await rm(path, { force: true }).catch(() => {});
+        await removeIf(path, (holder) => holder.owner === owner).catch(() => {});
       }
     },
   };
