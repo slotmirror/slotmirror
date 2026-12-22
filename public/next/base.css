@@ -66,7 +66,7 @@
   --on-accent: light-dark(white, oklch(18% 0.02 258));
   --ok: light-dark(oklch(60% 0.14 155), oklch(72% 0.15 155));
   --warn: light-dark(oklch(62% 0.14 70), oklch(78% 0.14 75));
-  --danger: light-dark(oklch(56% 0.2 25), oklch(70% 0.17 25));
+  --danger: light-dark(oklch(54.5% 0.2 25), oklch(70% 0.17 25));
 
   /*
    * Controls. `--line-strong` (about 1.6:1) is fine for a button with a label, but it is the only
@@ -1637,12 +1637,6 @@ a.list-row[aria-current="true"]:hover {
 
 .run-words.is-danger {
   color: var(--danger);
-}
-
-/* On the selected fill the danger red reaches only 4.3:1 in light; a touch of the text colour
-   brings it to 5.3:1. */
-.list-row:is([aria-current="true"], .is-selected) .run-words.is-danger {
-  color: color-mix(in oklab, var(--danger) 85%, var(--text));
 }
 
 .run-words.is-warn {
