@@ -49,7 +49,7 @@ const SERVER_ERROR = -32000;
 const HEADER_MISMATCH = -32020;
 const UNSUPPORTED_VERSION = -32022;
 
-const messageSchema = z.object({
+export const messageSchema = z.object({
   jsonrpc: z.literal("2.0"),
   id: z.optional(z.union([z.string(), z.number()])),
   method: z.string(),
@@ -69,7 +69,15 @@ const SERVER_INFO = () => ({ name: APP_NAME, version: buildVersionLabel() ?? "de
  * `events:write` and MCP_EVENTS_WRITE_ENABLED=1.
  */
 function toolsOf(c: Context<AppEnv>): Operation[] {
-  return OPERATIONS.filter((tool) => mayCall(c, tool));
+  // `mayCall` looks only at these two fields of a tool, and many tools share them. A decision is
+  // the most expensive part of the list, so each pair is decided once per request.
+  const decided = new Map<string, boolean>();
+  return OPERATIONS.filter((tool) => {
+    const needs = `${tool.permission} ${tool.roleAlsoNeeds ?? ""}`;
+    const allowed = decided.get(needs) ?? mayCall(c, tool);
+    decided.set(needs, allowed);
+    return allowed;
+  });
 }
 
 /** Whether the request may see and call one tool. The flag comes first: it costs no decision. */

@@ -29,6 +29,7 @@
     "test": "vitest run",
     "test:property": "vitest run --config vitest.property.config.ts",
     "capacity:probe": "node scripts/capacity-probe.ts",
+    "mcp:cpu": "node scripts/mcp-cpu.ts",
     "suite": "node suite/cli.ts",
     "suite:gate": "node suite/cli.ts --gate",
     "suite:published": "node suite/check-published.ts",

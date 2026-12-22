@@ -255,3 +255,33 @@ Each stage reseeds the accounts, so a stage starts from clean calendars. The Dur
 their other state between stages, so the first stage on a fresh instance is the cleanest. For a
 final statement, run each window on a fresh deployment or a cleaned database. Delete the test
 Worker after the run.
+
+## CPU time of `/mcp` (`pnpm mcp:cpu`)
+
+Measures the CPU time of `/mcp` requests in workerd. The Free plan allows 10 ms per request, and the
+first request of a new isolate costs the most: V8 compiles each function on its first call.
+
+```sh
+pnpm mcp:cpu                                     # server/discover
+pnpm mcp:cpu --method tools/list
+pnpm mcp:cpu --root ../slotmirror-main           # another checkout, with the same script
+pnpm mcp:cpu --burn 3                            # control: adds 3 ms to each request
+```
+
+Options: `--cold 50` (new isolates), `--warm 500` (requests to a warm isolate). The script runs on
+Linux and on macOS, where it needs `python3` for the CPU counters.
+
+| Row            | Meaning                                                                                                                                   |
+| -------------- | ----------------------------------------------------------------------------------------------------------------------------------------- |
+| module load    | The isolate evaluates the whole bundle, with the warm-up of `src/warm-up.ts`, and answers without calling the app. Limit of its own: 1 s. |
+| first request  | The first `/mcp` request of that isolate.                                                                                                 |
+| second request | The next one.                                                                                                                             |
+| warm request   | After 1,000 requests to one isolate.                                                                                                      |
+| harness alone  | Request handling without the app. It is part of every row above.                                                                          |
+
+The counters cover the whole workerd process, with the threads of V8 that compile and collect garbage.
+Compare instructions, not milliseconds, if the machine is busy. Linux shows no instructions, and a
+thread that ends during a request is missing there.
+
+What it does not measure: D1 (the app gets fixed rows), an isolate that was idle for a while, and the
+speed of Cloudflare's machines. For a deployment, read `$workers.cpuTimeMs` as described above.
