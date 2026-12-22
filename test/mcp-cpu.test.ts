@@ -1,19 +1,13 @@
 import { env } from "cloudflare:workers";
-import { decide, type AccessRequest } from "permitkit";
+import * as permitkit from "permitkit";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { createApiToken } from "../src/api-tokens";
 import { app } from "../src/app";
-import worker from "../src/index";
 import { warmUp } from "../src/warm-up";
 import { BASE, signIn } from "./helpers";
 import { captureLogs } from "./telemetry";
 
 // What keeps an `/mcp` request inside the 10 ms of CPU that the Free plan allows.
-
-vi.mock("permitkit", async (importOriginal) => {
-  const real = await importOriginal<typeof import("permitkit")>();
-  return { ...real, decide: vi.fn(real.decide) };
-});
 
 describe("the router of the app", () => {
   it("is ready before the first request", () => {
@@ -23,11 +17,21 @@ describe("the router of the app", () => {
 });
 
 describe("tools/list", () => {
+  afterEach(() => {
+    vi.doUnmock("permitkit");
+    vi.resetModules();
+  });
+
   it("decides each permission once, although many tools share it", async () => {
     const { user } = await signIn("owner@example.com");
     const all = { freebusy: true, events: true, sync: true, eventsWrite: true };
     const created = await createApiToken(env, user, { name: "all", days: 30, ...all });
-    vi.mocked(decide).mockClear();
+    // The test runtime loads the Worker before this file, so the mock needs a second copy of it.
+    const decide = vi.fn(permitkit.decide);
+    vi.doMock("permitkit", () => ({ ...permitkit, decide }));
+    vi.resetModules();
+    const { default: worker } = await import("../src/index");
+    decide.mockClear(); // `src/permissions.ts` decides three requests while it loads.
     const response = await worker.fetch(
       new Request(`${BASE}/mcp`, {
         method: "POST",
@@ -39,8 +43,8 @@ describe("tools/list", () => {
     );
     const body = (await response.json()) as { result: { tools: unknown[] } };
     expect(body.result.tools).toHaveLength(13);
-    const asked = vi.mocked(decide).mock.calls.map(([, request]) => {
-      const { subject, action, resource } = request as AccessRequest;
+    const asked = decide.mock.calls.map(([, request]) => {
+      const { subject, action, resource } = request as permitkit.AccessRequest;
       return `${resource.type}:${action.name} ${subject.act ? "credential" : "role"}`;
     });
     expect(asked.toSorted()).toEqual([
