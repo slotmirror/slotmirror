@@ -15,8 +15,14 @@ allowBuilds:
 # css-what before 8.1.0 has three advisories (GHSA-2xp8-p559-r942, GHSA-9j36-46c5-8qff,
 # GHSA-4x64-245j-54h4). svgo 4.1.0, the newest, still asks for ^7; it reaches us through astro.
 # Remove this entry once svgo depends on css-what 8.1.0 or later.
+#
+# domutils before 4.1.0 has six advisories (GHSA-67qx-9g9r-35qr, GHSA-42h4-gpjh-8xhf,
+# GHSA-qx47-vpjg-465w, GHSA-f3vc-4w2g-4762, GHSA-5pwf-qwq7-cwxj, GHSA-pvqx-4ghw-x6gp). The
+# css-select 6 of svgo 4.1.0 asks for ^3. Remove this entry once svgo depends on domutils 4.1.0 or
+# later.
 overrides:
   css-what: 8.1.0
+  domutils: 4.1.2
 
 # Supply-chain cooldown: install only versions older than three days.
 minimumReleaseAge: 4320
