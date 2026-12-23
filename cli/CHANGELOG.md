@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.2.1](https://github.com/slotmirror/slotmirror/compare/slotmirror-cli-v0.2.0...slotmirror-cli-v0.2.1) (2026-12-23)
+
+
+### Bug fixes
+
+* **cli:** wait for a file that windows holds for a moment ([#235](https://github.com/slotmirror/slotmirror/issues/235)) ([984ba12](https://github.com/slotmirror/slotmirror/commit/984ba12613d78b4c1fa8ca26748e648c9e66bb19))
+
 ## [0.2.0](https://github.com/slotmirror/slotmirror/compare/slotmirror-cli-v0.1.0...slotmirror-cli-v0.2.0) (2026-12-16)
 
 
