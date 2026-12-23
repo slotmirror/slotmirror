@@ -55,10 +55,11 @@ below). The shipped values keep 4.5:1 on surface, hover and selected fills.
 | `--on-accent` | `white`               | `oklch(18% 0.02 258)` | Text and knob on `--accent`                                                                  |                                                                                         |
 | `--ok`        | `oklch(60% 0.14 155)` | `oklch(72% 0.15 155)` | `.dot-ok`, the check in "Saved"                                                              | Text. It reaches 3.7:1 on white.                                                        |
 | `--warn`      | `oklch(62% 0.14 70)`  | `oklch(78% 0.14 75)`  | `.dot-warn`, the warning icon in the save bar, notice tone                                   | Text in light mode (3.75:1 on white). Warn words use `--text-2` (`.run-words.is-warn`). |
-| `--danger`    | `oklch(56% 0.2 25)`   | `oklch(70% 0.17 25)`  | `.dot-danger`, nav attention dot, danger buttons, danger words (`.run-words.is-danger`)      | Danger text on `--fill-selected` without the mix below.                                 |
+| `--danger`    | `oklch(54.5% 0.2 25)` | `oklch(70% 0.17 25)`  | `.dot-danger`, nav attention dot, danger buttons, danger words (`.run-words.is-danger`)      |                                                                                         |
 
-On a selected row the danger words use `color-mix(in oklab, var(--danger) 85%, var(--text))`,
-because plain `--danger` on `--fill-selected` reaches only 4.33:1 in light.
+The lightness of `--danger` in light mode has little room: at 55% danger words on `--fill-selected`
+reach 4.51:1, at 56% only 4.33:1. `test/token-contrast.node.test.ts` checks the text and icon tokens
+on the surfaces in both modes.
 
 ### Controls
 
@@ -255,28 +256,25 @@ The same converter gives `#f2f4f6` and `#0c0d10` for `--chrome`, which matches `
 
 ### Text (needs 4.5:1)
 
-| Pair                                                      | Light | Dark  |
-| --------------------------------------------------------- | ----- | ----- |
-| `--text` on `--surface`                                   | 17.31 | 15.02 |
-| `--text` on `--fill-selected`                             | 14.52 | 11.44 |
-| `--text-2` on `--surface`                                 | 7.43  | 7.22  |
-| `--text-2` on `--chrome`                                  | 6.72  | 7.83  |
-| `--text-2` on `--fill-selected`                           | 6.24  | 5.50  |
-| `--text-3` on `--surface`                                 | 5.50  | 6.22  |
-| `--text-3` on `--fill-hover`                              | 4.90  | 5.79  |
-| `--text-3` on `--fill-selected`                           | 4.62  | 4.74  |
-| `--text-3` on `--chrome`                                  | 4.97  | 6.74  |
-| `--text-3` on `--surface-raised`                          | 5.50  | 5.55  |
-| `--accent` on `--surface` (links)                         | 5.19  | 6.66  |
-| `--accent` on `--fill-selected`                           | 4.36  | 5.07  |
-| `--on-accent` on `--accent`                               | 5.19  | 6.99  |
-| `--danger` on `--surface`                                 | 5.15  | 6.22  |
-| `--danger` on `--fill-selected`                           | 4.33  | 4.73  |
-| danger mix (85% oklab with `--text`) on `--fill-selected` | 5.29  | 5.48  |
-| `--warn` on `--surface`                                   | 3.75  | 8.78  |
-| `--ok` on `--surface`                                     | 3.70  | 7.69  |
-| `--ov-warn-text` on `--surface`                           | 6.19  | 9.43  |
-| `--ov-danger-text` on `--surface`                         | 6.08  | 7.29  |
+| Pair                              | Light | Dark  |
+| --------------------------------- | ----- | ----- |
+| `--text` on `--surface`           | 17.31 | 15.02 |
+| `--text` on `--fill-selected`     | 14.52 | 11.44 |
+| `--text-2` on `--surface`         | 7.43  | 7.22  |
+| `--text-2` on `--chrome`          | 6.72  | 7.83  |
+| `--text-2` on `--fill-selected`   | 6.24  | 5.50  |
+| `--text-3` on `--surface`         | 5.50  | 6.22  |
+| `--text-3` on `--fill-hover`      | 4.90  | 5.79  |
+| `--text-3` on `--fill-selected`   | 4.62  | 4.74  |
+| `--text-3` on `--chrome`          | 4.97  | 6.74  |
+| `--text-3` on `--surface-raised`  | 5.50  | 5.55  |
+| `--accent` on `--surface` (links) | 5.19  | 6.66  |
+| `--accent` on `--fill-selected`   | 4.36  | 5.07  |
+| `--on-accent` on `--accent`       | 5.19  | 6.99  |
+| `--danger` on `--surface`         | 5.49  | 6.22  |
+| `--danger` on `--fill-selected`   | 4.61  | 4.73  |
+| `--warn` on `--surface`           | 3.75  | 8.78  |
+| `--ok` on `--surface`             | 3.70  | 7.69  |
 
 `--warn` and `--ok` fail as text in light mode; they are not used as text. `--accent` on
 `--fill-selected` fails in light (4.36); no link sits on a selected fill today. Keep it so.
@@ -296,14 +294,13 @@ The same converter gives `#f2f4f6` and `#0c0d10` for `--chrome`, which matches `
 | switch knob on off track (`--control-line`) | 3.50  | 3.59 |
 | `--ok` dot on `--surface`                   | 3.70  | 7.69 |
 | `--warn` dot on `--surface`                 | 3.75  | 8.78 |
-| `--danger` dot on `--surface`               | 5.15  | 6.22 |
+| `--danger` dot on `--surface`               | 5.49  | 6.22 |
 
 The claims in the code comments hold: `--line-strong` is "about 1.6:1"; `--control-line` reaches 3:1
-on surface, chrome and track; `--text-3` keeps 4.5:1 on surface, hover and selected; danger on the
-selected fill is 4.3:1 and the mix 5.3:1. One comment is loose: `overview.css` says `--warn` as text
-on white reaches "about 3:1"; the computed value is 3.75:1 (still below 4.5:1, so the conclusion
-holds). The idle dot (`.dot-idle`, a 1.5 px `--line-strong` ring) reaches only 1.63:1; it always has
-words next to it ("No run yet").
+on surface, chrome and track; `--text-3` keeps 4.5:1 on surface, hover and selected. One comment is
+loose: `overview.css` says `--warn` as text on white reaches "about 3:1"; the computed value is
+3.75:1 (still below 4.5:1, so the conclusion holds). The idle dot (`.dot-idle`, a 1.5 px
+`--line-strong` ring) reaches only 1.63:1; it always has words next to it ("No run yet").
 
 ## Known inconsistencies
 

@@ -7,7 +7,7 @@ export const ASSETS: Readonly<Record<string, string>> = {
   "/next/activity.css": "649b0ea35a",
   "/next/activity.js": "aca0c3d9d1",
   "/next/admin.css": "2ca94e7fa5",
-  "/next/base.css": "cca9a5c07d",
+  "/next/base.css": "16f60b95f4",
   "/next/calendars.css": "9777ddce34",
   "/next/calendars.js": "ef9df19338",
   "/next/enhance.js": "a3be5ccc54",
@@ -24,4 +24,4 @@ export const ASSETS: Readonly<Record<string, string>> = {
 };
 
 /** Hash of all entries of `ASSETS`. It changes when any file changes. */
-export const ASSET_VERSION = "3acd00dc8b";
+export const ASSET_VERSION = "33e2842dc6";
