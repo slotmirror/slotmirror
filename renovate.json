@@ -32,6 +32,19 @@
       "groupName": "codeql-action"
     },
     {
+      "description": "Workflows ask for a Node major with `check-latest`, so a job gets a security release at once. A pin would wait for the weekly run. Only a new major gets a pull request.",
+      "matchManagers": ["github-actions"],
+      "matchDepNames": ["node"],
+      "rangeStrategy": "replace"
+    },
+    {
+      "description": "An exact Node version in a workflow is the node-floor job: the oldest Node that `engines.node` allows. Raise both by hand.",
+      "matchManagers": ["github-actions"],
+      "matchDepNames": ["node"],
+      "matchCurrentValue": "/^\\d+\\.\\d+\\.\\d+$/",
+      "enabled": false
+    },
+    {
       "description": "docs/adr/0001: stay on pnpm 11 until GitHub reads pnpm 12 lockfiles.",
       "matchDepTypes": ["packageManager"],
       "matchPackageNames": ["pnpm"],
