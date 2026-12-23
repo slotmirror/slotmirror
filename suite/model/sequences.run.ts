@@ -4,6 +4,7 @@ import { env } from "cloudflare:workers";
 import fc from "fast-check";
 import { afterEach, describe, it, vi } from "vitest";
 import { FakeCalendar } from "../../src/providers/fake-calendar.ts";
+import { ruleTagFor } from "../../src/sync/plan.ts";
 import { LocalDriver } from "../drivers/local.ts";
 import { entryInterval, evaluate, type Interval } from "../lib/coverage.ts";
 import type { CalendarChange, CalendarSide, ControlAction } from "../lib/scenario.ts";
@@ -30,16 +31,14 @@ const DAY = 24 * HOUR;
 const DAYS_AHEAD = 4;
 /** The day on which `LocalDriver` starts every run. */
 const FIRST_DAY = Date.UTC(2031, 1, 3);
-/** A change arrives through its own alarm, before the next cron tick. */
+/** After the last step, a change arrives through its own alarm, before the next cron tick. */
 const PROMPT_SECONDS = 60;
 /**
  * A refused write and a day that enters the window wait for the full cycle, which comes once an
- * hour. The frozen scenario `partial-batch-failure` allows the same time for one refused write. A
+ * hour, on the next cron tick. The frozen scenario `partial-batch-failure` allows the same time for one refused write. A
  * throttled call costs only its own wait.
  */
 const CYCLE_SECONDS = 4200;
-/** Longer than the hour between two full cycles, so that a block that a later cycle breaks shows. */
-const SETTLE_SECONDS = 3900;
 const TITLES: Record<CalendarSide, string> = { source: "Source secret", target: "Own event" };
 
 interface ModelEvent {
@@ -120,8 +119,14 @@ const stepArb: fc.Arbitrary<Step> = fc.oneof(
       do: fc.constant("fault" as const),
       action: fc.oneof(
         fc.record({
-          action: fc.constantFrom("throttle-reads" as const, "throttle-writes" as const),
+          action: fc.constant("throttle-reads" as const),
           calendar: fc.constantFrom<CalendarSide[]>("source", "target"),
+          retryAfterSeconds: fc.constantFrom(5, 60, 900),
+        }),
+        // Only the target gets writes.
+        fc.record({
+          action: fc.constant("throttle-writes" as const),
+          calendar: fc.constant("target" as const),
           retryAfterSeconds: fc.constantFrom(5, 60, 900),
         }),
         fc.record({
@@ -146,11 +151,17 @@ type Setup = typeof setupArb extends fc.Arbitrary<infer T> ? T : never;
 
 /**
  * A second rule from an empty calendar writes nothing, but the queue of an alarm then holds two
- * rules. A change during the first run must survive the rest of the queue.
+ * rules. A change during the first run must survive the rest of the queue. The queue runs the rules
+ * by tag, so the second rule gets an ID that puts it last: a seed then gives the same order again.
  */
 class ModelDriver extends LocalDriver {
   async addSecondRule(): Promise<void> {
     const last = "(SELECT * FROM rules ORDER BY rowid DESC LIMIT 1)";
+    const first = await env.DB.prepare(`SELECT id FROM ${last}`).first<string>("id");
+    if (first === null) throw new Error("the driver wrote no rule");
+    const firstTag = await ruleTagFor(first);
+    let suffix = 0;
+    while ((await ruleTagFor(`${first}-${suffix}`)) < firstTag) suffix += 1;
     await env.DB.batch([
       env.DB.prepare(
         `INSERT INTO calendars (id, account_id, remote_id, name, can_edit, is_source)
@@ -159,9 +170,9 @@ class ModelDriver extends LocalDriver {
       ),
       env.DB.prepare(
         `INSERT INTO rules (id, user_id, source_calendar_id, target_calendar_id, options)
-         SELECT id || '-empty', user_id, source_calendar_id || '-empty', target_calendar_id, options
+         SELECT ?, user_id, source_calendar_id || '-empty', target_calendar_id, options
          FROM ${last}`,
-      ),
+      ).bind(`${first}-${suffix}`),
     ]);
     await this.stub("target").requestSync();
     await this.waitForSync({ timeoutSeconds: PROMPT_SECONDS });
@@ -253,22 +264,32 @@ class Model {
 
   /** Let the sync come to rest, and return what is wrong then. */
   async faults(): Promise<string[]> {
+    const early = await this.lateFaults();
+    if (early.length > 0) return early;
     // A change that still waits for a run comes with the next full cycle at the latest.
-    const changed = () => Promise.resolve(this.interrupt === undefined);
-    const cycles = this.delaySeconds + CYCLE_SECONDS;
-    if (!(await this.driver.waitForSync({ until: changed, timeoutSeconds: cycles }))) {
-      return ["no run read the calendars"];
+    if (this.interrupt !== undefined) {
+      const until = () => Promise.resolve(this.interrupt === undefined);
+      const timeoutSeconds = this.delaySeconds + CYCLE_SECONDS;
+      if (!(await this.driver.waitForSync({ until, timeoutSeconds }))) {
+        return ["no run read the calendars"];
+      }
+      const late = await this.lateFaults();
+      if (late.length > 0) return late;
     }
+    // One more full cycle, which must not break a block.
+    await this.driver.waitForSync({ timeoutSeconds: CYCLE_SECONDS });
+    return this.check();
+  }
+
+  /** What is still wrong when each fault and each jump had its time. */
+  private async lateFaults(): Promise<string[]> {
     const timeoutSeconds = this.delaySeconds + PROMPT_SECONDS;
     const until = async () => {
       this.lastDay = this.today() + DAYS_AHEAD * DAY;
       return (await this.check()).length === 0;
     };
     await this.driver.waitForSync({ until, timeoutSeconds });
-    const late = await this.check();
-    if (late.length > 0) return late.map((fault) => `after ${timeoutSeconds} s: ${fault}`);
-    await this.driver.waitForSync({ timeoutSeconds: SETTLE_SECONDS });
-    return this.check();
+    return (await this.check()).map((fault) => `after ${timeoutSeconds} s: ${fault}`);
   }
 
   private today(): number {
