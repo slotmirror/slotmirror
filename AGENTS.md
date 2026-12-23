@@ -18,6 +18,7 @@ pnpm db:migrate:local  # apply D1 migrations to the local database
 pnpm check             # format check, lint, typecheck, tests: run before every commit
 pnpm test              # Vitest inside the Workers runtime
 pnpm suite             # scenario suite against the simulated calendars, see suite/README.md
+pnpm suite:model       # random sequences against the real AccountSync, warn mode in CI
 pnpm mcp:cpu           # CPU time of /mcp requests in workerd, cold and warm, see scripts/README.md
 pnpm knip              # dead code report (warn mode in CI)
 pnpm cf-typegen        # regenerate worker-configuration.d.ts after changing wrangler.jsonc

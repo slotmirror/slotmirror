@@ -47,9 +47,14 @@ export default defineConfig(async () => {
         },
       }),
     ],
-    define: { __BUILD_COMMIT__: '"suite"', __SUITE_INPUT__: JSON.stringify(input) },
+    define: {
+      __BUILD_COMMIT__: '"suite"',
+      __SUITE_INPUT__: JSON.stringify(input),
+      __MODEL_RUNS__: JSON.stringify(process.env.MODEL_RUNS ?? "300"),
+      __MODEL_SEED__: JSON.stringify(process.env.MODEL_SEED ?? "20261223"),
+    },
     test: {
-      include: ["suite/drivers/local.run.ts", "suite/proof/*.run.ts"],
+      include: ["suite/drivers/local.run.ts", "suite/proof/*.run.ts", "suite/model/*.run.ts"],
       setupFiles: ["./test/apply-migrations.ts"],
       testTimeout: 900_000,
     },
