@@ -33,6 +33,7 @@
     "suite": "node suite/cli.ts",
     "suite:gate": "node suite/cli.ts --gate",
     "suite:published": "node suite/check-published.ts",
+    "suite:model": "vitest run --config suite/vitest.config.ts suite/model/",
     "suite:proof": "vitest run --config suite/vitest.config.ts suite/proof/",
     "waitlist:check": "pnpm --filter slotmirror-waitlist check",
     "check": "pnpm assets:check && pnpm format:check && pnpm lint && pnpm typecheck && pnpm test && pnpm suite:proof && pnpm suite:gate && pnpm suite:published && pnpm waitlist:check",

@@ -71,6 +71,11 @@ leaks, a foreign event goes, a later cycle writes a block again. Each case also 
 which the fault shows, so a fault that hits an earlier step does not count. It covers only the
 scenarios that it names, and the gate covers the list. `pnpm check` runs both.
 
+`pnpm suite:model` runs random sequences instead of written scenarios: `suite/model/` lets fast-check
+create, change and remove events in both calendars, let time pass, throttle a provider and change an
+event in the middle of a run. The oracle is the same. It is no part of the frozen list, and CI runs it
+in warn mode. `MODEL_RUNS` and `MODEL_SEED` set the number of sequences and the seed.
+
 ## Run it against another tool
 
 Prerequisites: two test calendars that hold nothing else, one in each system, and the tool set up

@@ -133,6 +133,23 @@ jobs:
           fi
         # Warn mode: the step never turns the job red.
         continue-on-error: true
+      # Random sequences against the real AccountSync (suite/model/), in the same warn mode.
+      - name: Run the model test (warn mode)
+        timeout-minutes: 3
+        run: |
+          out="$RUNNER_TEMP/model.txt"
+          status=0
+          timeout 120 pnpm --silent suite:model > "$out" 2>&1 || status=$?
+          # The output holds counterexamples. It must not run workflow commands.
+          token="$(openssl rand -hex 16)"
+          echo "::stop-commands::${token}"
+          cat "$out"
+          echo "::${token}::"
+          echo "### Model test (warn mode): exit $status" >> "$GITHUB_STEP_SUMMARY"
+          if [ "$status" -ne 0 ]; then
+            echo "::warning title=Model test::A random sequence failed (exit $status). Seed, path and counterexample are in the log."
+          fi
+        continue-on-error: true
 
   # Module boundaries (.dependency-cruiser.cjs) in warn mode: a new violation gives a warning and a
   # job summary, never a red check. When the gate blocks, `pnpm boundaries` moves into `pnpm check`
