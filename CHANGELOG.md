@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.8.1](https://github.com/slotmirror/slotmirror/compare/slotmirror-v0.8.0...slotmirror-v0.8.1) (2026-12-23)
+
+
+### Performance
+
+* **mcp:** cut the cpu time of the first request of an isolate ([#234](https://github.com/slotmirror/slotmirror/issues/234)) ([fe9d4d5](https://github.com/slotmirror/slotmirror/commit/fe9d4d54bdc9c48ac043ab13691666735327ee4c))
+
 ## [0.8.0](https://github.com/slotmirror/slotmirror/compare/slotmirror-v0.7.0...slotmirror-v0.8.0) (2026-12-21)
 
 
